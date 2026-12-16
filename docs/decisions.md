@@ -86,6 +86,13 @@
 - 变异流程：`tools/mutate_sch_value.py` 改原理图与 PCB 实例 Value → `tools/apply_import_changes.py` 用无头会话执行 `pcb_Document.importChanges(undefined,true)` + `save()`（否则 PCB DRC 报 1 条 `Netlist Error`）→ `review --params … --drc`。
 - 首个变异 M-001：f103c8t6 的 R2 10k→100k，DRC 仍全绿（PCB 0 违规、原理图 0 error 0 warn），R-004 由 0 命中 → 1 条 P2，verdict 由 `no_finding_within_scope` → `review_required`；对照 N-001（R2 原值 + 同参数）0 命中。详见 `docs/mutations.md`。
 
+## D-016 变异基准 6 缺陷 + 6 反例完成（2026-12-16）
+- 工具：`tools/mutate_project.py` 统一变异器（源数据 API 改值/删件/断引脚/短接删件 + `importChanges` 同步 + 可选 PCB 走线网络重命名/补线/重铺铜 + 哈希记录）。
+- 6 个缺陷变异均 DRC 全绿（PCB 0 违规、ERC 0 error）：D-001 R-004 阻值越界 P2、D-002 R-004 缺支路 P1、D-003 R-001 +5V 无去耦 P2、D-004 R-002 BOOT0 悬空 P2（ERC 1 warn `CHECKFLOATPIN`）、D-005 R-003 新增 J1 直连 INFO（ERC 2 warn）、D-006 R-001 AVDD 无去耦 P2（基线 224 warn→222）。
+- 6 个合理反例 0 误报：N-001 上拉 10k、N-002 边界 1k、N-003 BOOT0 下拉 4.7k、N-004 USB 串阻 22R、N-005 +3.3V 仅留 10uF、N-006 OPA365 R1 2.2kΩ。
+- 3 块原板对照（f103c8t6 / ADS1220 / OPA365）均 `no_finding_within_scope`；记录见 `docs/mutations.md`。
+- 边界披露：R-003 为 INFO 不改变 verdict；R-002 被 ERC 以 warn 提前提示；D-005 为 DRC 全绿做了 PCB 走线重命名与补线（属变异工艺）。盲测留待后续。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

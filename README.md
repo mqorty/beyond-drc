@@ -128,7 +128,7 @@ python -m unittest discover -s tests -v
 
 ## 外部验证集
 
-除公开 fixture 外，6 块 OSHWHub 开源工程（电源 2 块、MCU 接口 2 块、模拟 2 块，元件 25–101）已完成本地验证，六板 `unresolved_pins` 全部为 0；来源、解析统计与规则命中见 `docs/validation-boards.md`。
+除公开 fixture 外，6 块 OSHWHub 开源工程（电源 2 块、MCU 接口 2 块、模拟 2 块，元件 25–101）已完成本地验证，六板 `unresolved_pins` 全部为 0；来源、解析统计与规则命中见 `docs/validation-boards.md`。变异基准（6 个缺陷变异 + 6 个合理反例 + 3 块原板）在 DRC 全绿基线上完成，6 缺陷全部命中、6 反例 0 误报，见 `docs/mutations.md`。
 
 ## 目录结构
 
@@ -164,7 +164,7 @@ beyond-drc/
 │   ├── roadmap.md                 # 里程碑
 │   ├── status.md                  # 进度与投稿素材
 │   ├── validation-boards.md       # 6 块外部验证板台账（含 DRC 状态）
-│   └── mutations.md               # 变异基准记录（M-001 / N-001）
+│   └── mutations.md               # 变异基准记录（6 缺陷 + 6 反例 + 3 原板）
 └── LICENSE                        # Apache-2.0
 ```
 
