@@ -107,7 +107,8 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 | `scripts/bdrc/records.py` | 记录流解码、`DOCHEAD` 分段 |
 | `scripts/bdrc/eprj3.py` | 工程索引解析、PCB 事实抽取、facts 写盘 |
 | `scripts/bdrc/rules.py` | 规则规格 `RuleSpec`、R-001 ~ R-004、电阻值解析、规则级未知项 |
-| `scripts/bdrc/report.py` | 编号分配、证据/未知项去重、JSON 与 Markdown 渲染 |
+| `scripts/bdrc/report.py` | 编号分配、证据/未知项去重、DRC 状态段、JSON 与 Markdown 渲染 |
+| `scripts/bdrc/cli_drc.py` | `--drc`：复制工程到临时目录，`lceda-pro` 无头会话依次执行 PCB DRC 与逐页原理图 DRC，关闭会话后返回结果 |
 
 ## 规则契约
 
@@ -116,6 +117,14 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - 证据项：`source`（相对路径）、`locator`（位号/焊盘/引脚/网络）、`excerpt`（记录摘要）。
 - 规则级未知项：`{"missing": ..., "how_to_get": ...}`，由 `run_rules` 并入 `about=规则号` 的未知项。
 - 新规则须同时在 `tests/test_rules.py` 提供正例与负例，并在 `references/failure-taxonomy.md` 登记映射。
+
+## DRC 取证（--drc）
+
+- 只读保证：工程先 `copytree` 到临时目录（忽略 `.git`），用绝对路径 `lceda-pro open --headless true` 打开副本；结束后 `session close --session <id> --destroy`。原工程不被打开。
+- 接口：`dmt_Project.waitForReady()` 轮询就绪 → `dmt_Pcb.getAllPcbsInfo()` → 逐个 `openDocument` + `waitForDocumentReady` + `pcb_Drc.check(true,false,false)` + `pcb_Drc.getDrcResult()`；`dmt_Schematic.getAllSchematicsInfo()` → 逐页 `openDocument` + `sch_Drc.check(true,false,true)`（数组条目按 `type` 统计 `fatalError/error/warn`）。
+- 结果：`meta.external.drc = {version, pcb[], sch[], summary}`；`summary.drc` 仅保留 `all_green / pcb_passed / pcb_violations / sch_errors / sch_warnings / lceda_pro_version`。
+- `all_green = pcb_violations == 0 且 pcb_passed != false 且 sch_errors == 0`；`all_green=false` 时 verdict 强制 `review_required`。`sch_warn` 仅计数与列规则名。
+- 缺 `lceda-pro`、打开失败、会话超时（默认 300s，invoke 预算 270s）均抛 `ProjectError`，由 CLI 转为 `{"ok": false, "error": ...}` 退出码 2。
 
 ## 确定性约定
 

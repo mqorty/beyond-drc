@@ -39,15 +39,16 @@ severity 由规则定义，不由模型调整。verdict 只由 `P0/P1/P2` 决定
 {
   "meta": {
     "skill": "beyond-drc",
-    "skill_version": "0.4.1",
+    "skill_version": "0.5.0",
     "generated_at": "2026-12-16T16:20:00+08:00",
-    "command": "python scripts/beyond_drc.py review fixtures/AD5941-EIS",
-    "input": {"path": "fixtures/AD5941-EIS", "hashes": {"pcb/PCB1.epcb2": "<sha256>"}},
-    "external": {"lceda_pro": null, "drc_log": null}
+    "command": "python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS",
+    "input": {"path": "tests/fixtures/AD5941-EIS", "hashes": {"pcb/PCB1.epcb2": "<sha256>"}},
+    "external": {"lceda_pro": null, "drc_log": null, "drc": null}
   },
   "summary": {
     "verdict": "review_required",
     "counts": {"P0": 0, "P1": 0, "P2": 1, "INFO": 2, "findings": 3, "unknowns": 5},
+    "drc": null,
     "coverage": {"rules_total": 4, "rules_evaluated": 4, "rules_with_findings": 2, "components": 42, "nets": 36}
   },
   "rule_runs": [
@@ -76,9 +77,16 @@ severity 由规则定义，不由模型调整。verdict 只由 `P0/P1/P2` 决定
 }
 ```
 
+## DRC 字段（可选，`review --drc`）
+
+- `summary.drc`：`{all_green, pcb_passed, pcb_violations, sch_errors, sch_warnings, lceda_pro_version}`；未传 `--drc` 时为 `null`，并输出一条 `U-xxx`「DRC 结果未提供」。
+- `meta.external.lceda_pro`：编辑器版本号（未传 `--drc` 时为 `null`）。
+- `meta.external.drc`：完整明细 `{version, pcb:[{name, uuid, passed, result:{state,totalCount,failedItems,violations[≤20]}, error}], sch:[{schematic, page, counts:{fatalError,error,warn,other}, entries[≤20], error}], summary}`。
+- `report.md` 在覆盖与未知项之后插入「## DRC 状态」；verdict：`all_green=false` 时强制 `review_required`。
+
 ## verdict 语义
 
-- `review_required`：存在至少一条 `P0/P1/P2` finding。
+- `review_required`：存在至少一条 `P0/P1/P2` finding，或 `summary.drc.all_green=false`。
 - `no_finding_within_scope`：没有 `P0/P1/P2` finding；报告可能仍含 `INFO` 观察项与未知项，需与覆盖表一并阅读。
 - `cannot_review`：输入不足（工程无法解析、关键文件缺失）。
 

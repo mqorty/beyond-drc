@@ -28,7 +28,7 @@
 - 运行时结构：确定性脚本出事实 → 规则判定 → 宿主模型解释与验证建议。
 
 ## D-007 fixture 策略（2026-12-16）
-- `AD5941-EIS` 经项目负责人确认作为公开 fixture，已入库 `fixtures/AD5941-EIS/`。
+- `AD5941-EIS` 经项目负责人确认作为公开 fixture，已入库 `tests/fixtures/AD5941-EIS/`（测试资源，不随 skill 分发）。
 - 可补充 OSHWHub 上的开源硬件工程（需记录作者、链接与许可）。
 - “DRC 全绿但有缺陷”的样本通过**对真实板做最小变异**构造，保留变异前基线 DRC 证据。
 
@@ -68,6 +68,17 @@
   - R-002 关键词移除状态输出 `PG/PGOOD/POK/FAULT`（XL6019 的 `U7.PG` 属正常悬空）。
 - 结果：六板 `unresolved_pins=0`；发现（默认无 `--params`）：#1 MP4560 P2×2（U1.EN/U2.EN）、#2 XL6019 0、#3 f103c8t6 INFO×3、#4 STM32RCT6 P2×1（`USB` 网络无跨接电容）、#5 ADS1220 INFO×1、#6 OPA365 0。
 - 测试 51 个通过（新增空焊盘号过滤合成用例、状态输出不报用例）。
+
+## D-013 DRC/ERC 通过 lceda-pro 无头会话自动取得（2026-12-16）
+- 实测可用：`lceda-pro open --path <绝对路径> --headless true` → 轮询 `dmt_Project.waitForReady()` → `openDocument(pcbUuid)` + `pcb_Drc.check(true,false,false)` + `getDrcResult()`；原理图逐页 `sch_Drc.check(true,false,true)`（返回条目按 `type` 区分 `error/fatalError/warn`）。
+- `review --drc`：在工程**临时副本**上执行，原目录不被打开/修改；会话结束 `session close --destroy`；结果写入 `meta.external.drc`、`summary.drc`，`report.md` 增加「DRC 状态」段；提供 DRC 后不再输出“DRC 未提供”未知项；`all_green=false` 时 verdict 至少为 `review_required`。
+- 口径：`all_green = PCB 全部 passed 且违规 0 且原理图 error/fatalError 0`；sch `warn` 单独计数并列出规则名，不阻断。
+- 6 块外部板实测：f103c8t6 / ADS1220 / OPA365 前端 `all_green=true`；MP4560 / XL6019 / stm32f103rct6 各有 1 条 PCB `Netlist Error`（原理图与 PCB 网表不同步）。公开 fixture AD5941-EIS：PCB 120 条违规、sch 0 error / 5 warn，`all_green=false`，不作 DRC 全绿基线。
+
+## D-014 目录分层：skill 载荷与仓库工程资产分开（2026-12-16）
+- 成熟 Agent Skill 的解剖是 `SKILL.md + scripts/ + references/ (+ assets/)`；`fixtures/`、`tests/`、`docs/` 属于仓库级质量保障，不属于 skill 运行时载荷。
+- 调整：`fixtures/` 整体移入 `tests/fixtures/`（`git mv`），根目录只保留 skill 入口与运行所需的 `scripts/`、`references/`、`examples/`；测试样本不随 skill 分发。
+- 测试代码路径同步为 `tests/fixtures/AD5941-EIS`。
 
 ## 待定（OPEN）
 

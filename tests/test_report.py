@@ -12,7 +12,7 @@ from bdrc.eprj3 import build_facts
 from bdrc.report import build_report, render_markdown
 from bdrc.rules import run_rules
 
-FIXTURE = ROOT / "fixtures" / "AD5941-EIS"
+FIXTURE = ROOT / "tests" / "fixtures" / "AD5941-EIS"
 CLI = ROOT / "scripts" / "beyond_drc.py"
 
 
@@ -79,7 +79,7 @@ class CliTests(unittest.TestCase):
 
     def test_bad_input_returns_error_json(self):
         proc = subprocess.run(
-            [sys.executable, str(CLI), "review", str(ROOT / "fixtures" / "missing")],
+            [sys.executable, str(CLI), "review", str(ROOT / "tests" / "fixtures" / "missing")],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -99,8 +99,8 @@ class ReportTests(unittest.TestCase):
 
     def _report(self, stamp):
         return build_report(
-            self.facts, self.runs, self.hits, self.loose, "fixtures/AD5941-EIS",
-            "python scripts/beyond_drc.py review fixtures/AD5941-EIS", generated_at=stamp,
+            self.facts, self.runs, self.hits, self.loose, "tests/fixtures/AD5941-EIS",
+            "python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS", generated_at=stamp,
         )
 
     def test_report_is_deterministic(self):
@@ -192,6 +192,67 @@ class ReportTests(unittest.TestCase):
         self.assertIn("pcb/PCB1.epcb2", report["meta"]["input"]["hashes"])
         self.assertEqual(len(report["meta"]["input"]["hashes"]["pcb/PCB1.epcb2"]), 64)
         self.assertIn("review", report["meta"]["command"])
+
+    def _drc(self, all_green=True, pcb_violations=0):
+        return {
+            "version": "4.1.128",
+            "pcb": [
+                {
+                    "name": "PCB1",
+                    "passed": all_green,
+                    "result": {"state": "passed" if all_green else "failed", "totalCount": pcb_violations},
+                    "error": None,
+                }
+            ],
+            "sch": [
+                {
+                    "schematic": "Schematic1",
+                    "page": "P1",
+                    "counts": {"fatalError": 0, "error": 0, "warn": 1, "other": 0},
+                    "entries": [{"type": "warn", "rule": "ATTRMATCHCODE", "primitives": []}],
+                    "error": None,
+                }
+            ],
+            "summary": {
+                "pcb_passed": all_green,
+                "pcb_violations": pcb_violations,
+                "sch_errors": 0,
+                "sch_warnings": 1,
+                "all_green": all_green,
+            },
+        }
+
+    def test_drc_result_replaces_drc_unknown_and_renders_section(self):
+        report = build_report(
+            self.facts, self.runs, self.hits, self.loose, "input", "cmd --drc",
+            generated_at="2026-12-16T00:00:00+08:00", drc=self._drc(True, 0),
+        )
+        self.assertTrue(report["summary"]["drc"]["all_green"])
+        self.assertEqual(report["meta"]["external"]["lceda_pro"], "4.1.128")
+        missing = [u["missing"] for u in report["unknowns"]]
+        self.assertFalse(any("未提供，本报告不复核 DRC 状态" in m for m in missing))
+        markdown = render_markdown(report, self.facts)
+        self.assertIn("## DRC 状态", markdown)
+        self.assertIn("all_green=true", markdown)
+        self.assertIn("PCB PCB1：state=passed，违规 0", markdown)
+
+    def test_drc_failure_makes_verdict_review_required(self):
+        empty_facts = {
+            "project": {"name": "empty", "files": {}, "stats": {"components": 0, "nets": 0}, "pcb_files": []},
+            "components": [],
+            "nets": {},
+        }
+        runs, hits, loose = run_rules(empty_facts)
+        report = build_report(
+            empty_facts, runs, hits, loose, "empty", "review --drc",
+            generated_at="2026-12-16T00:00:00+08:00", drc=self._drc(False, 2),
+        )
+        self.assertEqual(report["summary"]["counts"]["findings"], 0)
+        self.assertFalse(report["summary"]["drc"]["all_green"])
+        self.assertEqual(report["summary"]["verdict"], "review_required")
+        markdown = render_markdown(report, empty_facts)
+        self.assertIn("all_green=false", markdown)
+        self.assertIn("违规 2", markdown)
 
     def test_empty_hits_gives_no_finding_verdict(self):
         empty_facts = {

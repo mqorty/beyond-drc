@@ -207,7 +207,7 @@ class ConnectorDirectTests(unittest.TestCase):
         self.assertEqual(rule_connector_direct_to_ic(f)[0], [])
 
     def test_fixture_rule_runs(self):
-        facts_data = build_facts(ROOT / "fixtures" / "AD5941-EIS")
+        facts_data = build_facts(ROOT / "tests" / "fixtures" / "AD5941-EIS")
         runs, hits, _ = run_rules(facts_data)
         self.assertEqual([r["rule"] for r in runs], ["R-001", "R-002", "R-003", "R-004"])
         by_rule = {}
@@ -282,7 +282,7 @@ class PullupRuleTests(unittest.TestCase):
         self.assertIn("SDA_X", unknowns[0]["missing"])
 
     def test_no_params_emits_loose_unknown(self):
-        facts_data = build_facts(ROOT / "fixtures" / "AD5941-EIS")
+        facts_data = build_facts(ROOT / "tests" / "fixtures" / "AD5941-EIS")
         _, _, loose = run_rules(facts_data)
         self.assertTrue(any(u["about"] == "R-004" for u in loose))
 

@@ -8,7 +8,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from bdrc.eprj3 import ProjectError, build_facts, natural_key
 from bdrc.rules import is_capacitor, is_ground_net, is_supply_pin
 
-FIXTURE = ROOT / "fixtures" / "AD5941-EIS"
+FIXTURE = ROOT / "tests" / "fixtures" / "AD5941-EIS"
 
 
 class NaturalKeyTests(unittest.TestCase):
@@ -154,7 +154,7 @@ class FixtureFactsTests(unittest.TestCase):
 
     def test_missing_project_raises(self):
         with self.assertRaises(ProjectError):
-            build_facts(ROOT / "fixtures" / "does-not-exist")
+            build_facts(ROOT / "tests" / "fixtures" / "does-not-exist")
 
 
 if __name__ == "__main__":

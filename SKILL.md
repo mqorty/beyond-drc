@@ -3,7 +3,7 @@ name: beyond-drc
 description: 面向嘉立创EDA专业版 .eprj3 工程的只读设计复核（DRC 之后、打板之前），覆盖电源与上电通路、引脚级电气边界等失效类，输出带证据编号的 JSON/Markdown 报告与验证清单。当用户问“这块板 DRC 过了能不能打样”“帮我复核这块板的供电/上电/接口有没有隐患”“读一下这个 .eprj3 工程”时使用。
 license: Apache-2.0
 metadata:
-  version: 0.4.1
+  version: 0.5.0
 ---
 
 # beyond-drc
@@ -25,8 +25,11 @@ metadata:
 ```bash
 python scripts/beyond_drc.py review <工程目录或 .eprj3 文件> --out out/review
 python scripts/beyond_drc.py review <工程目录或 .eprj3 文件> --params intent.json --out out/review
+python scripts/beyond_drc.py review <工程目录或 .eprj3 文件> --drc --out out/review
 python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/facts
 ```
+
+`--drc` 在工程临时副本上启动 `lceda-pro` 无头会话，运行 PCB DRC 与各页原理图 DRC，结果写入 `report.json`（`meta.external.drc`、`summary.drc`）并在 `report.md` 增加「DRC 状态」段；不打开或修改原工程。本机没有 `lceda-pro` 时该选项返回 `ok:false`（退出码 2）。
 
 `--params` 是可选的设计意图参数文件，当前支持声明需要上拉的网络：
 
@@ -45,8 +48,9 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 
 ## 汇报口径
 
-1. 先报 `verdict` 与计数：`review_required`（存在 P0/P1/P2 待处理项）、`no_finding_within_scope`（本版本规则与已读数据范围内没有待处理项，可能含 INFO 观察与未知项）、`cannot_review`（输入不足）。
-2. 报覆盖表：每条形如 `R-001 FC-P05 供电网络上没有跨接至地的电容 发现 0 未知 1`。
+1. 先报 `verdict` 与计数：`review_required`（存在 P0/P1/P2 待处理项，或 DRC 存在 error/违规）、`no_finding_within_scope`（本版本规则与已读数据范围内没有待处理项，可能含 INFO 观察与未知项）、`cannot_review`（输入不足）。
+2. 若 `summary.drc` 非空，先报 DRC 状态：`all_green`、每个 PCB 的 `state` 与违规数、每页原理图的 error/warn 数及规则名。`all_green=false` 时即使发现列表为空也属 `review_required`。
+3. 报覆盖表：每条形如 `R-001 FC-P05 供电网络上没有跨接至地的电容 发现 0 未知 1`。
 3. 逐条报 finding：编号、严重度、规则与失效类、通道、claim、证据编号及定位、影响、验证方法。`inferred` 条目的 claim 原文带“待验证”，转述时保留；`INFO` 条目按观察陈述，不表述为缺陷。
 4. 单列未知项 `U-xxx`：缺什么、怎么补。
 5. 不修改 severity；`P0` 条目原样转述。
@@ -71,7 +75,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 ## 边界
 
 - 只读工程目录：不写入、不重命名、不删除；产物只写到 `--out` 指定目录（默认 `out/`）。
-- 不执行 DRC/ERC、仿真或实测；报告缺少 DRC 状态时记为 `U-xxx`。
+- 不执行仿真或实测；报告缺少 `--drc` 时，把 DRC 状态记为 `U-xxx`。
 - 器件手册参数不凭记忆填写：未知即 `U-xxx`，获取方式写入未知项与 finding 的验证字段。
 - 规则按失效类别组织，不绑定具体位号或芯片型号；设计意图来自 `--params`，不内置于规则。
 - 结论限定在本版本规则与已读取数据范围内。

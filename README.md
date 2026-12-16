@@ -14,7 +14,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
 
-## 已实现规则（v0.4.1）
+## 已实现规则（v0.5.0）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -37,13 +37,16 @@ cd beyond-drc
 
 ```bash
 # 抽取确定性事实（project.json / components.json / nets.json）
-python scripts/beyond_drc.py facts fixtures/AD5941-EIS --out out/facts
+python scripts/beyond_drc.py facts tests/fixtures/AD5941-EIS --out out/facts
 
 # 运行规则并生成报告（report.json / report.md）
-python scripts/beyond_drc.py review fixtures/AD5941-EIS --out out/review
+python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --out out/review
 
 # 带设计意图参数：声明需要上拉的网络与目标电源轨
-python scripts/beyond_drc.py review fixtures/AD5941-EIS --params examples/intent.example.json --out out/review-params
+python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/intent.example.json --out out/review-params
+
+# 附带 DRC：在临时副本上调用 lceda-pro 无头会话，执行 PCB 与原理图 DRC/ERC
+python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --drc --out out/review-drc
 ```
 
 `review` 的标准输出为一行 JSON 摘要：
@@ -74,9 +77,17 @@ python scripts/beyond_drc.py review fixtures/AD5941-EIS --params examples/intent
 
 网络名不在网表、电阻 Value 无法解析、阻值为 0Ω 等情形记入未知项；未提供 `pullups` 时 R-004 输出一条“无输入”未知项。
 
+### DRC 接口（`--drc`）
+
+- 依赖本机 `lceda-pro`（嘉立创EDA专业版 4.1.70+，`lceda-pro.exe` 在 PATH 或默认安装目录）。
+- 流程：把工程复制到临时目录 → `lceda-pro open --headless true` → 对每个 PCB 调 `pcb_Drc.check` / `getDrcResult`，对每页原理图调 `sch_Drc.check` → `session close --destroy`；原工程不被打开或修改。
+- 结果写入 `report.json` 的 `meta.external.drc` 与 `summary.drc`（`all_green`、`pcb_passed`、`pcb_violations`、`sch_errors`、`sch_warnings`、`lceda_pro_version`），`report.md` 增加「DRC 状态」段；提供 DRC 后不再输出「DRC 结果未提供」未知项。
+- 判定口径：`all_green = PCB 全部 passed 且 PCB 违规数 0 且原理图 error/fatalError 为 0`；原理图 `warn` 单独计数并在报告列出规则名，不阻断 `all_green`。`all_green=false` 时 verdict 记为 `review_required`。
+- `lceda-pro` 不可用或调用失败时返回 `{"ok": false, "error": "..."}`，退出码 2，不修改工程。
+
 ### 在 AD5941-EIS 上的结果
 
-`fixtures/AD5941-EIS` 为 42 元件、36 网络的真实工程。默认 `review` 输出：
+`tests/fixtures/AD5941-EIS` 为 42 元件、36 网络的真实工程。默认 `review` 输出：
 
 - 结论 `review_required`：P1 0 / P2 1 / INFO 2，发现 3 项，未知项 5 项。
 - F-001（P2，R-002，inferred）：`U2.CT`（TPS3808G33DBVR 的延时配置脚）所在焊盘未连接任何网络，需查手册确认悬空默认行为。
@@ -88,6 +99,8 @@ python scripts/beyond_drc.py review fixtures/AD5941-EIS --params examples/intent
 
 报告全文由命令复现，`report.json` 内记录输入文件 sha256、版本与执行命令。
 
+`--drc` 实测（lceda-pro 4.1.128）：该 fixture 的 PCB 有 120 条违规（`Safe Spacing` 等）、原理图 0 error / 5 warn，`all_green=false`；因此它只作解析与规则 fixture，**不作 DRC 全绿基线**。DRC 全绿的板见 `docs/validation-boards.md`（f103c8t6、ADS1220 模块、OPA365 前端）。
+
 ## 输出结构
 
 `report.json` 顶层字段：
@@ -95,11 +108,13 @@ python scripts/beyond_drc.py review fixtures/AD5941-EIS --params examples/intent
 | 字段 | 内容 |
 | :--- | :--- |
 | `meta` | skill 版本、生成时间、命令、输入路径与文件哈希 |
-| `summary` | verdict、按严重度计数、覆盖率 |
+| `summary` | verdict、按严重度计数、`drc` 摘要（未传 `--drc` 时为 `null`）、覆盖率 |
 | `rule_runs` | 每条规则的发现数与未知项数 |
 | `findings` | `F-xxx`：规则、失效类、severity、channel、claim、evidence、unknowns、impact、verify |
 | `unknowns` | `U-xxx`：关联对象、缺失信息、获取方式 |
 | `evidence` | `E-xxx`：source、locator、excerpt |
+
+`report.json` 的 `meta.external` 记录 `lceda_pro` 版本与 `drc` 明细（PCB 违规列表、原理图每页 error/warn 计数与规则名）。
 
 `report.md` 按固定顺序渲染：结论、覆盖与未知项、发现、未知项、验证清单、证据索引、覆盖范围。
 
@@ -109,7 +124,7 @@ python scripts/beyond_drc.py review fixtures/AD5941-EIS --params examples/intent
 python -m unittest discover -s tests -v
 ```
 
-51 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、空焊盘号过滤与 `extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数文件校验与报错、报告结构与确定性、CLI 错误路径。
+53 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、空焊盘号过滤与 `extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数文件校验与报错、DRC 结果的报告渲染与 verdict 影响、报告结构与确定性、CLI 错误路径。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -134,11 +149,13 @@ beyond-drc/
 │       ├── records.py             # .esch2/.epcb2 记录流读取
 │       ├── eprj3.py               # 工程索引与 PCB 事实抽取
 │       ├── rules.py               # 规则 R-001 ~ R-004
-│       └── report.py              # report.json / report.md
-├── fixtures/
-│   ├── README.md                  # fixture 来源、授权与变异登记
-│   └── AD5941-EIS/                # 公开 fixture（42 元件 / 36 网络）
-├── tests/                         # unittest 测试（51 个）
+│       ├── report.py              # report.json / report.md
+│       └── cli_drc.py             # --drc：lceda-pro 无头 DRC（临时副本）
+├── tests/
+│   ├── fixtures/                  # 测试样本（不随 skill 分发）
+│   │   ├── README.md              # 来源、授权与变异登记
+│   │   └── AD5941-EIS/            # 公开 fixture（42 元件 / 36 网络）
+│   └── test_*.py                  # unittest 测试（53 个）
 ├── docs/
 │   ├── decisions.md               # 决策记录
 │   ├── roadmap.md                 # 里程碑

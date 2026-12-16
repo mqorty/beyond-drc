@@ -22,7 +22,9 @@ def _now_iso() -> str:
     return datetime.now(_LOCAL_TZ).replace(microsecond=0).isoformat()
 
 
-def build_report(facts, runs, hits, loose_unknowns, input_path, command, generated_at=None) -> dict:
+def build_report(
+    facts, runs, hits, loose_unknowns, input_path, command, generated_at=None, drc=None
+) -> dict:
     ordered = sorted(
         hits,
         key=lambda h: (SEVERITY_ORDER.get(h["severity"], 9), h["rule"], h["claim"]),
@@ -59,13 +61,14 @@ def build_report(facts, runs, hits, loose_unknowns, input_path, command, generat
 
     for entry in loose_unknowns:
         unknown_id(entry, entry.get("about", "project"))
-    unknown_id(
-        {
-            "missing": "lceda-pro DRC/ERC 结果未提供，本报告不复核 DRC 状态",
-            "how_to_get": "在 lceda-pro 中运行 DRC/ERC，或提供结果文件",
-        },
-        "project",
-    )
+    if drc is None:
+        unknown_id(
+            {
+                "missing": "lceda-pro DRC/ERC 结果未提供，本报告不复核 DRC 状态",
+                "how_to_get": "在 lceda-pro 中运行 DRC/ERC，或用 review --drc 在临时副本上执行",
+            },
+            "project",
+        )
 
     findings = []
     for number, hit in enumerate(ordered, 1):
@@ -102,7 +105,19 @@ def build_report(facts, runs, hits, loose_unknowns, input_path, command, generat
             }
         )
 
-    actionable = counts["P0"] + counts["P1"] + counts["P2"]
+    drc_info = None
+    if drc is not None:
+        drc_summary = drc.get("summary") or {}
+        drc_info = {
+            "all_green": bool(drc_summary.get("all_green")),
+            "pcb_passed": drc_summary.get("pcb_passed"),
+            "pcb_violations": drc_summary.get("pcb_violations", 0),
+            "sch_errors": drc_summary.get("sch_errors", 0),
+            "sch_warnings": drc_summary.get("sch_warnings", 0),
+            "lceda_pro_version": drc.get("version"),
+        }
+    drc_blocking = bool(drc_info and not drc_info["all_green"])
+    actionable = counts["P0"] + counts["P1"] + counts["P2"] > 0 or drc_blocking
     verdict = "review_required" if actionable else "no_finding_within_scope"
 
     return {
@@ -115,11 +130,16 @@ def build_report(facts, runs, hits, loose_unknowns, input_path, command, generat
                 "path": str(input_path),
                 "hashes": facts["project"].get("files", {}),
             },
-            "external": {"lceda_pro": None, "drc_log": None},
+            "external": {
+                "lceda_pro": (drc.get("version") if drc else None),
+                "drc_log": None,
+                "drc": drc,
+            },
         },
         "summary": {
             "verdict": verdict,
             "counts": counts,
+            "drc": drc_info,
             "coverage": {
                 "rules_total": len(RULES),
                 "rules_evaluated": len(runs),
@@ -178,6 +198,36 @@ def render_markdown(report: dict, facts: dict) -> str:
         f"未知项 {counts['unknowns']} 项（见文末清单）。"
     )
     lines.append("")
+    drc_detail = (meta.get("external") or {}).get("drc")
+    if drc_detail:
+        drc_summary = drc_detail.get("summary") or {}
+        lines.append("## DRC 状态")
+        lines.append("")
+        lines.append(
+            f"来源：lceda-pro {drc_detail.get('version') or '?'}（无头会话，工程临时副本）；"
+            f"all_green={str(bool(drc_summary.get('all_green'))).lower()}"
+        )
+        for item in drc_detail.get("pcb", []):
+            res = item.get("result") or {}
+            state = res.get("state") or ("error" if item.get("error") else "?")
+            text = f"- PCB {item.get('name')}：state={state}，违规 {res.get('totalCount', 0)}"
+            if item.get("error"):
+                text += f"，错误：{item.get('error')}"
+            lines.append(text)
+        for item in drc_detail.get("sch", []):
+            if item.get("error"):
+                lines.append(f"- 原理图 {item.get('schematic')}/{item.get('page')}：错误 {item.get('error')}")
+                continue
+            counts_sch = item.get("counts") or {}
+            errors = counts_sch.get("error", 0) + counts_sch.get("fatalError", 0)
+            rules = ", ".join(
+                f"{entry.get('type')} {entry.get('rule')}" for entry in (item.get("entries") or [])
+            )
+            suffix = f"（{rules}）" if rules else ""
+            lines.append(
+                f"- 原理图 {item.get('schematic')}/{item.get('page')}：error {errors}，warn {counts_sch.get('warn', 0)}{suffix}"
+            )
+        lines.append("")
 
     lines.append("## 发现")
     lines.append("")

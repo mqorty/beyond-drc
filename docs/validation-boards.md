@@ -37,8 +37,24 @@
 
 六块板合计：`unresolved_pins=0`；`extra_pads=6`（#2:2，#3:4）；`ignored_padnet_records=251`；全部 `ignored_component_records=0`（除 AD5941-EIS 的 23 条占位记录外）。
 
+## DRC / ERC 实测（`review --drc`，lceda-pro 4.1.128 无头会话，临时副本）
+
+| # | 工程 | PCB 结果 | 原理图 error / warn | `all_green` | 说明 |
+| :-- | :--- | :--- | :---: | :---: | :--- |
+| 1 | MP4560 | failed：1 条 `Netlist Error`（PCB and schematic netlist does not match） | 0 / 1 | false | 导出的原理图与 PCB 网表不同步 |
+| 2 | XL6019 | 两个 PCB 均 failed：各 1 条 `Netlist Error` | 0 / 28（control 20、power 8） | false | 工程内含 1 个空 PCB1 与有效 PCB_XL6019_SEPIC |
+| 3 | f103c8t6 | passed，违规 0 | 0 / 0 | **true** | 完全干净：0 违规、0 警告 |
+| 4 | stm32f103rct6 | failed：1 条 `Netlist Error` | 0 / 14 | false | 两页原理图各 7 warn |
+| 5 | ADS1220 | passed，违规 0 | 0 / 224 | **true** | 警告以未用引脚 `CHECKFLOATPIN` 类为主 |
+| 6 | OPA365 前端 | passed，违规 0 | 0 / 1 | **true** | 单页，1 条警告 |
+
+口径：`all_green = PCB 全部 passed 且违规 0 且原理图 error/fatalError 为 0`；原理图 `warn` 计数但不阻断。`Netlist Error` 说明该导出副本的原理图与 PCB 网表不一致（可能需要在客户端重新同步后另存）。
+
+公开 fixture `tests/fixtures/AD5941-EIS` 实测：PCB failed，120 条违规（`Safe Spacing` / `copperThickness1oz` 等）、原理图 0 error / 5 warn，`all_green=false`；仅作解析/规则 fixture，不作 DRC 全绿基线。
+
 ## 角色建议
 
-- **变异基线候选**：#6 OPA365 前端（37 元件、单页、默认 0 发现）或 #2 XL6019（30 元件、四页、双 PCB 文件，适合同时验证多页）。
-- **盲测板**：#5 ADS1220（62 元件，DC-DC + LDO + 基准 + ADC + SPI，含 1 条 INFO）或 #1 MP4560。
+- **变异基线候选**：#3 f103c8t6（25 元件、单页、DRC/ERC 0 违规 0 警告、默认 0 条 P0/P1/P2）为首选；#6 OPA365 前端（37 元件、单页、0 违规 1 警告、默认 0 发现）为备选。
+- **盲测板**：#5 ADS1220（62 元件，DC-DC + LDO + 基准 + ADC + SPI，PCB 0 违规，1 条 INFO）或 #3。
+- **非全绿样本**：#1、#2、#4 的 `Netlist Error` 可作为“DRC 非全绿”报告演示（`all_green=false` 触发 `review_required`）。
 - **回归集**：全部 6 块；规则调整后重跑本表对比发现变化。

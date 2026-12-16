@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bdrc import __version__
+from bdrc.cli_drc import run_drc
 from bdrc.eprj3 import ProjectError, build_facts, write_facts
 from bdrc.records import RecordError
 from bdrc.report import build_report, write_report
@@ -64,23 +65,27 @@ def cmd_review(args) -> int:
             raise ProjectError(f"{params_path}: params 顶层必须是 JSON 对象")
         params_display = f" --params {_display_path(params_path)}"
     runs, hits, loose_unknowns = run_rules(facts, params)
+    drc = run_drc(args.project) if getattr(args, "drc", False) else None
     out = Path(args.out) if args.out else Path("out") / "review"
     input_display = _display_path(Path(args.project))
     command = f"python scripts/beyond_drc.py review {input_display}{params_display}"
+    if drc is not None:
+        command += " --drc"
     report = build_report(
-        facts, runs, hits, loose_unknowns, input_display, command
+        facts, runs, hits, loose_unknowns, input_display, command, drc=drc
     )
     written = write_report(report, facts, out)
-    _emit(
-        {
-            "ok": True,
-            "out": _display_path(out),
-            "files": [p.name for p in written],
-            "verdict": report["summary"]["verdict"],
-            "findings": report["summary"]["counts"]["findings"],
-            "unknowns": report["summary"]["counts"]["unknowns"],
-        }
-    )
+    payload = {
+        "ok": True,
+        "out": _display_path(out),
+        "files": [p.name for p in written],
+        "verdict": report["summary"]["verdict"],
+        "findings": report["summary"]["counts"]["findings"],
+        "unknowns": report["summary"]["counts"]["unknowns"],
+    }
+    if drc is not None:
+        payload["drc_all_green"] = report["summary"]["drc"]["all_green"]
+    _emit(payload)
     return 0
 
 
@@ -101,6 +106,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_review.add_argument("project", help=".eprj3 folder or index file")
     p_review.add_argument("--out", help="output directory (default: out/review)")
     p_review.add_argument("--params", help="optional design-intent JSON file (e.g. declared pull-ups)")
+    p_review.add_argument(
+        "--drc",
+        action="store_true",
+        help="also run lceda-pro headless PCB/SCH DRC on a temp copy and record the result",
+    )
     p_review.set_defaults(func=cmd_review)
     return parser
 
