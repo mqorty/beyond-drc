@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Node (仅当以后引入 skill 打包/校验工具时)
+node_modules/
+
+# 审查产物（默认写到 out/，不入库）
+out/
+*.local.json
+
+# OS / 编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
