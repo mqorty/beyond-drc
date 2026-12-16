@@ -1,0 +1,90 @@
+{
+  "name": "AD5941-EIS",
+  "owner_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "creator_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "created_at": "2026-12-09 16:37:29",
+  "updated_at": "2026-12-09 16:37:29",
+  "modifier_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "content": "AD5941 three-electrode electrochemical impedance spectroscopy front end",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "71b4f0e8697e2e68",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "f873da887003c17a": {
+        "uuid": "f873da887003c17a",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "dd528a79bced697e": {
+        "uuid": "dd528a79bced697e",
+        "name": "Schematic1",
+        "board": "f873da887003c17a",
+        "source": "",
+        "version": "1796894551594",
+        "updateTime": 1796894551594
+      }
+    },
+    "sheets": {
+      "a4b3a88df627e7e3": {
+        "uuid": "a4b3a88df627e7e3",
+        "title": "AD5941 Front End",
+        "schematic_uuid": "dd528a79bced697e",
+        "zIndex": 1,
+        "source": "",
+        "version": "1796894551594",
+        "updateTime": 1796894551594
+      }
+    },
+    "pcbs": {
+      "b0ebd42ddc658b51": {
+        "uuid": "b0ebd42ddc658b51",
+        "title": "PCB1",
+        "board": "f873da887003c17a",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1796969789276",
+        "updateTime": 1796969789276
+      }
+    },
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {
+      "uuid": "0819f05c4eef4c71ace90d822a990e87"
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "71b4f0e8697e2e68",
+    "settings": {
+      "UNIVERSAL": {
+        "dataType": "UNIVERSAL",
+        "data": {
+          "allowLibRename": true,
+          "defaultNetName": true,
+          "wireMultipleNet": true,
+          "netFlagCrossLayerConnection": true,
+          "netLabelCrossPageConnection": true,
+          "busGenerateNetClass": true,
+          "relevanceDisplayRow": "SINGLE",
+          "relevanceBelongSchPage": "NAME",
+          "relevanceLocation": "ZONE",
+          "multipartCrossLayer": true,
+          "nonElectronicAddIntoBom": false,
+          "nonElectronicUpdatePcb": false
+        }
+      }
+    }
+  }
+}
