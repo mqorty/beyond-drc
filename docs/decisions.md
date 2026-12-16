@@ -80,6 +80,12 @@
 - 调整：`fixtures/` 整体移入 `tests/fixtures/`（`git mv`），根目录只保留 skill 入口与运行所需的 `scripts/`、`references/`、`examples/`；测试样本不随 skill 分发。
 - 测试代码路径同步为 `tests/fixtures/AD5941-EIS`。
 
+## D-015 元件 Value 取值优先级与变异流程（2026-12-16）
+- 发现：PCB 文件的 `DEVICE.META.attributes.Value` 是库默认值（f103c8t6 电阻显示 1k），真实实例值在 `COMPONENT.attrs.attrs.Value`（如 R2=10k）以及原理图页 `ATTR Value`。
+- 取值优先级改为：PCB `COMPONENT.attrs.attrs.Value` → `DEVICE.META.attributes.Value`，再由原理图页实例 `Value` 覆盖；`stats.schematic_value_overrides` 记录被原理图覆盖的元件数。
+- 变异流程：`tools/mutate_sch_value.py` 改原理图与 PCB 实例 Value → `tools/apply_import_changes.py` 用无头会话执行 `pcb_Document.importChanges(undefined,true)` + `save()`（否则 PCB DRC 报 1 条 `Netlist Error`）→ `review --params … --drc`。
+- 首个变异 M-001：f103c8t6 的 R2 10k→100k，DRC 仍全绿（PCB 0 违规、原理图 0 error 0 warn），R-004 由 0 命中 → 1 条 P2，verdict 由 `no_finding_within_scope` → `review_required`；对照 N-001（R2 原值 + 同参数）0 命中。详见 `docs/mutations.md`。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

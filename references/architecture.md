@@ -74,6 +74,7 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - 记录行：`{record}||{attrs}|`，无属性时为 `{record}|||`；`DOCHEAD` 开启新文档。
 - PCB 文档（`docType=PCB`）：`COMPONENT` 提供坐标/角度/面；`ATTR` 提供 `Designator` / `Device` / `Footprint`，同一 `(parentId, key)` 取最大 ticket；`PAD_NET` 的 id 为 `["PAD_NET", 元件 id, 焊盘号, 引脚引用]`，`padNet` 为网络名。
 - 器件元数据链：`Device`（uuid）→ `DEVICE` 文档的 `META.attributes`，含 `Symbol`、`Manufacturer Part`、`Supplier Part`、`Value`。
+- 元件 `Value` 取值优先级：PCB `COMPONENT.attrs.attrs.Value` → `DEVICE.META.attributes.Value`，再由原理图页实例 `ATTR Value` 覆盖；`stats.schematic_value_overrides` 记录原理图覆盖的元件数（库默认值不可信：f103c8t6 的 PCB DEVICE 默认 1k，实际 R2=10k）。
 - 引脚名映射：`Symbol` → `SYMBOL` 文档的 `PIN` 记录 → `ATTR(key=Pin Number|Pin Name|Pin Type)`；以焊盘号等于引脚号匹配。匹配不到时 `pin` 为 `null` 并计入 `unresolved_pins`。
 - 无属性或无位号的 `COMPONENT` 记录（未放置/占位）被跳过并计入 `ignored_component_records`。
 - `PAD_NET` 的 id 若焊盘号为空（`["PAD_NET", 元件id, "", 引用]`），视为原始/历史记录跳过并计入 `ignored_padnet_records`（XL6019 工程实测 251 行）。

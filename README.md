@@ -124,7 +124,7 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --drc --out out/re
 python -m unittest discover -s tests -v
 ```
 
-53 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、空焊盘号过滤与 `extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数文件校验与报错、DRC 结果的报告渲染与 verdict 影响、报告结构与确定性、CLI 错误路径。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+54 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、Value 实例覆盖、空焊盘号过滤与 `extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数文件校验与报错、DRC 结果的报告渲染与 verdict 影响、报告结构与确定性、CLI 错误路径。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -155,12 +155,16 @@ beyond-drc/
 │   ├── fixtures/                  # 测试样本（不随 skill 分发）
 │   │   ├── README.md              # 来源、授权与变异登记
 │   │   └── AD5941-EIS/            # 公开 fixture（42 元件 / 36 网络）
-│   └── test_*.py                  # unittest 测试（53 个）
+│   └── test_*.py                  # unittest 测试（54 个）
+├── tools/                         # 仓库级开发工具（不随 skill 分发）
+│   ├── mutate_sch_value.py        # 复制工程并改一处元件 Value
+│   └── apply_import_changes.py    # 无头 importChanges 同步原理图→PCB
 ├── docs/
 │   ├── decisions.md               # 决策记录
 │   ├── roadmap.md                 # 里程碑
 │   ├── status.md                  # 进度与投稿素材
-│   └── validation-boards.md       # 6 块外部验证板台账
+│   ├── validation-boards.md       # 6 块外部验证板台账（含 DRC 状态）
+│   └── mutations.md               # 变异基准记录（M-001 / N-001）
 └── LICENSE                        # Apache-2.0
 ```
 
@@ -171,6 +175,7 @@ beyond-drc/
 - 失效类目录：`references/failure-taxonomy.md`
 - 输出契约：`references/output-contract.md`
 - 决策与计划：`docs/decisions.md`、`docs/roadmap.md`、`docs/status.md`
+- 验证与变异：`docs/validation-boards.md`、`docs/mutations.md`
 
 ## 许可
 

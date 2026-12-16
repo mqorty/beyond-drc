@@ -14,21 +14,22 @@
 | 设计意图参数 | 完成 | `review --params`；`pullups` 声明；`examples/intent.example.json` |
 | DRC / ERC 自动取证 | 完成 | `review --drc`：lceda-pro 4.1.128 无头会话在临时副本上跑 PCB + 逐页原理图 DRC；结果入 `meta.external.drc` 与「DRC 状态」段 |
 | 外部验证集 | 6 块板已跑通 | `docs/validation-boards.md`：电源 2、MCU 接口 2、模拟 2；六板 `unresolved_pins=0`；DRC 全绿 3 块（f103c8t6 0 违规 0 警告、ADS1220、OPA365 前端），3 块有 1 条 `Netlist Error` |
-| 可运行测试 | 53 个通过 | `python -m unittest discover -s tests -v` |
+| 可运行测试 | 54 个通过 | `python -m unittest discover -s tests -v` |
 | 真实工程结果（公开 fixture） | 已复现 | `review tests/fixtures/AD5941-EIS`：`review_required`，P2 1 + INFO 2，未知 5；`--drc` 显示 PCB 120 违规 / 原理图 0 error 5 warn（不作 DRC 全绿基线） |
 | 六块外部板的规则表现 | 已复现 | #1 P2×2（`U1.EN`、`U2.EN` 悬空待查）；#2 0；#3 INFO×3（GPIO/SWD 排针直连）；#4 P2×1（`USB` 网络无跨接电容）；#5 INFO×1（CN1.5→DOUT）；#6 0 |
 | 模型评审 | 已执行 | `gpt-6.3-astra` 红队评审；规则模型据此修订（D-010、D-011、D-012） |
-| 变异基准 | 待开始 | W4：6 缺陷变异 + 6 合理反例 + 3 块原板；首选基线 #3 f103c8t6（DRC 0 违规 0 警告） |
+| 变异基准 | 已起步 | M-001：f103c8t6 上拉 R2 10k→100k，DRC 仍全绿（0 违规/0 错误），R-004 0→1 条 P2、verdict 翻转；对照 N-001 0 命中；见 `docs/mutations.md` |
 | 演示视频 | 待开始 | W5 |
 | 2000 字简述 | 素材即本文件 | 截稿前压缩 |
 
-**当前一句话**：`beyond-drc` 离线解析 7 块真实 `.eprj3` 工程（`unresolved_pins` 全 0），通过 `--drc` 无头调用 lceda-pro 自动取得 PCB/原理图 DRC 证据（3 块全绿、3 块为网表不同步），4 条规则产出带证据的发现与未知项，53 个测试通过。
+**当前一句话**：`beyond-drc` 离线解析 7 块真实 `.eprj3` 工程（`unresolved_pins` 全 0），`--drc` 无头取得 PCB/原理图 DRC 证据（3 块全绿），4 条规则产出带证据的发现与未知项；首个变异基准 M-001 已验证“DRC 全绿但规则命中、verdict 翻转”；54 个测试通过。
 
 ## 证据索引
 
 - 决策：`docs/decisions.md`
 - 计划：`docs/roadmap.md`
 - 外部验证板台账：`docs/validation-boards.md`
+- 变异基准记录：`docs/mutations.md`
 - 输出契约：`references/output-contract.md`
 - 失效类目录：`references/failure-taxonomy.md`
 - 示例产物：运行 `python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --out out/review` 生成

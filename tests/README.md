@@ -8,12 +8,12 @@ python -m unittest discover -s tests -v
 
 仅使用标准库 `unittest`，离线、无 GUI、无网络。
 
-## 测试清单（53 个）
+## 测试清单（54 个）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
 | `tests/test_records.py` | 6 | 记录流：`\|\|\|` 无属性行、带属性行、空行、非法 JSON 行号、尾部脏数据、`DOCHEAD` 分段 |
-| `tests/test_facts.py` | 12 | fixture 事实：42 元件 / 36 网络 / 128 已连 / 20 未连 / 0 未解析引脚 / 23 占位记录；U1 49 引脚名映射；AVDD、IOVDD、RESET# 网络成员；确定性；缺失工程报错；自然序；供电/地/电容识别（含 `VDDA`、`VDD_1`、`VCCIO`、`VBUS`、`V+`，`VREF*` 不算）；空焊盘号 `PAD_NET` 跳过与 `extra_pads` / `unresolved_pins` 区分（合成最小工程） |
+| `tests/test_facts.py` | 13 | fixture 事实：42 元件 / 36 网络 / 128 已连 / 20 未连 / 0 未解析引脚 / 23 占位记录；U1 49 引脚名映射；AVDD、IOVDD、RESET# 网络成员；确定性；缺失工程报错；自然序；供电/地/电容识别（含 `VDDA`、`VDD_1`、`VCCIO`、`VBUS`、`V+`，`VREF*` 不算）；空焊盘号 `PAD_NET` 跳过与 `extra_pads` / `unresolved_pins` 区分；PCB 实例属性 Value 与原理图 Value 覆盖 |
 | `tests/test_rules.py` | 23 | 电阻值解析 2；R-001 正负例 5；R-002 正负例 4（含状态输出 `PG/PGOOD/POK` 不报）；R-003 正负例与聚合 6（含 fixture 命中计数 `{R-002: 1, R-003: 2}`）；R-004 正负例与未知项 6 |
 | `tests/test_report.py` | 12 | CLI `facts` / `review` 端到端、报告引用完整性、Markdown 版式、错误输入与非法参数返回 `ok:false` + 退出码 2、`--params` 触发 R-004、报告确定性、INFO-only verdict、空 facts verdict、`rule_runs` 与 findings 一致、DRC 结果注入（`summary.drc`、`meta.external.drc`、不再输出 DRC 未知项、「DRC 状态」段、DRC 失败触发 `review_required`） |
 

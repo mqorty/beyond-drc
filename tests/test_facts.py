@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from bdrc.eprj3 import ProjectError, build_facts, natural_key
+from bdrc.eprj3 import ProjectError, build_facts, extract_schematic_overrides, natural_key
 from bdrc.rules import is_capacitor, is_ground_net, is_supply_pin
 
 FIXTURE = ROOT / "tests" / "fixtures" / "AD5941-EIS"
@@ -60,7 +60,9 @@ class ParserEdgeTests(unittest.TestCase):
                 "title": "CAP", "attributes": {"Symbol": "sym1", "Value": "100nF"},
             }),
             line({"type": "DOCHEAD", "ticket": 10}, {"docType": "PCB", "uuid": "pcb1"}),
-            line({"type": "COMPONENT", "ticket": 11, "id": "c1"}, {"x": 1, "y": 2, "angle": 0, "layerId": 1}),
+            line({"type": "COMPONENT", "ticket": 11, "id": "c1"}, {
+                "x": 1, "y": 2, "angle": 0, "layerId": 1, "attrs": {"Value": "22k"},
+            }),
             line({"type": "ATTR", "ticket": 12, "id": "b1"}, {"parentId": "c1", "key": "Designator", "value": "C1"}),
             line({"type": "ATTR", "ticket": 13, "id": "b2"}, {"parentId": "c1", "key": "Device", "value": "dev1"}),
             line({"type": "PAD_NET", "ticket": 14, "id": '["PAD_NET","c1","1","e1"]'}, {"padNet": "VDD"}),
@@ -89,7 +91,61 @@ class ParserEdgeTests(unittest.TestCase):
         self.assertEqual(stats["unresolved_pins"], 1)
         pins = facts["components"][0]["pins"]
         self.assertEqual([(p["pad"], p["pin"]) for p in pins], [("1", "VDD"), ("2", "GND"), ("3", None), ("4", None)])
-        self.assertEqual(facts["components"][0]["value"], "100nF")
+        self.assertEqual(facts["components"][0]["value"], "22k")
+
+
+    def test_schematic_value_overrides_pcb_device_default(self):
+        import json
+        import tempfile
+
+        def line(rec, attrs=None):
+            if attrs is None:
+                return json.dumps(rec, ensure_ascii=False) + "|||"
+            return json.dumps(rec, ensure_ascii=False) + "||" + json.dumps(attrs, ensure_ascii=False) + "|"
+
+        pcb_rows = [
+            line({"type": "DOCHEAD", "ticket": 1}, {"docType": "SYMBOL", "uuid": "sym1"}),
+            line({"type": "PIN", "ticket": 2, "id": "p1"}),
+            line({"type": "ATTR", "ticket": 3, "id": "a1"}, {"parentId": "p1", "key": "Pin Number", "value": "1"}),
+            line({"type": "ATTR", "ticket": 4, "id": "a2"}, {"parentId": "p1", "key": "Pin Name", "value": "1"}),
+            line({"type": "DOCHEAD", "ticket": 5}, {"docType": "DEVICE", "uuid": "dev1"}),
+            line({"type": "META", "ticket": 6, "id": "META"}, {
+                "title": "RES", "attributes": {"Symbol": "sym1", "Value": "1k"},
+            }),
+            line({"type": "DOCHEAD", "ticket": 7}, {"docType": "PCB", "uuid": "pcb1"}),
+            line({"type": "COMPONENT", "ticket": 8, "id": "c1"}, {"x": 1, "y": 2, "angle": 0, "layerId": 1}),
+            line({"type": "ATTR", "ticket": 9, "id": "b1"}, {"parentId": "c1", "key": "Designator", "value": "R2"}),
+            line({"type": "ATTR", "ticket": 10, "id": "b2"}, {"parentId": "c1", "key": "Device", "value": "dev1"}),
+            line({"type": "PAD_NET", "ticket": 11, "id": '["PAD_NET","c1","1","e1"]'}, {"padNet": "NET_A"}),
+        ]
+        sch_rows = [
+            line({"type": "DOCHEAD", "ticket": 1}, {"docType": "SCH_PAGE", "uuid": "page1"}),
+            line({"type": "COMPONENT", "ticket": 2, "id": "s1"}, {"x": 1, "y": 2}),
+            line({"type": "ATTR", "ticket": 3, "id": "sa1"}, {"parentId": "s1", "key": "Designator", "value": "R2"}),
+            line({"type": "ATTR", "ticket": 4, "id": "sa2"}, {"parentId": "s1", "key": "Value", "value": "10k"}),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "mini"
+            (root / "pcb").mkdir(parents=True)
+            (root / "sch" / "Schematic1").mkdir(parents=True)
+            (root / "mini.eprj3").write_text(
+                json.dumps({
+                    "name": "mini",
+                    "profile": {
+                        "schematics": {"s": {"name": "Schematic1"}},
+                        "sheets": {"p": {"title": "P1", "schematic_uuid": "s"}},
+                        "pcbs": {"x": {"title": "PCB1", "uuid": "x"}},
+                    },
+                }),
+                encoding="utf-8",
+            )
+            (root / "pcb" / "PCB1.epcb2").write_text("\n".join(pcb_rows) + "\n", encoding="utf-8")
+            (root / "sch" / "Schematic1" / "P1.esch2").write_text("\n".join(sch_rows) + "\n", encoding="utf-8")
+            overrides = extract_schematic_overrides(root / "sch" / "Schematic1" / "P1.esch2")
+            facts = build_facts(root)
+        self.assertEqual(overrides["R2"]["value"], "10k")
+        self.assertEqual(facts["components"][0]["value"], "10k")
+        self.assertEqual(facts["project"]["stats"]["schematic_value_overrides"], 1)
 
 
 class FixtureFactsTests(unittest.TestCase):

@@ -232,6 +232,7 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
                 "y": item.attrs.get("y"),
                 "angle": item.attrs.get("angle"),
                 "layer": _LAYERS.get(item.attrs.get("layerId"), item.attrs.get("layerId")),
+                "instance": item.attrs.get("attrs") or {},
             }
 
         comp_data = {}
@@ -243,16 +244,23 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
                 continue
             device = devices.get(a.get("Device"), {})
             device_attrs = device.get("attributes") or {}
+            instance = placement.get("instance") or {}
             symbol_uuid = device_attrs.get("Symbol")
             comp_data[cid] = {
                 "designator": designator,
                 "device": device.get("title"),
-                "manufacturer_part": device_attrs.get("Manufacturer Part"),
-                "supplier_part": device_attrs.get("Supplier Part"),
-                "value": device_attrs.get("Value") or None,
+                "manufacturer_part": instance.get("Manufacturer Part")
+                or device_attrs.get("Manufacturer Part"),
+                "supplier_part": instance.get("Supplier Part") or device_attrs.get("Supplier Part"),
+                "value": instance.get("Value") or device_attrs.get("Value") or None,
                 "symbol": symbol_uuid,
                 "footprint": a.get("Footprint"),
-                "placement": placement,
+                "placement": {
+                    "x": placement.get("x"),
+                    "y": placement.get("y"),
+                    "angle": placement.get("angle"),
+                    "layer": placement.get("layer"),
+                },
                 "pins": [],
             }
 
@@ -326,10 +334,48 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
     }
 
 
+def extract_schematic_overrides(path: Path) -> dict:
+    """designator -> instance attribute overrides stored on schematic pages.
+
+    In EasyEDA Pro folder projects the PCB file can embed library-default
+    DEVICE attributes while the schematic page carries the real instance
+    ``Value`` (e.g. 10k vs library default 1k). Only non-null values are kept.
+    """
+    result = {}
+    for doc in read_documents(path):
+        if doc.doc_type != "SCH_PAGE":
+            continue
+        attrs = _attr_map(doc.items)
+        for item in doc.items:
+            if item.record.get("type") != "COMPONENT":
+                continue
+            a = attrs.get(item.record.get("id"), {})
+            designator = a.get("Designator")
+            if not designator:
+                continue
+            slot = result.setdefault(designator, {})
+            for key, dest in (
+                ("Value", "value"),
+                ("Manufacturer Part", "manufacturer_part"),
+                ("Supplier Part", "supplier_part"),
+            ):
+                if a.get(key) is not None:
+                    slot[dest] = a[key]
+    return result
+
+
 def build_facts(project_path) -> dict:
     """Return {"project": ..., "components": [...], "nets": {...}}."""
     project = load_project(project_path)
     files = project_files(project)
+
+    overrides = {}
+    for sheet in project.sheets:
+        sheet_path = project.root / sheet["path"]
+        if not sheet_path.is_file():
+            continue
+        for designator, attr in extract_schematic_overrides(sheet_path).items():
+            overrides.setdefault(designator, {}).update(attr)
 
     components = []
     nets = defaultdict(dict)
@@ -354,6 +400,15 @@ def build_facts(project_path) -> dict:
                 stats[key] += value
 
     components.sort(key=lambda c: natural_key(c["designator"]))
+    overrides_applied = 0
+    for comp in components:
+        attr = overrides.get(comp["designator"]) or {}
+        if attr.get("value") is not None:
+            comp["value"] = attr["value"]
+            overrides_applied += 1
+        for key in ("manufacturer_part", "supplier_part"):
+            if attr.get(key):
+                comp[key] = attr[key]
     nets_out = {
         name: sorted(
             pins.values(), key=lambda p: (natural_key(p["designator"]), natural_key(p["pad"]))
@@ -379,6 +434,7 @@ def build_facts(project_path) -> dict:
             "ignored_padnet_records": stats.get("ignored_padnet_records", 0),
             "unresolved_pins": stats.get("unresolved_pins", 0),
             "extra_pads": stats.get("extra_pads", 0),
+            "schematic_value_overrides": overrides_applied,
         },
     }
 
