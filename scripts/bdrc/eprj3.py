@@ -212,6 +212,8 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
     nets = defaultdict(list)
     ignored_components = 0
     unresolved_pins = 0
+    extra_pads = 0
+    ignored_padnet = 0
     pad_rows = 0
 
     for doc in pcb_docs:
@@ -263,16 +265,26 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
                 key = None
             if not isinstance(key, list) or len(key) < 3:
                 continue
-            cid, pad = key[1], str(key[2])
+            cid = key[1]
+            raw_pad = key[2]
+            pad = "" if raw_pad is None else str(raw_pad).strip()
+            if not pad:
+                # PAD_NET rows keyed without a pad number are primitive-level
+                # history entries; they carry no pad/net mapping.
+                ignored_padnet += 1
+                continue
             comp = comp_data.get(cid)
             if comp is None:
                 continue
             pad_rows += 1
+            net = item.attrs.get("padNet") or ""
             pin_def = symbols.get(comp["symbol"], {}).get(pad)
             if pin_def is None:
-                unresolved_pins += 1
+                if net:
+                    unresolved_pins += 1
+                else:
+                    extra_pads += 1
                 pin_def = {"name": None, "type": None}
-            net = item.attrs.get("padNet") or ""
             entry = {
                 "designator": comp["designator"],
                 "pad": pad,
@@ -307,7 +319,9 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
             ),
             "nets": len(nets_out),
             "ignored_component_records": ignored_components,
+            "ignored_padnet_records": ignored_padnet,
             "unresolved_pins": unresolved_pins,
+            "extra_pads": extra_pads,
         },
     }
 
@@ -362,7 +376,9 @@ def build_facts(project_path) -> dict:
             "unconnected_pads": stats.get("unconnected_pads", 0),
             "pad_rows": stats.get("pad_rows", 0),
             "ignored_component_records": stats.get("ignored_component_records", 0),
+            "ignored_padnet_records": stats.get("ignored_padnet_records", 0),
             "unresolved_pins": stats.get("unresolved_pins", 0),
+            "extra_pads": stats.get("extra_pads", 0),
         },
     }
 

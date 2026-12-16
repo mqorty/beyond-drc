@@ -55,10 +55,12 @@ def _tokens(name) -> list:
 def is_supply_pin(name) -> bool:
     """Supply-style pin names. VREF* is deliberately excluded: reference pins
     are not interchangeable with supply pins across devices."""
+    if str(name or "").strip().upper() == "V+":
+        return True
     for token in _tokens(name):
-        if token.endswith(("VDD", "VCC")):
+        if token.endswith(("VDD", "VCC")) or token.startswith(("VDD", "VCC")):
             return True
-        if token in ("VIN", "VBAT", "V+"):
+        if token in ("VIN", "VBAT", "VBUS"):
             return True
     return False
 
@@ -186,10 +188,11 @@ def rule_supply_decoupling(facts, params=None):
     return hits, []
 
 
+# Control/timing INPUT pins whose floating state changes behaviour.
+# Status outputs (PG, PGOOD, POK, FAULT) are excluded: leaving them open is normal.
 _CONTROL_TOKENS = {
     "EN", "ENABLE", "ON", "OFF", "RESET", "NRST", "RST", "MR",
-    "BOOT", "BOOT0", "CT", "DELAY", "SS", "SHDN", "WDI",
-    "POK", "PGOOD", "PG", "FAULT", "CE", "CS",
+    "BOOT", "BOOT0", "CT", "DELAY", "SS", "SHDN", "WDI", "CE", "CS",
 }
 
 

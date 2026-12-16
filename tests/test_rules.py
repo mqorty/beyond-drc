@@ -112,6 +112,10 @@ class FloatingControlPinTests(unittest.TestCase):
         f = facts([comp("U1", [(1, "RC0_2", ""), (2, "DNC", "")])])
         self.assertEqual(rule_floating_control_pin(f)[0], [])
 
+    def test_unconnected_status_outputs_are_not_reported(self):
+        f = facts([comp("U2", [(5, "PG", ""), (6, "PGOOD", ""), (7, "POK", "")])])
+        self.assertEqual(rule_floating_control_pin(f)[0], [])
+
 
 class ConnectorDirectTests(unittest.TestCase):
     SIGNAL_NET = {
