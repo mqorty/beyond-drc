@@ -14,16 +14,16 @@
 ## 数据流
 
 ```
-工程目录 .eprj3 + 索引 .eprj3
+工程目录 .eprj3 + 索引 .eprj3      --params intent.json（可选）
    │  bdrc.records / bdrc.eprj3（只读）
    ▼
 facts（bdrc facts --out out/facts）
    ├── project.json      # 名称、板/页/PCB 列表、文件清单、sha256、计数
    ├── components.json   # 位号、器件、料号、Value、封装、坐标/角度/面、引脚（含未连接）
    └── nets.json         # 网络名 → [{designator, pad, pin, type}]
-   │  bdrc.rules（纯函数，只读 facts）
+   │  bdrc.rules（纯函数，只读 facts 与 params）
    ▼
-hits（R-001 ~ R-003）  →  bdrc.report
+hits + rule_unknowns（R-001 ~ R-004）  →  bdrc.report
    ▼
 report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 ```
@@ -71,27 +71,46 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - 引脚名映射：`Symbol` → `SYMBOL` 文档的 `PIN` 记录 → `ATTR(key=Pin Number|Pin Name|Pin Type)`；以焊盘号等于引脚号匹配。匹配不到时 `pin` 为 `null` 并计入 `unresolved_pins`。
 - 无属性或无位号的 `COMPONENT` 记录（未放置/占位）被跳过并计入 `ignored_component_records`。
 - 当前版本只解析 PCB 侧网表；原理图页图形、BOM 表格、PCB 走线几何未进入 facts。
+- 多页原理图工程只在 `project.json.sheets` 记录页清单与哈希，网表取 PCB 记录流。已验证两块板：AD5941-EIS（单页，42 元件 / 36 网络）与 PromptBadge-32x8（四页，338 元件 / 112 网络，`unresolved_pins=0`）。
+
+## 参数文件（--params）
+
+`review --params <file.json>` 读入设计意图，顶层为对象：
+
+```json
+{
+  "pullups": [
+    {"net": "CS#", "rail": "IOVDD", "min_ohm": 1000, "max_ohm": 10000}
+  ]
+}
+```
+
+- `pullups[].net`、`rail` 必填；`min_ohm` / `max_ohm` 可选。
+- 非法 JSON 或顶层不是对象：返回 `{"ok": false, "error": "..."}`，退出码 2。
+- 内容级问题（网络不在网表、电阻 Value 无法解析、0Ω 无法算等效）进入未知项，不产生 finding。
+- 未提供 `pullups`：R-004 输出一条规则级未知项。
 
 ## 模块职责
 
 | 文件 | 职责 |
 | :--- | :--- |
-| `scripts/beyond_drc.py` | CLI：`facts` / `review`，参数解析、JSON 输出、错误码 |
+| `scripts/beyond_drc.py` | CLI：`facts` / `review`（含 `--params`），参数解析、JSON 输出、错误码 |
 | `scripts/bdrc/records.py` | 记录流解码、`DOCHEAD` 分段 |
 | `scripts/bdrc/eprj3.py` | 工程索引解析、PCB 事实抽取、facts 写盘 |
-| `scripts/bdrc/rules.py` | 规则规格 `RuleSpec`、三条规则、规则级未知项 |
+| `scripts/bdrc/rules.py` | 规则规格 `RuleSpec`、R-001 ~ R-004、电阻值解析、规则级未知项 |
 | `scripts/bdrc/report.py` | 编号分配、证据/未知项去重、JSON 与 Markdown 渲染 |
 
 ## 规则契约
 
-- 规则只读 `facts`，返回 hit 列表；不读工程文件。
+- 规则函数签名 `rule_xxx(facts, params=None) -> (hits, unknowns)`；只读 facts 与 params，不读工程文件。
 - hit 字段：`rule`、`cls`、`severity`、`channel`、`claim`、`impact`、`verify`、`evidence[]`、`unknowns[]`。
 - 证据项：`source`（相对路径）、`locator`（位号/焊盘/引脚/网络）、`excerpt`（记录摘要）。
-- 新规则须同时在 `tests/test_rules.py` 提供正例与负例。
+- 规则级未知项：`{"missing": ..., "how_to_get": ...}`，由 `run_rules` 并入 `about=规则号` 的未知项。
+- 新规则须同时在 `tests/test_rules.py` 提供正例与负例，并在 `references/failure-taxonomy.md` 登记映射。
 
 ## 确定性约定
 
 - Python ≥ 3.10，仅标准库。
 - 相同输入与版本 → 相同输出；唯一变化字段是 `meta.generated_at`。
-- 排序：元件按自然序（`C2 < C10`），网络按字典序，发现按 `severity → rule → claim`。
+- 排序：元件按自然序（`C2 < C10`），网络按字典序，发现按 `severity → rule → claim`（`P0 < P1 < P2 < INFO`）。
 - 输出行尾为 `\n`，JSON 缩进 2、`ensure_ascii=False`。

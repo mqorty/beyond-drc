@@ -10,16 +10,18 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 
 - **离线解析 `.eprj3`**：`.esch2` / `.epcb2` 为逐行 JSON 记录流，Python 标准库直读，不依赖编辑器窗口。
 - **证据可追溯**：失效类 `FC-xx`、规则 `R-xxx`、发现 `F-xxx`、证据 `E-xxx`、未知项 `U-xxx`。
-- **三条通道**：`deterministic`（规则算得）、`inferred`（推断，claim 标“待验证”）、`unknown`（数据不足，只进未知项）。
+- **事实与风险分离**：`P0/P1/P2` 为待处理项，`INFO` 为观察项，`inferred` 条目的 claim 以“待验证”开头，`unknown` 只进未知项表。
+- **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
 
-## 已实现规则（v0.2）
+## 已实现规则（v0.4）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
-| R-001 | FC-P05 | 供电网络上没有连接在该网络与地之间的电容 | deterministic | P1 |
-| R-002 | FC-P03 | 控制/延时类引脚（EN/RESET/CT/BOOT 等）未连接任何网络 | inferred | P2 |
-| R-003 | FC-I07 | 外部连接器与器件引脚位于同一信号网络直连，路径上无串联器件 | deterministic | P2 |
+| R-001 | FC-P05 | 供电网络（`*VDD`/`*VCC`/`VIN`/`VBAT`）上没有连接该网络与地的电容 | deterministic | P2 |
+| R-002 | FC-P03 | 控制/延时类引脚（EN/RESET/CT/BOOT 等）所在焊盘未连接任何网络 | inferred | P2 |
+| R-003 | FC-I07 | 网络仅由连接器引脚与 IC 引脚组成、无其他器件；按连接器聚合输出 | deterministic | INFO |
+| R-004 | FC-I04 | 声明的上拉网络缺少通向声明电源轨的电阻支路，或并联等效阻值超出声明范围 | deterministic | P1 / P2 |
 
 ## 安装与要求
 
@@ -39,24 +41,50 @@ python scripts/beyond_drc.py facts fixtures/AD5941-EIS --out out/facts
 
 # 运行规则并生成报告（report.json / report.md）
 python scripts/beyond_drc.py review fixtures/AD5941-EIS --out out/review
+
+# 带设计意图参数：声明需要上拉的网络与目标电源轨
+python scripts/beyond_drc.py review fixtures/AD5941-EIS --params examples/intent.example.json --out out/review-params
 ```
 
 `review` 的标准输出为一行 JSON 摘要：
 
 ```json
-{"ok": true, "out": "out/review", "files": ["report.json", "report.md"], "verdict": "review_required", "findings": 8, "unknowns": 4}
+{"ok": true, "out": "out/review", "files": ["report.json", "report.md"], "verdict": "review_required", "findings": 3, "unknowns": 5}
 ```
 
-输入错误时返回 `{"ok": false, "error": "..."}`，退出码 2。
+输入错误或参数文件非法时返回 `{"ok": false, "error": "..."}`，退出码 2。
+
+### 参数文件 `--params`
+
+当前字段：
+
+```json
+{
+  "pullups": [
+    {"net": "CS#", "rail": "IOVDD", "min_ohm": 1000, "max_ohm": 10000}
+  ]
+}
+```
+
+| 字段 | 必填 | 含义 |
+| :--- | :--- | :--- |
+| `net` | 是 | 声明需要上拉的信号网络名 |
+| `rail` | 是 | 上拉目标电源网络名 |
+| `min_ohm` / `max_ohm` | 否 | 允许的等效上拉阻值范围（Ω），用于范围判定 |
+
+网络名不在网表、电阻 Value 无法解析、阻值为 0Ω 等情形记入未知项；未提供 `pullups` 时 R-004 输出一条“无输入”未知项。
 
 ### 在 AD5941-EIS 上的结果
 
-`fixtures/AD5941-EIS` 为一块 42 元件、36 网络的真实工程。`review` 输出：
+`fixtures/AD5941-EIS` 为 42 元件、36 网络的真实工程。默认 `review` 输出：
 
-- 结论 `review_required`：P0 0 / P1 0 / P2 8，未知项 4。
-- R-002 命中 1 项：`U2.CT`（TPS3808G33DBVR 的延时配置脚）未连接任何网络，标注为 `inferred`，需查手册确认悬空默认行为。
-- R-003 命中 7 项：`J1` 的 CE/RE/WE 与 `J2` 的 RESET#/GPIO0/GPIO1/GPIO2 直接连到 `U1`（AD5941）引脚，路径上没有串联电阻或保护器件。
-- R-001 命中 0 项：AVDD、DVDD、IOVDD、AVDD_REG、DVDD_REG_1V8 等供电轨均有对地电容；容值是否满足手册要求记为未知项。
+- 结论 `review_required`：P1 0 / P2 1 / INFO 2，发现 3 项，未知项 5 项。
+- F-001（P2，R-002，inferred）：`U2.CT`（TPS3808G33DBVR 的延时配置脚）所在焊盘未连接任何网络，需查手册确认悬空默认行为。
+- F-002 / F-003（INFO，R-003）：`J1` 的 3 个引脚（CE/RE/WE）与 `J2` 的 3 个引脚（GPIO0/GPIO1/GPIO2）分别与 `U1` 引脚同网络直连，且这些网络内没有其他器件；`J2.7`（RESET#）因网络上有 R13、C19 不在其列。
+- R-001 命中 0：AVDD、DVDD、IOVDD、AVDD_REG、DVDD_REG_1V8 等供电轨均有对地电容；容值是否满足手册要求记为未知项。
+- R-004 无输入：未提供 `pullups` 参数，记一条未知项。
+
+带 `examples/intent.example.json`（声明 CS#、RESET# 需上拉至 IOVDD，1000–10000Ω）时：R-004 两条支路（R12、R13 各 10kΩ）均在范围内，无新增发现，未知项 4 项，结论仍为 `review_required`。若再声明一个网表中没有上拉支路的网络（如 `MISO`→`IOVDD`），R-004 输出一条 P1 发现。
 
 报告全文由命令复现，`report.json` 内记录输入文件 sha256、版本与执行命令。
 
@@ -81,7 +109,7 @@ python scripts/beyond_drc.py review fixtures/AD5941-EIS --out out/review
 python -m unittest discover -s tests -v
 ```
 
-35 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射）、三条规则的正例与负例（含串联电阻、电源网络、对地电容）、报告结构与确定性、CLI 错误路径。
+49 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射）、四条规则的正例与负例、电阻值解析与并联等效计算、参数文件校验与报错、报告结构与确定性、CLI 错误路径。
 
 ## 目录结构
 
@@ -94,17 +122,19 @@ beyond-drc/
 │   ├── architecture.md            # 数据流与模块职责
 │   ├── failure-taxonomy.md        # 失效类目录（FC-xx）
 │   └── output-contract.md         # 报告字段与编号约定
+├── examples/
+│   └── intent.example.json        # --params 示例
 ├── scripts/
 │   ├── beyond_drc.py              # CLI 入口：facts / review
 │   └── bdrc/
 │       ├── records.py             # .esch2/.epcb2 记录流读取
 │       ├── eprj3.py               # 工程索引与 PCB 事实抽取
-│       ├── rules.py               # 规则 R-001 ~ R-003
+│       ├── rules.py               # 规则 R-001 ~ R-004
 │       └── report.py              # report.json / report.md
 ├── fixtures/
 │   ├── README.md                  # fixture 来源、授权与变异登记
 │   └── AD5941-EIS/                # 公开 fixture（42 元件 / 36 网络）
-├── tests/                         # unittest 测试（35 个）
+├── tests/                         # unittest 测试（49 个）
 ├── docs/
 │   ├── decisions.md               # 决策记录
 │   ├── roadmap.md                 # 里程碑

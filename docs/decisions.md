@@ -38,14 +38,28 @@
 
 ## D-009 首个可运行版本（2026-12-16）
 - v0.2.0：`.eprj3` 离线解析 + 三条规则（R-001 / R-002 / R-003）+ report.json / report.md + 35 个测试。
-- 规则分类：
-  - R-001 → FC-P05 供电网络缺少对地电容（P1，deterministic）
-  - R-002 → FC-P03 控制/延时类引脚未连接网络（P2，inferred）
-  - R-003 → FC-I07 外部连接器与器件引脚同网络直连（P2，deterministic）
+
+## D-010 GPT-6.3-Astra 红队意见与规则模型修订（2026-12-16）
+- 由模型 API（`~/.codex/config.toml` 的 `gpt-6.3-astra`）以架构评审/红队身份评审 v0.2，核心结论：
+  - 规则数量不是瓶颈；可确定的拓扑事实不能包装成不可确定的工程结论。
+  - 事实确定性、风险置信度、后果严重度是三个独立维度；不用 deterministic 暗示缺陷已坐实。
+  - 交付目标：少量高可信规则、3 块异构实板、12 个变异样本、可复现评测。
+- 据此 v0.3 修订：
+  - R-001：仅对 `*VDD`/`*VCC`/`VIN`/`VBAT` 生效，`VREF*` 不作供电脚；严重度 P1 → P2；claim 改为可核对的“未见电容跨接至地”。
+  - R-002：claim 改为“所在焊盘未连接任何网络，是否允许悬空需查手册”；只对网表中显式为空的 `PAD_NET` 触发，映射失败的引脚另计 `unresolved_pins`。
+  - R-003：仅当网络成员全部是连接器引脚与 IC 引脚时触发（任何其他器件即不报）；按连接器聚合为一条 `INFO` 观察，不再逐引脚 × IC 展开；严重度 P2 → INFO。
+  - verdict 语义：仅 `P0/P1/P2` 触发 `review_required`；仅含 `INFO` 时为 `no_finding_within_scope`。
+- 结果：AD5941-EIS 由 8 条 P2 收敛为 3 条（1 P2 + 2 INFO）；PromptBadge-32x8 上 R-003 不再误报 USB 保护器件路径。
+
+## D-011 设计意图参数与 R-004（2026-12-16）
+- 新增 `review --params <json>`，顶层对象：`{"pullups": [{"net","rail","min_ohm?","max_ohm?"}]}`。
+- `R-004`（FC-I04）：声明的上拉网络无通向 `rail` 的电阻支路 → P1 deterministic；多支路并联等效阻值超出声明范围 → P2 deterministic；`Value` 无法解析/网络不在网表/0Ω → 未知项。
+- 未提供 `pullups` 时输出一条规则级未知项，不产生 finding。
+- 参数文件与 facts 分离：设计意图不写进规则；后续手册事实另建 `datasheet_facts.json`（见 roadmap）。
 
 ## 待定（OPEN）
 
-- **OPEN-1** `facts` 字段在第二块板上验证后冻结为 v1 schema。
+- **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。
 - **OPEN-2** 拼板（panel）数据是否纳入：当前只看单板。
-- **OPEN-3** OSHWHub 第二块板的选取（需 `.eprj3` 格式且许可清晰）。
+- **OPEN-3** 第二块公开 fixture：OSHWHub 项目页需登录/浏览器环境，未能直接下载；本机另有 `PromptBadge-32x8`（四页、338 元件）可作候选，待负责人确认是否公开。
 - **OPEN-4** 投稿视频形式（屏幕实录 / 讲解 + 实录）。
