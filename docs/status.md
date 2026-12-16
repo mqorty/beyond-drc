@@ -2,29 +2,29 @@
 
 > 用于最终压缩成 ≤2000 字的提交材料；此处只记事实与证据位置。
 
-## 更新：2026-12-16
+## 更新：2026-12-16（v0.2.0）
 
-**阶段**：仓库骨架（v0.1.0-skeleton）
-
-| 项 | 状态 | 说明 |
+| 项 | 状态 | 证据 |
 |---|---|---|
-| 赛道/形态定稿 | 完成 | AI Agent 赛道，Agent Skill |
-| 品牌与仓库 | 完成 | `mqorty/beyond-drc`，Apache-2.0，公开 |
-| 范围收窄与契约 | 完成 | `SKILL.md`、`references/` 四份文档 |
-| `.eprj3` 离线解析器 | 未开始 | W1 |
-| 规则引擎 + 规则 | 未开始 | W1 目标 3 条 |
-| fixture 入库 | 未开始 | `AD5941-EIS` 已获授权，待复制并记录基线 |
-| 第二块板 | 未开始 | 计划从 OSHWHub 开源工程中选取 |
-| 变异基准（DRC 全绿缺陷样本） | 未开始 | 变异前需保存基线 DRC 证据 |
-| 可运行测试 | 未开始 | 目标：起步 3+，最终 10+ |
-| README 中文 / 安装说明 | 骨架版已写 | 使用章节仍是目标接口 |
-| 演示视频 | 未开始 | W5 录制 |
-| 2000 字简述 | 素材整理中 | 即本文件 |
+| 赛道/形态 | 完成 | AI Agent 赛道，Agent Skill（`SKILL.md`） |
+| 仓库与许可 | 完成 | `github.com/mqorty/beyond-drc`，Apache-2.0 |
+| `.eprj3` 离线解析 | 完成 | `scripts/bdrc/records.py`、`eprj3.py`；`facts` 产出 `project.json` / `components.json` / `nets.json` |
+| fixture 入库 | 完成 | `fixtures/AD5941-EIS/`：42 元件、36 网络、148 焊盘（128 已连 + 20 未连） |
+| 规则实现 | 完成 3 条 | R-001 供电网络缺少对地电容；R-002 控制/延时类引脚未连接；R-003 外部连接器与器件引脚直连 |
+| 报告输出 | 完成 | `report.json`、`report.md`，含证据 `E-xxx` 与未知项 `U-xxx` |
+| 可运行测试 | 35 个通过 | `python -m unittest discover -s tests -v` |
+| 真实工程结果 | 已复现 | `review fixtures/AD5941-EIS`：`review_required`，8 发现（全 P2）、4 未知项 |
+| 第二块板 | 待开始 | W2，计划取自 OSHWHub |
+| 变异基准 | 待开始 | W4，最小变异 + 基线 DRC |
+| 演示视频 | 待开始 | W5 |
+| 2000 字简述 | 素材即本文件 | 截稿前压缩 |
 
-**当前一句话**：已把交接文档里的口头决策固化为仓库内的契约文档；下一步是 W1 的端到端最小闭环（解析 → 规则 → 报告 → 测试）。
+**当前一句话**：`beyond-drc` 已能在真实 `.eprj3` 工程上离线运行，从 `.epcb2` 记录流还原 42 元件 / 36 网络 / 148 焊盘的网表，三条规则产出 8 项带证据的发现与 4 项未知项，35 个测试覆盖解析、规则正负例与报告契约。
 
 ## 证据索引
 
 - 决策：`docs/decisions.md`
 - 计划：`docs/roadmap.md`
-- 契约：`SKILL.md`、`references/*.md`
+- 输出契约：`references/output-contract.md`
+- 失效类目录：`references/failure-taxonomy.md`
+- 示例产物：运行 `python scripts/beyond_drc.py review fixtures/AD5941-EIS --out out/review` 生成

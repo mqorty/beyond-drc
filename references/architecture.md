@@ -2,66 +2,96 @@
 
 ## 一句话
 
-**确定性脚本负责“事实”，规则负责“判定”，模型负责“解释与红队”**，三者产物分开存放、编号互引。
+**脚本负责“事实”，规则负责“判定”，宿主模型负责“解释与验证建议”**；三者产物分开存放、编号互引。
 
-## 为什么以离线解析为主干
+## 数据来源
 
-`.eprj3` 是文件夹工程：`.esch2`（原理图页）、`.epcb2`（PCB）、`.epan2`（拼板）是**逐行 JSON 记录流**，位号、引脚、网络、坐标都能直接读出来。而 `lceda-pro` 的 `invoke` 需要编辑器窗口在运行（`doctor` 返回 `connected:false` 时不可用）。所以：
+`.eprj3` 是文件夹工程：`.esch2`（原理图页）、`.epcb2`（PCB）、`.epan2`（拼板）为逐行 JSON 记录流。`lceda-pro` 的 `invoke` 需要编辑器窗口在运行，因此：
 
-- 主干：Python 标准库直接读工程目录 → `facts.json`，无 GUI、无网络、可复现。
-- 增强：`lceda-pro` 只用于它不可替代的事——取 DRC/ERC 结果、官方网表/BOM 导出、`format validate`。
-- 两者输出都带来源标记；缺失 CLI 时规则照跑，DRC 相关前置条件记为 `U-xxx`。
+- 主干：Python 标准库直接读工程目录，产出 `facts`，无 GUI、无网络、可复现。
+- 增强：`lceda-pro` 用于 DRC/ERC 结果、官方导出与 `format validate`；缺失时规则照跑，DRC 状态记为 `U-xxx`。
 
 ## 数据流
 
 ```
-工程目录 .eprj3
-   │  解析器（只读）
+工程目录 .eprj3 + 索引 .eprj3
+   │  bdrc.records / bdrc.eprj3（只读）
    ▼
-facts/                     # 确定性事实，可哈希
-   ├── project.json        # 页/板/版本/文件清单/哈希
-   ├── components.json     # 位号、Value、封装、所在页/板、坐标
-   ├── pins.json           # 位号-引脚号-引脚名-网络（含 NC）
-   ├── nets.json           # 网络 → 连接列表（谁在驱动，未知）
-   ├── power_tree.json     # 电源/地网络识别（规则：网络名 + 稳压器拓扑）
-   └── geometry.json       # 板框、层、元件坐标、焊盘坐标、过孔
-   │
-   │  规则引擎（纯函数，吃 facts + 参数表）
+facts（bdrc facts --out out/facts）
+   ├── project.json      # 名称、板/页/PCB 列表、文件清单、sha256、计数
+   ├── components.json   # 位号、器件、料号、Value、封装、坐标/角度/面、引脚（含未连接）
+   └── nets.json         # 网络名 → [{designator, pad, pin, type}]
+   │  bdrc.rules（纯函数，只读 facts）
    ▼
-findings.json  # R-xxx 命中/未命中/unknown，全部可回放
-   │
-   │  可选：模型解释、验证计划、红队自查
+hits（R-001 ~ R-003）  →  bdrc.report
    ▼
-report.json / report.md
+report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 ```
 
-## 实施约束
+## facts 结构（v0）
 
-- Python ≥ 3.10，**仅标准库**（BOM 的 xlsx 读取如确需第三方库再单独讨论，先做 CSV/Markdown 适配）。
-- 同一输入 + 同一版本 → 同一输出（排序稳定，不含时间戳以外的随机项；时间戳集中在 meta）。
-- 解析器只读；所有写操作限定在 `out/`。
-- 记录流有编辑历史：同一元素可能多版本，取**最大 ticket** 为当前状态；过滤历史残留必须有依据，不能凭“看起来像旧数据”。
-- 每条规则一个独立文件/函数，输入是 facts 的子集，输出是 finding 或 `unknown`，**不直接读工程文件**。
+`project.json`：
 
-## 产物布局（目标）
-
-```
-out/review/
-├── facts/*.json
-├── findings.json
-├── report.json
-├── report.md
-└── meta.json      # 版本、输入哈希、命令、模型（若用）
+```json
+{
+  "name": "AD5941-EIS",
+  "index_file": "AD5941-EIS.eprj3",
+  "boards": [{"uuid": "...", "title": "Board1"}],
+  "sheets": [{"uuid": "...", "title": "AD5941 Front End", "schematic": "Schematic1", "path": "sch/Schematic1/AD5941 Front End.esch2", "exists": true}],
+  "pcbs": [{"uuid": "...", "title": "PCB1", "path": "pcb/PCB1.epcb2", "exists": true}],
+  "pcb_files": ["pcb/PCB1.epcb2"],
+  "files": {"AD5941-EIS.eprj3": "<sha256>", "pcb/PCB1.epcb2": "<sha256>"},
+  "stats": {"components": 42, "nets": 36, "connected_pads": 128, "unconnected_pads": 20, "pad_rows": 148, "ignored_component_records": 23, "unresolved_pins": 0}
+}
 ```
 
-## 目录约定
+`components.json` 每项：
 
-- `scripts/`：解析器、规则、报告生成；入口单一。
-- `fixtures/`：只放入库的工程与变异说明；原始工程来源与授权记录在 `fixtures/README.md`。
-- `tests/`：可离线运行的单元/集成测试，golden 文件放 `tests/golden/`。
-- `docs/`：决策、路线图、进度。
+```json
+{
+  "designator": "U1",
+  "device": "AD5941BCPZ",
+  "manufacturer_part": "AD5941BCPZ",
+  "supplier_part": "C503573",
+  "value": null,
+  "symbol": "1d73814978be24e7",
+  "footprint": "5d59ec90c91a80ee",
+  "placement": {"x": 780, "y": 560, "angle": 0, "layer": "top"},
+  "pins": [{"pad": "1", "name": "RC0_2", "type": "Undefined", "net": ""}]
+}
+```
 
-## 待定（OPEN）
+`nets.json`：`{"AVDD": [{"designator": "U1", "pad": "30", "pin": "AVDD", "type": "Undefined"}]}`。
 
-- `facts.json` 的字段是否对外承诺稳定 schema：需在首个 fixture 跑通后冻结 v0。
-- 拼板（panel）数据是否纳入 V1：倾向 V1 只看单板，拼板信息仅作提示。
+## 解析要点
+
+- 记录行：`{record}||{attrs}|`，无属性时为 `{record}|||`；`DOCHEAD` 开启新文档。
+- PCB 文档（`docType=PCB`）：`COMPONENT` 提供坐标/角度/面；`ATTR` 提供 `Designator` / `Device` / `Footprint`，同一 `(parentId, key)` 取最大 ticket；`PAD_NET` 的 id 为 `["PAD_NET", 元件 id, 焊盘号, 引脚引用]`，`padNet` 为网络名。
+- 器件元数据链：`Device`（uuid）→ `DEVICE` 文档的 `META.attributes`，含 `Symbol`、`Manufacturer Part`、`Supplier Part`、`Value`。
+- 引脚名映射：`Symbol` → `SYMBOL` 文档的 `PIN` 记录 → `ATTR(key=Pin Number|Pin Name|Pin Type)`；以焊盘号等于引脚号匹配。匹配不到时 `pin` 为 `null` 并计入 `unresolved_pins`。
+- 无属性或无位号的 `COMPONENT` 记录（未放置/占位）被跳过并计入 `ignored_component_records`。
+- 当前版本只解析 PCB 侧网表；原理图页图形、BOM 表格、PCB 走线几何未进入 facts。
+
+## 模块职责
+
+| 文件 | 职责 |
+| :--- | :--- |
+| `scripts/beyond_drc.py` | CLI：`facts` / `review`，参数解析、JSON 输出、错误码 |
+| `scripts/bdrc/records.py` | 记录流解码、`DOCHEAD` 分段 |
+| `scripts/bdrc/eprj3.py` | 工程索引解析、PCB 事实抽取、facts 写盘 |
+| `scripts/bdrc/rules.py` | 规则规格 `RuleSpec`、三条规则、规则级未知项 |
+| `scripts/bdrc/report.py` | 编号分配、证据/未知项去重、JSON 与 Markdown 渲染 |
+
+## 规则契约
+
+- 规则只读 `facts`，返回 hit 列表；不读工程文件。
+- hit 字段：`rule`、`cls`、`severity`、`channel`、`claim`、`impact`、`verify`、`evidence[]`、`unknowns[]`。
+- 证据项：`source`（相对路径）、`locator`（位号/焊盘/引脚/网络）、`excerpt`（记录摘要）。
+- 新规则须同时在 `tests/test_rules.py` 提供正例与负例。
+
+## 确定性约定
+
+- Python ≥ 3.10，仅标准库。
+- 相同输入与版本 → 相同输出；唯一变化字段是 `meta.generated_at`。
+- 排序：元件按自然序（`C2 < C10`），网络按字典序，发现按 `severity → rule → claim`。
+- 输出行尾为 `\n`，JSON 缩进 2、`ensure_ascii=False`。
