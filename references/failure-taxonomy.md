@@ -33,7 +33,7 @@
 - DRC 盲区：悬空脚不报错，DRC 不判断逻辑含义与器件默认配置。
 - 所需数据：引脚连接（网表）、引脚名、器件手册对该引脚悬空行为的定义。
 - 判定：引脚名分词命中控制关键词且该焊盘 `padNet` 为空 → `inferred` finding（P2），claim 以“待验证”开头；手册行为写入未知项。
-- 规则实现：`R-002`；关键词集合 `EN, ENABLE, ON, OFF, RESET, NRST, RST, MR, BOOT, BOOT0, CT, DELAY, SS, SHDN, WDI, POK, PGOOD, PG, FAULT, CE, CS`。
+- 规则实现：`R-002`；关键词集合（输入类）`EN, ENABLE, ON, OFF, RESET, NRST, RST, MR, BOOT, BOOT0, CT, DELAY, SS, SHDN, WDI, CE, CS`；状态输出 `PG, PGOOD, POK, FAULT` 不参与（悬空常见且合理）。
 
 ### FC-P04 保护器件选型与位置（候选）
 - 机制：TVS/ESD 位于限流元件之后、反接保护 MOS 的 Vgs 超限、保险丝不在总入口、TVS 工作电压与电源轨不匹配。
@@ -46,7 +46,7 @@
 - DRC 盲区：DRC 不检查容值、ESR 与电容存在性。
 - 所需数据：供电引脚（引脚名）、网络、电容（位号前缀 `C`）与对地连接；手册推荐容值。
 - 判定：供电网络上没有同时连接该网络与地网络的电容 → `deterministic` finding（P2）。`VREF*` 不作为供电引脚处理；容值/数量是否满足手册记为未知项。
-- 规则实现：`R-001`；供电引脚名匹配 `*VDD` / `*VCC` / `VIN` / `VBAT` / `V+`；地网络名含 `GND` / `VSS`。
+- 规则实现：`R-001`；供电引脚名匹配 `*VDD` / `VDD*` / `*VCC` / `VCC*`（覆盖 `AVDD`、`VDDA`、`VDD_1`、`VCCIO`）/ `VIN` / `VBAT` / `VBUS` / `V+`；`VREF*` 不计入；地网络名含 `GND` / `VSS`。
 
 ### FC-P06 反馈 / 分压网络接错（候选）
 - 机制：FB 分压比错误、FB 接到非目标轨、上下拉电阻值使输出偏离设计值。

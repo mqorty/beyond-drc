@@ -19,15 +19,15 @@
 - 文件：`AD5941-EIS.eprj3`、`sch/Schematic1/AD5941 Front End.esch2`、`sch/Schematic1/Schematic1.ecfg`、`pcb/PCB1.epcb2`。
 - 删减项：原工程目录下的 `.git`、`BOM_*.xlsx`、`PickAndPlace_*.xlsx`、`README.md`、`eprj3-intro.md`、`panel/`。
 - 规模：42 元件、36 网络、148 焊盘（128 已连接 + 20 未连接）；PCB 记录流另有 23 条无属性占位 `COMPONENT` 记录，解析时跳过并计入 `ignored_component_records`。
-- 解析结果（v0.4）：`review fixtures/AD5941-EIS` → `review_required`，P2 1 + INFO 2，共 3 条发现、5 项未知项。
+- 解析结果（v0.4.1）：`review fixtures/AD5941-EIS` → `review_required`，P2 1 + INFO 2，共 3 条发现、5 项未知项。
   - R-001 命中 0；R-002 命中 1（`U2.CT`）；R-003 命中 2（`J1` 3 引脚、`J2` GPIO0/1/2）；R-004 无输入记 1 未知项。
   - 带 `examples/intent.example.json`（CS#、RESET# 上拉至 IOVDD，1k–10kΩ）：R-004 通过，发现 3 条、未知项 4 项；声明 `MISO→IOVDD` 时 R-004 输出 1 条 P1。
 
-## 待选（OSHWHub 开源硬件）
+## 外部验证板（本地，不入公开仓库）
 
-- 要求：`.eprj3` 文件夹格式、许可清晰、作者可署名。
-- OSHWHub 项目页为交互式页面，直接 HTTP 下载未获得工程文件；若通过浏览器克隆，需记录作者与许可后在此登记。
-- 本地候选：`PromptBadge-32x8`（4 页原理图、338 元件、112 网络、`unresolved_pins=0`），已通过解析与规则验证，公开入库待负责人确认。
+6 块 OSHWHub 开源工程已下载到 `Documents\LCEDA-Pro\projects\` 并跑通，来源、许可、规模与规则结果记录在 `docs/validation-boards.md`。按项目协议（GPL/MIT）这些文件不进入公开仓库。
+
+- 本地候选公开 fixture：`PromptBadge-32x8`（4 页原理图、338 元件、112 网络、`unresolved_pins=0`、1 条占位记录），公开入库待负责人确认。
 
 ## 变异基准（DRC 全绿但有问题）
 

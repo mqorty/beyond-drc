@@ -3,7 +3,7 @@ name: beyond-drc
 description: 面向嘉立创EDA专业版 .eprj3 工程的只读设计复核（DRC 之后、打板之前），覆盖电源与上电通路、引脚级电气边界等失效类，输出带证据编号的 JSON/Markdown 报告与验证清单。当用户问“这块板 DRC 过了能不能打样”“帮我复核这块板的供电/上电/接口有没有隐患”“读一下这个 .eprj3 工程”时使用。
 license: Apache-2.0
 metadata:
-  version: 0.4.0
+  version: 0.4.1
 ---
 
 # beyond-drc
@@ -63,8 +63,8 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 | 输入 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| R-001 | FC-P05 | 供电网络上没有连接该网络与地的电容（`*VDD`/`*VCC`/`VIN`/`VBAT` 引脚；不含 `VREF*`） | deterministic | P2 | facts |
-| R-002 | FC-P03 | 控制/延时类引脚（EN/RESET/CT/BOOT 等）所在焊盘网络为空 | inferred | P2 | facts |
+| R-001 | FC-P05 | 供电网络上没有连接该网络与地的电容（`*VDD`/`VDD*`/`*VCC`/`VCC*`/`VIN`/`VBAT`/`VBUS`/`V+` 引脚） | deterministic | P2 | facts |
+| R-002 | FC-P03 | 控制/延时类输入引脚（EN/RESET/CT/BOOT 等；不含 PG/PGOOD/POK 等状态输出）所在焊盘网络为空 | inferred | P2 | facts |
 | R-003 | FC-I07 | 网络仅由连接器引脚与 IC 引脚组成（无其他器件），按连接器聚合 | deterministic | INFO | facts |
 | R-004 | FC-I04 | 声明的上拉网络无通向声明电源轨的电阻支路，或并联等效阻值超出声明范围 | deterministic | P1 / P2 | facts + params |
 

@@ -14,12 +14,12 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
 
-## 已实现规则（v0.4）
+## 已实现规则（v0.4.1）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
-| R-001 | FC-P05 | 供电网络（`*VDD`/`*VCC`/`VIN`/`VBAT`）上没有连接该网络与地的电容 | deterministic | P2 |
-| R-002 | FC-P03 | 控制/延时类引脚（EN/RESET/CT/BOOT 等）所在焊盘未连接任何网络 | inferred | P2 |
+| R-001 | FC-P05 | 供电网络（`*VDD`/`VDD*`/`*VCC`/`VCC*`/`VIN`/`VBAT`/`VBUS`/`V+` 引脚）上没有连接该网络与地的电容 | deterministic | P2 |
+| R-002 | FC-P03 | 控制/延时类输入引脚（EN/RESET/CT/BOOT 等）所在焊盘未连接任何网络 | inferred | P2 |
 | R-003 | FC-I07 | 网络仅由连接器引脚与 IC 引脚组成、无其他器件；按连接器聚合输出 | deterministic | INFO |
 | R-004 | FC-I04 | 声明的上拉网络缺少通向声明电源轨的电阻支路，或并联等效阻值超出声明范围 | deterministic | P1 / P2 |
 
@@ -109,7 +109,11 @@ python scripts/beyond_drc.py review fixtures/AD5941-EIS --params examples/intent
 python -m unittest discover -s tests -v
 ```
 
-49 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射）、四条规则的正例与负例、电阻值解析与并联等效计算、参数文件校验与报错、报告结构与确定性、CLI 错误路径。
+51 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、空焊盘号过滤与 `extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数文件校验与报错、报告结构与确定性、CLI 错误路径。
+
+## 外部验证集
+
+除公开 fixture 外，6 块 OSHWHub 开源工程（电源 2 块、MCU 接口 2 块、模拟 2 块，元件 25–101）已完成本地验证，六板 `unresolved_pins` 全部为 0；来源、解析统计与规则命中见 `docs/validation-boards.md`。
 
 ## 目录结构
 
@@ -134,11 +138,12 @@ beyond-drc/
 ├── fixtures/
 │   ├── README.md                  # fixture 来源、授权与变异登记
 │   └── AD5941-EIS/                # 公开 fixture（42 元件 / 36 网络）
-├── tests/                         # unittest 测试（49 个）
+├── tests/                         # unittest 测试（51 个）
 ├── docs/
 │   ├── decisions.md               # 决策记录
 │   ├── roadmap.md                 # 里程碑
-│   └── status.md                  # 进度与投稿素材
+│   ├── status.md                  # 进度与投稿素材
+│   └── validation-boards.md       # 6 块外部验证板台账
 └── LICENSE                        # Apache-2.0
 ```
 

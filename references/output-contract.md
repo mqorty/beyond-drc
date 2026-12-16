@@ -39,7 +39,7 @@ severity 由规则定义，不由模型调整。verdict 只由 `P0/P1/P2` 决定
 {
   "meta": {
     "skill": "beyond-drc",
-    "skill_version": "0.4.0",
+    "skill_version": "0.4.1",
     "generated_at": "2026-12-16T16:20:00+08:00",
     "command": "python scripts/beyond_drc.py review fixtures/AD5941-EIS",
     "input": {"path": "fixtures/AD5941-EIS", "hashes": {"pcb/PCB1.epcb2": "<sha256>"}},

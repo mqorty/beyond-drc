@@ -41,9 +41,15 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
   "pcbs": [{"uuid": "...", "title": "PCB1", "path": "pcb/PCB1.epcb2", "exists": true}],
   "pcb_files": ["pcb/PCB1.epcb2"],
   "files": {"AD5941-EIS.eprj3": "<sha256>", "pcb/PCB1.epcb2": "<sha256>"},
-  "stats": {"components": 42, "nets": 36, "connected_pads": 128, "unconnected_pads": 20, "pad_rows": 148, "ignored_component_records": 23, "unresolved_pins": 0}
+  "stats": {"components": 42, "nets": 36, "connected_pads": 128, "unconnected_pads": 20, "pad_rows": 148, "unresolved_pins": 0, "extra_pads": 0, "ignored_padnet_records": 0, "ignored_component_records": 23}
 }
 ```
+
+`stats` 字段口径：
+- `unresolved_pins`：焊盘号在符号引脚表中找不到、**且网络非空**的焊盘数（可能映射错误，需排查）。
+- `extra_pads`：找不到符号引脚定义、但网络为空的焊盘（封装机械焊盘/屏蔽脚/TAB 等）。
+- `ignored_padnet_records`：焊盘号为空的 `PAD_NET` 记录行（历史/原始记录），跳过不参与映射。
+- `ignored_component_records`：无属性或无位号的 `COMPONENT` 记录（占位/未放置）。
 
 `components.json` 每项：
 
@@ -70,8 +76,11 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - 器件元数据链：`Device`（uuid）→ `DEVICE` 文档的 `META.attributes`，含 `Symbol`、`Manufacturer Part`、`Supplier Part`、`Value`。
 - 引脚名映射：`Symbol` → `SYMBOL` 文档的 `PIN` 记录 → `ATTR(key=Pin Number|Pin Name|Pin Type)`；以焊盘号等于引脚号匹配。匹配不到时 `pin` 为 `null` 并计入 `unresolved_pins`。
 - 无属性或无位号的 `COMPONENT` 记录（未放置/占位）被跳过并计入 `ignored_component_records`。
+- `PAD_NET` 的 id 若焊盘号为空（`["PAD_NET", 元件id, "", 引用]`），视为原始/历史记录跳过并计入 `ignored_padnet_records`（XL6019 工程实测 251 行）。
+- 多 PCB 文件的工程逐个解析后合并；空 PCB 文件不产生元件（XL6019 工程含 1 个空 PCB + 1 个有效 PCB）。
 - 当前版本只解析 PCB 侧网表；原理图页图形、BOM 表格、PCB 走线几何未进入 facts。
-- 多页原理图工程只在 `project.json.sheets` 记录页清单与哈希，网表取 PCB 记录流。已验证两块板：AD5941-EIS（单页，42 元件 / 36 网络）与 PromptBadge-32x8（四页，338 元件 / 112 网络，`unresolved_pins=0`）。
+- 多页原理图工程只在 `project.json.sheets` 记录页清单与哈希，网表取 PCB 记录流。
+- 已在 7 块真实工程验证：AD5941-EIS（42 元件 / 36 网络）、PromptBadge-32x8（四页，338 元件 / 112 网络）与 6 块外部验证板（25–101 元件，见 `docs/validation-boards.md`），`unresolved_pins` 均为 0。
 
 ## 参数文件（--params）
 

@@ -57,9 +57,21 @@
 - 未提供 `pullups` 时输出一条规则级未知项，不产生 finding。
 - 参数文件与 facts 分离：设计意图不写进规则；后续手册事实另建 `datasheet_facts.json`（见 roadmap）。
 
+## D-012 外部验证集与解析加固（2026-12-16）
+- 负责人从 OSHWHub 下载 6 块开源工程（GPL-3.0 / MIT），另存 `.eprj3` 后放本机 `Documents\LCEDA-Pro\projects\`；按协议仅作本地验证集，不入公开仓库，台账见 `docs/validation-boards.md`。
+- 解析边界（由外部板暴露并修复）：
+  - `PAD_NET` 焊盘号为空的行（`["PAD_NET", 元件id, "", 引用]`）跳过并计入 `ignored_padnet_records`（XL6019 251 行）；
+  - 未映射焊盘区分：网络非空 → `unresolved_pins`（风险）；网络为空 → `extra_pads`（机械/屏蔽/TAB 焊盘）；
+  - 多 PCB 文件合并；空 PCB 不产生元件。
+- 规则边界（由外部板暴露并调整）：
+  - 供电引脚识别扩展到 `VDD*`/`VCC*` 前缀与 `VDDA`、`VDD_1`、`VBUS`、`V+`；
+  - R-002 关键词移除状态输出 `PG/PGOOD/POK/FAULT`（XL6019 的 `U7.PG` 属正常悬空）。
+- 结果：六板 `unresolved_pins=0`；发现（默认无 `--params`）：#1 MP4560 P2×2（U1.EN/U2.EN）、#2 XL6019 0、#3 f103c8t6 INFO×3、#4 STM32RCT6 P2×1（`USB` 网络无跨接电容）、#5 ADS1220 INFO×1、#6 OPA365 0。
+- 测试 51 个通过（新增空焊盘号过滤合成用例、状态输出不报用例）。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。
 - **OPEN-2** 拼板（panel）数据是否纳入：当前只看单板。
-- **OPEN-3** 第二块公开 fixture：OSHWHub 项目页需登录/浏览器环境，未能直接下载；本机另有 `PromptBadge-32x8`（四页、338 元件）可作候选，待负责人确认是否公开。
+- **OPEN-3** 公开 fixture 扩充：OSHWHub 下载的 6 块开源板按协议仅本地使用（`docs/validation-boards.md`）；本机 `PromptBadge-32x8`（四页、338 元件）仍待负责人确认是否公开为第二块 fixture。
 - **OPEN-4** 投稿视频形式（屏幕实录 / 讲解 + 实录）。
