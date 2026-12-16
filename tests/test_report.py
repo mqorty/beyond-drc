@@ -47,12 +47,13 @@ class CliTests(unittest.TestCase):
             payload = json.loads(proc.stdout.strip().splitlines()[-1])
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["verdict"], "review_required")
-            self.assertEqual(payload["findings"], 8)
-            self.assertEqual(payload["unknowns"], 4)
+            self.assertEqual(payload["findings"], 3)
+            self.assertEqual(payload["unknowns"], 5)
 
             report = json.loads((Path(tmp) / "report.json").read_text(encoding="utf-8"))
-            self.assertEqual(report["summary"]["counts"]["P2"], 8)
-            self.assertEqual(report["summary"]["counts"]["findings"], 8)
+            self.assertEqual(report["summary"]["counts"]["P2"], 1)
+            self.assertEqual(report["summary"]["counts"]["INFO"], 2)
+            self.assertEqual(report["summary"]["counts"]["findings"], 3)
 
             evidence_ids = {e["id"] for e in report["evidence"]}
             finding_ids = {f["id"] for f in report["findings"]}
@@ -110,10 +111,80 @@ class ReportTests(unittest.TestCase):
     def test_rule_runs_match_findings(self):
         report = self._report("2026-12-16T00:00:00+08:00")
         counts = {r["rule"]: r["findings"] for r in report["rule_runs"]}
-        self.assertEqual(counts, {"R-001": 0, "R-002": 1, "R-003": 7})
-        self.assertEqual(report["summary"]["coverage"]["rules_total"], 3)
-        self.assertEqual(report["summary"]["coverage"]["rules_evaluated"], 3)
+        self.assertEqual(counts, {"R-001": 0, "R-002": 1, "R-003": 2, "R-004": 0})
+        self.assertEqual(report["summary"]["coverage"]["rules_total"], 4)
+        self.assertEqual(report["summary"]["coverage"]["rules_evaluated"], 4)
         self.assertEqual(report["summary"]["coverage"]["rules_with_findings"], 2)
+
+    def test_review_with_params_reports_missing_pullup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            params = Path(tmp) / "intent.json"
+            params.write_text(
+                json.dumps(
+                    {
+                        "pullups": [
+                            {"net": "CS#", "rail": "IOVDD", "min_ohm": 1000, "max_ohm": 10000},
+                            {"net": "MISO", "rail": "IOVDD"},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out = Path(tmp) / "out"
+            proc = subprocess.run(
+                [sys.executable, str(CLI), "review", str(FIXTURE), "--params", str(params), "--out", str(out)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                cwd=str(ROOT),
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            payload = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertEqual(payload["findings"], 4)
+            self.assertEqual(payload["unknowns"], 4)
+            report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["summary"]["counts"]["P1"], 1)
+            r004 = [f for f in report["findings"] if f["rule"] == "R-004"]
+            self.assertEqual(len(r004), 1)
+            self.assertIn("MISO", r004[0]["claim"])
+            self.assertIn("--params", report["meta"]["command"])
+
+    def test_review_with_bad_params_returns_error_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            params = Path(tmp) / "bad.json"
+            params.write_text("[1, 2]", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(CLI), "review", str(FIXTURE), "--params", str(params)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                cwd=str(ROOT),
+            )
+            self.assertEqual(proc.returncode, 2)
+            payload = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertFalse(payload["ok"])
+
+    def test_info_only_gives_no_finding_verdict(self):
+        hits = [
+            {
+                "rule": "R-003",
+                "cls": "FC-I07",
+                "severity": "INFO",
+                "channel": "deterministic",
+                "claim": "observation",
+                "impact": "impact",
+                "verify": "verify",
+                "evidence": [{"source": "pcb/PCB1.epcb2", "locator": "loc", "excerpt": "exc"}],
+                "unknowns": [],
+            }
+        ]
+        runs = [{"rule": "R-003", "class": "FC-I07", "title": "t", "findings": 1}]
+        report = build_report(
+            self.facts, runs, hits, [], "input", "command", generated_at="2026-12-16T00:00:00+08:00"
+        )
+        self.assertEqual(report["summary"]["verdict"], "no_finding_within_scope")
+        self.assertEqual(report["summary"]["counts"]["INFO"], 1)
+        self.assertEqual(report["summary"]["counts"]["findings"], 1)
 
     def test_meta_records_hashes_and_command(self):
         report = self._report("2026-12-16T00:00:00+08:00")

@@ -52,10 +52,21 @@ def cmd_facts(args) -> int:
 
 def cmd_review(args) -> int:
     facts = build_facts(args.project)
-    runs, hits, loose_unknowns = run_rules(facts)
+    params = None
+    params_display = ""
+    if args.params:
+        params_path = Path(args.params)
+        try:
+            params = json.loads(params_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ProjectError(f"{params_path}: params 文件无法读取或不是合法 JSON ({exc})")
+        if not isinstance(params, dict):
+            raise ProjectError(f"{params_path}: params 顶层必须是 JSON 对象")
+        params_display = f" --params {_display_path(params_path)}"
+    runs, hits, loose_unknowns = run_rules(facts, params)
     out = Path(args.out) if args.out else Path("out") / "review"
     input_display = _display_path(Path(args.project))
-    command = f"python scripts/beyond_drc.py review {input_display}"
+    command = f"python scripts/beyond_drc.py review {input_display}{params_display}"
     report = build_report(
         facts, runs, hits, loose_unknowns, input_display, command
     )
@@ -89,6 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_review = sub.add_parser("review", help="run rules and write report.json / report.md")
     p_review.add_argument("project", help=".eprj3 folder or index file")
     p_review.add_argument("--out", help="output directory (default: out/review)")
+    p_review.add_argument("--params", help="optional design-intent JSON file (e.g. declared pull-ups)")
     p_review.set_defaults(func=cmd_review)
     return parser
 

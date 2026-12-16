@@ -19,9 +19,9 @@ class NaturalKeyTests(unittest.TestCase):
 
 class PinNameTests(unittest.TestCase):
     def test_supply_pin_names(self):
-        for name in ("VDD", "AVDD", "IOVDD", "DVDD_REG_1V8", "VIN", "VREF_2V5", "AVDD_REG"):
+        for name in ("VDD", "AVDD", "IOVDD", "DVDD_REG_1V8", "VIN", "AVDD_REG"):
             self.assertTrue(is_supply_pin(name), name)
-        for name in ("GND", "AGND", "VBIAS_CAP", "RC0_0", "CT", "RESET#", None, ""):
+        for name in ("GND", "AGND", "VBIAS_CAP", "RC0_0", "CT", "RESET#", "VREF_2V5", "VREF_1V8", None, ""):
             self.assertFalse(is_supply_pin(name), name)
 
     def test_ground_net_names(self):

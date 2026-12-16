@@ -102,7 +102,8 @@ def build_report(facts, runs, hits, loose_unknowns, input_path, command, generat
             }
         )
 
-    verdict = "review_required" if findings else "no_finding_within_scope"
+    actionable = counts["P0"] + counts["P1"] + counts["P2"]
+    verdict = "review_required" if actionable else "no_finding_within_scope"
 
     return {
         "meta": {

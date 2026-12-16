@@ -1,0 +1,6 @@
+{
+  "pullups": [
+    {"net": "CS#", "rail": "IOVDD", "min_ohm": 1000, "max_ohm": 10000},
+    {"net": "RESET#", "rail": "IOVDD", "min_ohm": 1000, "max_ohm": 10000}
+  ]
+}
