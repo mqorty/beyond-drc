@@ -1,27 +1,31 @@
-# 脚本目录（待实现）
-
-W1 计划的最小结构（随实现调整，不提前过度设计）：
+# 脚本目录
 
 ```
 scripts/
-├── beyond_drc.py          # 唯一入口：review / facts 两个子命令
+├── beyond_drc.py          # CLI 入口：facts / review
 └── bdrc/
-    ├── parse/             # .eprj3 读取：记录流、文档分段、元件/引脚/网络/几何
-    ├── rules/             # 每条规则一个函数：吃 facts + params，出 finding/unknown
-    └── report/            # report.json / report.md 生成
+    ├── __init__.py        # 版本号
+    ├── records.py         # .esch2/.epcb2 记录流解码、DOCHEAD 分段
+    ├── eprj3.py           # .eprj3 索引解析、PCB 事实抽取、facts 写盘
+    ├── rules.py           # 规则 R-001 ~ R-003、失效类元数据、规则级未知项
+    └── report.py          # 报告构建（F/E/U 编号）、JSON 与 Markdown 渲染
 ```
 
-约束：
-
-- Python ≥ 3.10，仅标准库。
-- 只读工程目录；写操作只允许落在 `--out` 指定目录（默认 `out/`）。
-- 解析取记录流中最大 ticket 为当前状态；历史残留过滤要有测试覆盖。
-- 规则不直接读工程文件，只吃 `facts`；参数（阈值/降额/手册值）显式传入并在报告里标出来源。
-- 相同输入与版本 → 相同输出（除 meta 时间戳）。
-
-入口的**目标**用法（当前不可运行）：
+## 用法
 
 ```bash
-python scripts/beyond_drc.py facts  <工程.eprj3> --out out/facts
-python scripts/beyond_drc.py review <工程.eprj3> --out out/review
+python scripts/beyond_drc.py facts  <工程目录或 .eprj3> --out out/facts
+python scripts/beyond_drc.py review <工程目录或 .eprj3> --out out/review
 ```
+
+- `facts`：写 `project.json`、`components.json`、`nets.json`，标准输出摘要（元件数、网络数、已连/未连焊盘数）。
+- `review`：写 `report.json`、`report.md`，标准输出摘要（verdict、发现数、未知项数）。
+- 两个子命令都接受目录（自动定位其中唯一的 `.eprj3` 文件）或直接接受 `.eprj3` 文件路径。
+- 错误输入：标准输出 `{"ok": false, "error": "..."}`，退出码 2。
+
+## 约定
+
+- Python ≥ 3.10，仅标准库。
+- 只读工程目录；写操作只落在 `--out` 指定目录。
+- 相同输入与版本输出相同，除 `meta.generated_at`。
+- 规则函数只接收 `facts`，不读工程文件；新增规则需同步 `RULES`、测试与 `references/failure-taxonomy.md`。

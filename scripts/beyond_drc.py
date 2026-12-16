@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""beyond-drc command line: read-only design review for EasyEDA Pro (.eprj3)."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from bdrc import __version__
+from bdrc.eprj3 import ProjectError, build_facts, write_facts
+from bdrc.records import RecordError
+from bdrc.report import build_report, write_report
+from bdrc.rules import run_rules
+
+
+def _emit(payload: dict) -> None:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
+    print(json.dumps(payload, ensure_ascii=False))
+
+
+def _display_path(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def cmd_facts(args) -> int:
+    facts = build_facts(args.project)
+    out = Path(args.out) if args.out else Path("out") / "facts"
+    written = write_facts(facts, out)
+    stats = facts["project"]["stats"]
+    _emit(
+        {
+            "ok": True,
+            "out": _display_path(out),
+            "files": [p.name for p in written],
+            "components": stats["components"],
+            "nets": stats["nets"],
+            "connected_pads": stats["connected_pads"],
+            "unconnected_pads": stats["unconnected_pads"],
+        }
+    )
+    return 0
+
+
+def cmd_review(args) -> int:
+    facts = build_facts(args.project)
+    runs, hits, loose_unknowns = run_rules(facts)
+    out = Path(args.out) if args.out else Path("out") / "review"
+    input_display = _display_path(Path(args.project))
+    command = f"python scripts/beyond_drc.py review {input_display}"
+    report = build_report(
+        facts, runs, hits, loose_unknowns, input_display, command
+    )
+    written = write_report(report, facts, out)
+    _emit(
+        {
+            "ok": True,
+            "out": _display_path(out),
+            "files": [p.name for p in written],
+            "verdict": report["summary"]["verdict"],
+            "findings": report["summary"]["counts"]["findings"],
+            "unknowns": report["summary"]["counts"]["unknowns"],
+        }
+    )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="beyond_drc.py",
+        description="beyond-drc: read-only design review for EasyEDA Pro (.eprj3) projects",
+    )
+    parser.add_argument("--version", action="version", version=f"beyond-drc {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_facts = sub.add_parser("facts", help="extract deterministic facts to JSON")
+    p_facts.add_argument("project", help=".eprj3 folder or index file")
+    p_facts.add_argument("--out", help="output directory (default: out/facts)")
+    p_facts.set_defaults(func=cmd_facts)
+
+    p_review = sub.add_parser("review", help="run rules and write report.json / report.md")
+    p_review.add_argument("project", help=".eprj3 folder or index file")
+    p_review.add_argument("--out", help="output directory (default: out/review)")
+    p_review.set_defaults(func=cmd_review)
+    return parser
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except (ProjectError, RecordError, OSError) as exc:
+        _emit({"ok": False, "error": str(exc)})
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

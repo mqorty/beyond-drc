@@ -1,0 +1,389 @@
+"""Turn an .eprj3 project folder into deterministic facts.
+
+Sources (v0.2):
+- the ``.eprj3`` index file (project name, boards, sheets, pcbs);
+- ``pcb/*.epcb2`` (component placement, pad nets, device/symbol metadata).
+
+Every value in the output is read from the project files; nothing is guessed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .records import RecordError, read_documents
+
+
+class ProjectError(ValueError):
+    """Raised when the project cannot be read as an .eprj3 folder project."""
+
+
+@dataclass
+class Project:
+    root: Path
+    index: Path
+    name: str
+    boards: list = field(default_factory=list)
+    sheets: list = field(default_factory=list)
+    pcbs: list = field(default_factory=list)
+
+
+_NAT_RE = re.compile(r"(\d+)")
+
+
+def natural_key(text: str):
+    """Sort key so that C2 < C10 and pad 2 < pad 10."""
+    parts = _NAT_RE.split(str(text))
+    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts if p != "")
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 16), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _resolve_index(path: Path) -> Path:
+    path = Path(path)
+    if path.is_dir():
+        candidates = sorted(path.glob("*.eprj3"))
+        if len(candidates) != 1:
+            raise ProjectError(
+                f"{path}: expected exactly one .eprj3 index file, found {len(candidates)}"
+            )
+        return candidates[0]
+    if path.suffix == ".eprj3" and path.is_file():
+        return path
+    raise ProjectError(f"{path}: not an .eprj3 folder project or index file")
+
+
+def load_project(path) -> Project:
+    index = _resolve_index(Path(path))
+    root = index.parent
+    try:
+        meta = json.loads(index.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ProjectError(f"{index}: index is not valid JSON ({exc.msg})") from exc
+
+    profile = meta.get("profile") or {}
+    boards = [
+        {"uuid": uuid, "title": info.get("title", "")}
+        for uuid, info in (profile.get("boards") or {}).items()
+    ]
+
+    schematic_names = {
+        uuid: info.get("name", "")
+        for uuid, info in (profile.get("schematics") or {}).items()
+    }
+    sheets = []
+    for uuid, info in (profile.get("sheets") or {}).items():
+        sch_name = schematic_names.get(info.get("schematic_uuid", ""), "")
+        rel = Path("sch") / sch_name / f"{info.get('title', '')}.esch2"
+        sheets.append(
+            {
+                "uuid": uuid,
+                "title": info.get("title", ""),
+                "schematic": sch_name,
+                "path": rel.as_posix(),
+                "exists": (root / rel).is_file(),
+            }
+        )
+
+    pcbs = []
+    for uuid, info in (profile.get("pcbs") or {}).items():
+        rel = Path("pcb") / f"{info.get('title', '')}.epcb2"
+        pcbs.append(
+            {
+                "uuid": uuid,
+                "title": info.get("title", ""),
+                "path": rel.as_posix(),
+                "exists": (root / rel).is_file(),
+            }
+        )
+
+    return Project(
+        root=root,
+        index=index,
+        name=str(meta.get("name") or index.stem),
+        boards=boards,
+        sheets=sheets,
+        pcbs=pcbs,
+    )
+
+
+def project_files(project: Project) -> dict:
+    """Relative path -> sha256 for every source file known to the project."""
+    files = {project.index.name: _sha256(project.index)}
+    for entry in project.sheets + project.pcbs:
+        path = project.root / entry["path"]
+        if path.is_file():
+            files[entry["path"]] = _sha256(path)
+    if project.sheets:
+        cfg = project.root / "sch" / project.sheets[0]["schematic"] / (
+            project.sheets[0]["schematic"] + ".ecfg"
+        )
+        if cfg.is_file():
+            rel = cfg.relative_to(project.root).as_posix()
+            files[rel] = _sha256(cfg)
+    return dict(sorted(files.items()))
+
+
+def _attr_map(items) -> dict:
+    """parentId -> {key: value}; later (larger) tickets win."""
+    latest = {}
+    for item in items:
+        if item.record.get("type") != "ATTR":
+            continue
+        parent = item.attrs.get("parentId")
+        key = item.attrs.get("key")
+        if parent is None or key is None:
+            continue
+        ticket = item.record.get("ticket", 0)
+        slot = (parent, key)
+        if slot not in latest or ticket >= latest[slot][0]:
+            latest[slot] = (ticket, item.attrs.get("value"))
+    result = defaultdict(dict)
+    for (parent, key), (_, value) in latest.items():
+        result[parent][key] = value
+    return result
+
+
+def _symbol_pin_tables(docs) -> dict:
+    """symbol uuid -> {pin number: {name, type}}."""
+    tables = {}
+    for doc in docs:
+        if doc.doc_type != "SYMBOL":
+            continue
+        attrs = _attr_map(doc.items)
+        table = {}
+        for item in doc.items:
+            if item.record.get("type") != "PIN":
+                continue
+            pin_attrs = attrs.get(item.record.get("id"), {})
+            number = pin_attrs.get("Pin Number")
+            if number is None:
+                continue
+            table[str(number)] = {
+                "name": pin_attrs.get("Pin Name"),
+                "type": pin_attrs.get("Pin Type"),
+            }
+        tables[doc.uuid] = table
+    return tables
+
+
+def _device_table(docs) -> dict:
+    """device uuid -> {title, attributes}."""
+    table = {}
+    for doc in docs:
+        if doc.doc_type != "DEVICE":
+            continue
+        meta = {}
+        for item in doc.items:
+            if item.record.get("type") == "META":
+                meta = item.attrs
+                break
+        table[doc.uuid] = {
+            "title": meta.get("title"),
+            "attributes": meta.get("attributes") or {},
+        }
+    return table
+
+
+_LAYERS = {1: "top", 2: "bottom"}
+
+
+def extract_pcb_facts(path: Path, source: str) -> dict:
+    """Read one .epcb2 file into components and a pad-level netlist."""
+    docs = read_documents(path)
+    pcb_docs = [doc for doc in docs if doc.doc_type == "PCB"]
+    if not pcb_docs:
+        raise ProjectError(f"{source}: no PCB document found")
+
+    symbols = _symbol_pin_tables(docs)
+    devices = _device_table(docs)
+
+    components = {}
+    nets = defaultdict(list)
+    ignored_components = 0
+    unresolved_pins = 0
+    pad_rows = 0
+
+    for doc in pcb_docs:
+        attrs = _attr_map(doc.items)
+
+        placed = {}
+        for item in doc.items:
+            if item.record.get("type") != "COMPONENT":
+                continue
+            cid = item.record.get("id")
+            if not item.attrs:
+                ignored_components += 1
+                continue
+            placed[cid] = {
+                "x": item.attrs.get("x"),
+                "y": item.attrs.get("y"),
+                "angle": item.attrs.get("angle"),
+                "layer": _LAYERS.get(item.attrs.get("layerId"), item.attrs.get("layerId")),
+            }
+
+        comp_data = {}
+        for cid, placement in placed.items():
+            a = attrs.get(cid, {})
+            designator = a.get("Designator")
+            if not designator:
+                ignored_components += 1
+                continue
+            device = devices.get(a.get("Device"), {})
+            device_attrs = device.get("attributes") or {}
+            symbol_uuid = device_attrs.get("Symbol")
+            comp_data[cid] = {
+                "designator": designator,
+                "device": device.get("title"),
+                "manufacturer_part": device_attrs.get("Manufacturer Part"),
+                "supplier_part": device_attrs.get("Supplier Part"),
+                "value": device_attrs.get("Value") or None,
+                "symbol": symbol_uuid,
+                "footprint": a.get("Footprint"),
+                "placement": placement,
+                "pins": [],
+            }
+
+        for item in doc.items:
+            if item.record.get("type") != "PAD_NET":
+                continue
+            try:
+                key = json.loads(item.record.get("id", "null"))
+            except (TypeError, json.JSONDecodeError):
+                key = None
+            if not isinstance(key, list) or len(key) < 3:
+                continue
+            cid, pad = key[1], str(key[2])
+            comp = comp_data.get(cid)
+            if comp is None:
+                continue
+            pad_rows += 1
+            pin_def = symbols.get(comp["symbol"], {}).get(pad)
+            if pin_def is None:
+                unresolved_pins += 1
+                pin_def = {"name": None, "type": None}
+            net = item.attrs.get("padNet") or ""
+            entry = {
+                "designator": comp["designator"],
+                "pad": pad,
+                "pin": pin_def.get("name"),
+                "type": pin_def.get("type"),
+                "net": net,
+            }
+            comp["pins"].append(entry)
+            if net:
+                nets[net].append({k: entry[k] for k in ("designator", "pad", "pin", "type")})
+
+    components_out = sorted(comp_data.values(), key=lambda c: natural_key(c["designator"]))
+    for comp in components_out:
+        comp["pins"].sort(key=lambda p: natural_key(p["pad"]))
+
+    nets_out = {}
+    for name in sorted(nets):
+        nets_out[name] = sorted(
+            nets[name], key=lambda p: (natural_key(p["designator"]), natural_key(p["pad"]))
+        )
+
+    return {
+        "components": components_out,
+        "nets": nets_out,
+        "stats": {
+            "sources": [source],
+            "components": len(components_out),
+            "pad_rows": pad_rows,
+            "connected_pads": sum(len(v) for v in nets_out.values()),
+            "unconnected_pads": sum(
+                1 for c in components_out for p in c["pins"] if not p["net"]
+            ),
+            "nets": len(nets_out),
+            "ignored_component_records": ignored_components,
+            "unresolved_pins": unresolved_pins,
+        },
+    }
+
+
+def build_facts(project_path) -> dict:
+    """Return {"project": ..., "components": [...], "nets": {...}}."""
+    project = load_project(project_path)
+    files = project_files(project)
+
+    components = []
+    nets = defaultdict(dict)
+    stats = defaultdict(int)
+    pcb_sources = []
+
+    pcb_entries = [p for p in project.pcbs if (project.root / p["path"]).is_file()]
+    if not pcb_entries:
+        raise ProjectError(f"{project.root}: no PCB file found for this project")
+
+    for entry in pcb_entries:
+        pcb_sources.append(entry["path"])
+        part = extract_pcb_facts(project.root / entry["path"], entry["path"])
+        for comp in part["components"]:
+            if comp["designator"] in {c["designator"] for c in components}:
+                raise ProjectError(f"duplicate designator {comp['designator']} across PCB files")
+            components.append(comp)
+        for net, pins in part["nets"].items():
+            nets[net].update({(p["designator"], p["pad"]): p for p in pins})
+        for key, value in part["stats"].items():
+            if key != "sources":
+                stats[key] += value
+
+    components.sort(key=lambda c: natural_key(c["designator"]))
+    nets_out = {
+        name: sorted(
+            pins.values(), key=lambda p: (natural_key(p["designator"]), natural_key(p["pad"]))
+        )
+        for name, pins in sorted(nets.items())
+    }
+
+    project_facts = {
+        "name": project.name,
+        "index_file": project.index.name,
+        "boards": project.boards,
+        "sheets": project.sheets,
+        "pcbs": project.pcbs,
+        "pcb_files": pcb_sources,
+        "files": files,
+        "stats": {
+            "components": len(components),
+            "nets": len(nets_out),
+            "connected_pads": stats.get("connected_pads", 0),
+            "unconnected_pads": stats.get("unconnected_pads", 0),
+            "pad_rows": stats.get("pad_rows", 0),
+            "ignored_component_records": stats.get("ignored_component_records", 0),
+            "unresolved_pins": stats.get("unresolved_pins", 0),
+        },
+    }
+
+    return {"project": project_facts, "components": components, "nets": nets_out}
+
+
+def write_facts(facts: dict, out_dir) -> list:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "project.json": facts["project"],
+        "components.json": facts["components"],
+        "nets.json": facts["nets"],
+    }
+    written = []
+    for name, data in payload.items():
+        target = out / name
+        target.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2, sort_keys=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        written.append(target)
+    return written
