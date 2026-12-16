@@ -208,12 +208,15 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
     symbols = _symbol_pin_tables(docs)
     devices = _device_table(docs)
 
-    components = {}
+    comp_data = {}
     nets = defaultdict(list)
     ignored_components = 0
     unresolved_pins = 0
     extra_pads = 0
     ignored_padnet = 0
+    invalid_padnet = 0
+    missing_padnet = 0
+    orphan_padnet = 0
     pad_rows = 0
 
     for doc in pcb_docs:
@@ -235,7 +238,6 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
                 "instance": item.attrs.get("attrs") or {},
             }
 
-        comp_data = {}
         for cid, placement in placed.items():
             a = attrs.get(cid, {})
             designator = a.get("Designator")
@@ -246,13 +248,23 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
             device_attrs = device.get("attributes") or {}
             instance = placement.get("instance") or {}
             symbol_uuid = device_attrs.get("Symbol")
+            if instance.get("Value") is not None:
+                value = instance.get("Value")
+                value_source = "pcb_instance"
+            elif device_attrs.get("Value") is not None:
+                value = device_attrs.get("Value")
+                value_source = "device_default"
+            else:
+                value = None
+                value_source = None
             comp_data[cid] = {
                 "designator": designator,
                 "device": device.get("title"),
                 "manufacturer_part": instance.get("Manufacturer Part")
                 or device_attrs.get("Manufacturer Part"),
                 "supplier_part": instance.get("Supplier Part") or device_attrs.get("Supplier Part"),
-                "value": instance.get("Value") or device_attrs.get("Value") or None,
+                "value": value,
+                "value_source": value_source,
                 "symbol": symbol_uuid,
                 "footprint": a.get("Footprint"),
                 "placement": {
@@ -271,7 +283,8 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
                 key = json.loads(item.record.get("id", "null"))
             except (TypeError, json.JSONDecodeError):
                 key = None
-            if not isinstance(key, list) or len(key) < 3:
+            if not isinstance(key, list) or len(key) < 3 or not isinstance(key[1], str):
+                invalid_padnet += 1
                 continue
             cid = key[1]
             raw_pad = key[2]
@@ -283,9 +296,17 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
                 continue
             comp = comp_data.get(cid)
             if comp is None:
+                orphan_padnet += 1
                 continue
             pad_rows += 1
-            net = item.attrs.get("padNet") or ""
+            if "padNet" not in item.attrs:
+                missing_padnet += 1
+                net = ""
+                net_known = False
+            else:
+                raw_net = item.attrs.get("padNet")
+                net = raw_net if isinstance(raw_net, str) else ("" if raw_net is None else str(raw_net))
+                net_known = True
             pin_def = symbols.get(comp["symbol"], {}).get(pad)
             if pin_def is None:
                 if net:
@@ -299,6 +320,7 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
                 "pin": pin_def.get("name"),
                 "type": pin_def.get("type"),
                 "net": net,
+                "net_known": net_known,
             }
             comp["pins"].append(entry)
             if net:
@@ -328,6 +350,9 @@ def extract_pcb_facts(path: Path, source: str) -> dict:
             "nets": len(nets_out),
             "ignored_component_records": ignored_components,
             "ignored_padnet_records": ignored_padnet,
+            "invalid_padnet_records": invalid_padnet,
+            "missing_padnet_fields": missing_padnet,
+            "orphan_padnet_records": orphan_padnet,
             "unresolved_pins": unresolved_pins,
             "extra_pads": extra_pads,
         },
@@ -369,13 +394,32 @@ def build_facts(project_path) -> dict:
     project = load_project(project_path)
     files = project_files(project)
 
-    overrides = {}
+    override_records = {}
     for sheet in project.sheets:
         sheet_path = project.root / sheet["path"]
         if not sheet_path.is_file():
             continue
         for designator, attr in extract_schematic_overrides(sheet_path).items():
-            overrides.setdefault(designator, {}).update(attr)
+            slot = override_records.setdefault(designator, {})
+            for key, value in attr.items():
+                slot.setdefault(key, []).append((sheet["path"], value))
+
+    overrides = {}
+    value_conflicts = []
+    for designator in sorted(override_records):
+        for key in sorted(override_records[designator]):
+            records = override_records[designator][key]
+            unique = {json.dumps(value, ensure_ascii=False, sort_keys=True) for _, value in records}
+            if len(unique) == 1:
+                overrides.setdefault(designator, {})[key] = records[0][1]
+            else:
+                value_conflicts.append(
+                    {
+                        "designator": designator,
+                        "field": key,
+                        "values": [{"source": source, "value": value} for source, value in records],
+                    }
+                )
 
     components = []
     nets = defaultdict(dict)
@@ -386,9 +430,22 @@ def build_facts(project_path) -> dict:
     if not pcb_entries:
         raise ProjectError(f"{project.root}: no PCB file found for this project")
 
+    parts = []
     for entry in pcb_entries:
-        pcb_sources.append(entry["path"])
         part = extract_pcb_facts(project.root / entry["path"], entry["path"])
+        if part["components"]:
+            parts.append((entry, part))
+    if not parts:
+        raise ProjectError(f"{project.root}: no populated PCB board found")
+    if len(parts) > 1:
+        titles = ", ".join(entry["title"] for entry, _ in parts)
+        raise ProjectError(
+            f"{project.root}: {len(parts)} non-empty PCB boards ({titles}); "
+            "multiple populated boards are not supported in one review"
+        )
+
+    for entry, part in parts:
+        pcb_sources.append(entry["path"])
         for comp in part["components"]:
             if comp["designator"] in {c["designator"] for c in components}:
                 raise ProjectError(f"duplicate designator {comp['designator']} across PCB files")
@@ -405,6 +462,7 @@ def build_facts(project_path) -> dict:
         attr = overrides.get(comp["designator"]) or {}
         if attr.get("value") is not None:
             comp["value"] = attr["value"]
+            comp["value_source"] = "schematic_instance"
             overrides_applied += 1
         for key in ("manufacturer_part", "supplier_part"):
             if attr.get(key):
@@ -432,10 +490,15 @@ def build_facts(project_path) -> dict:
             "pad_rows": stats.get("pad_rows", 0),
             "ignored_component_records": stats.get("ignored_component_records", 0),
             "ignored_padnet_records": stats.get("ignored_padnet_records", 0),
+            "invalid_padnet_records": stats.get("invalid_padnet_records", 0),
+            "missing_padnet_fields": stats.get("missing_padnet_fields", 0),
+            "orphan_padnet_records": stats.get("orphan_padnet_records", 0),
             "unresolved_pins": stats.get("unresolved_pins", 0),
             "extra_pads": stats.get("extra_pads", 0),
             "schematic_value_overrides": overrides_applied,
+            "value_conflicts": len(value_conflicts),
         },
+        "value_conflicts": value_conflicts,
     }
 
     return {"project": project_facts, "components": components, "nets": nets_out}

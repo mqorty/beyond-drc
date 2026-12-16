@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from bdrc.cli_drc import summarize_drc
 from bdrc.eprj3 import build_facts
 from bdrc.report import build_report, render_markdown
 from bdrc.rules import run_rules
@@ -113,7 +114,8 @@ class ReportTests(unittest.TestCase):
         counts = {r["rule"]: r["findings"] for r in report["rule_runs"]}
         self.assertEqual(counts, {"R-001": 0, "R-002": 1, "R-003": 2, "R-004": 0})
         self.assertEqual(report["summary"]["coverage"]["rules_total"], 4)
-        self.assertEqual(report["summary"]["coverage"]["rules_evaluated"], 4)
+        self.assertEqual(report["summary"]["coverage"]["rules_executed"], 4)
+        self.assertIn("rules_with_unknowns", report["summary"]["coverage"])
         self.assertEqual(report["summary"]["coverage"]["rules_with_findings"], 2)
 
     def test_review_with_params_reports_missing_pullup(self):
@@ -163,6 +165,46 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 2)
             payload = json.loads(proc.stdout.strip().splitlines()[-1])
             self.assertFalse(payload["ok"])
+
+    def test_invalid_pullup_params_schema_is_rejected(self):
+        bad_specs = [
+            {"pullups": "not-a-list"},
+            {"pullups": ["not-an-object"]},
+            {"pullups": [{"net": "CS#", "rail": "IOVDD", "min_ohm": "1k"}]},
+            {"pullups": [{"net": "CS#", "rail": "IOVDD", "min_ohm": 10000, "max_ohm": 1000}]},
+            {"pullups": [{"net": "CS#", "rail": "IOVDD", "max_ohm": 0}]},
+            {"pullups": [{"net": "CS#"}]},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for index, payload in enumerate(bad_specs):
+                params = Path(tmp) / f"bad-{index}.json"
+                params.write_text(json.dumps(payload), encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, str(CLI), "review", str(FIXTURE), "--params", str(params), "--out", tmp],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    cwd=str(ROOT),
+                )
+                self.assertEqual(proc.returncode, 2, payload)
+                out = json.loads(proc.stdout.strip().splitlines()[-1])
+                self.assertFalse(out["ok"], payload)
+                self.assertIn("error", out)
+
+    def test_out_inside_project_is_rejected(self):
+        out_dir = FIXTURE / "out_bad"
+        proc = subprocess.run(
+            [sys.executable, str(CLI), "review", str(FIXTURE), "--out", str(out_dir)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=str(ROOT),
+        )
+        self.assertEqual(proc.returncode, 2)
+        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertFalse(payload["ok"])
+        self.assertIn("工程目录内", payload["error"])
+        self.assertFalse(out_dir.exists())
 
     def test_info_only_gives_no_finding_verdict(self):
         hits = [
@@ -214,10 +256,12 @@ class ReportTests(unittest.TestCase):
                 }
             ],
             "summary": {
+                "complete": True,
                 "pcb_passed": all_green,
                 "pcb_violations": pcb_violations,
                 "sch_errors": 0,
                 "sch_warnings": 1,
+                "issues": [],
                 "all_green": all_green,
             },
         }
@@ -269,6 +313,184 @@ class ReportTests(unittest.TestCase):
         markdown = render_markdown(report, empty_facts)
         self.assertIn("no_finding_within_scope", markdown)
         self.assertIn("未发现需要报告的事项", markdown)
+
+
+
+class DrcIntegrityTests(unittest.TestCase):
+    @staticmethod
+    def _value(**overrides):
+        value = {
+            "version": "4.1.128",
+            "expected": {"pcb": 1, "sch_pages": 1},
+            "pcb": [
+                {
+                    "name": "PCB1",
+                    "uuid": "p",
+                    "passed": True,
+                    "result": {"state": "passed", "totalCount": 0, "failedItems": 0, "violations": []},
+                    "error": None,
+                }
+            ],
+            "sch": [
+                {
+                    "schematic": "S1",
+                    "page": "P1",
+                    "counts": {"fatalError": 0, "error": 0, "warn": 2, "other": 0},
+                    "entries": [],
+                    "error": None,
+                }
+            ],
+        }
+        value.update(overrides)
+        return value
+
+    def test_complete_result_can_be_green(self):
+        summary = summarize_drc(self._value())
+        self.assertTrue(summary["all_green"])
+        self.assertTrue(summary["complete"])
+        self.assertEqual(summary["issues"], [])
+
+    def test_missing_sch_result_is_not_green(self):
+        value = self._value(sch=[])
+        summary = summarize_drc(value)
+        self.assertFalse(summary["complete"])
+        self.assertFalse(summary["all_green"])
+        self.assertTrue(summary["issues"])
+
+    def test_pcb_not_ready_or_missing_count_is_not_green(self):
+        value = self._value()
+        value["pcb"][0]["passed"] = None
+        value["pcb"][0]["error"] = "document not ready"
+        value["pcb"][0]["result"] = None
+        summary = summarize_drc(value)
+        self.assertFalse(summary["all_green"])
+        self.assertFalse(summary["complete"])
+        self.assertFalse(summary["pcb_passed"])
+        joined = " ".join(summary["issues"])
+        self.assertIn("document not ready", joined)
+        self.assertIn("passed=true", joined)
+        self.assertIn("违规计数", joined)
+
+    def test_sch_page_error_counts_null_is_not_green(self):
+        value = self._value()
+        value["sch"][0]["error"] = "document not ready"
+        value["sch"][0]["counts"] = None
+        summary = summarize_drc(value)
+        self.assertFalse(summary["all_green"])
+        self.assertFalse(summary["complete"])
+
+    def test_expected_page_count_mismatch_is_not_green(self):
+        value = self._value()
+        value["expected"]["sch_pages"] = 2
+        summary = summarize_drc(value)
+        self.assertFalse(summary["complete"])
+        self.assertFalse(summary["all_green"])
+        self.assertTrue(any("页数不一致" in issue for issue in summary["issues"]))
+
+    def test_non_object_value_is_not_green(self):
+        summary = summarize_drc(None)
+        self.assertFalse(summary["all_green"])
+        self.assertFalse(summary["complete"])
+
+
+class ReportConsistencyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.facts = build_facts(FIXTURE)
+        cls.runs, cls.hits, cls.loose = run_rules(cls.facts)
+
+    def _drc(self, complete=True, issues=None):
+        return {
+            "version": "4.1.128",
+            "expected": {"pcb": 1, "sch_pages": 1},
+            "pcb": [
+                {
+                    "name": "PCB1",
+                    "uuid": "p",
+                    "passed": True,
+                    "result": {"state": "passed", "totalCount": 0, "failedItems": 0, "violations": []},
+                    "error": None,
+                }
+            ],
+            "sch": [
+                {
+                    "schematic": "S1",
+                    "page": "P1",
+                    "counts": {"fatalError": 0, "error": 0, "warn": 0, "other": 0},
+                    "entries": [],
+                    "error": None,
+                }
+            ],
+            "summary": {
+                "all_green": complete,
+                "complete": complete,
+                "pcb_passed": True,
+                "pcb_violations": 0,
+                "sch_errors": 0,
+                "sch_warnings": 0,
+                "issues": issues or [],
+            },
+        }
+
+    def test_markdown_does_not_claim_drc_missing_when_drc_present(self):
+        report = build_report(
+            self.facts, self.runs, self.hits, self.loose, "input", "cmd --drc",
+            generated_at="2026-12-16T00:00:00+08:00", drc=self._drc(),
+        )
+        markdown = render_markdown(report, self.facts)
+        self.assertNotIn("未执行 DRC/ERC", markdown)
+        self.assertIn("已通过 lceda-pro", markdown)
+
+    def test_markdown_without_drc_still_states_not_run(self):
+        report = build_report(
+            self.facts, self.runs, self.hits, self.loose, "input", "cmd",
+            generated_at="2026-12-16T00:00:00+08:00",
+        )
+        markdown = render_markdown(report, self.facts)
+        self.assertIn("未执行 DRC/ERC", markdown)
+
+    def test_no_findings_with_unknowns_does_not_say_no_pending_verification(self):
+        empty_facts = {
+            "project": {"name": "empty", "files": {}, "stats": {"components": 1, "nets": 1}, "pcb_files": []},
+            "components": [],
+            "nets": {},
+        }
+        runs, hits, _ = run_rules(empty_facts)
+        report = build_report(
+            empty_facts, runs, hits,
+            [{"about": "R-001", "missing": "缺少手册参数", "how_to_get": "查手册"}],
+            "empty", "review", generated_at="2026-12-16T00:00:00+08:00",
+        )
+        markdown = render_markdown(report, empty_facts)
+        self.assertNotIn("无待验证项", markdown)
+        self.assertIn("无 finding 待处理项", markdown)
+        self.assertIn("缺少手册参数", markdown)
+
+    def test_incomplete_drc_adds_unknown_and_not_green(self):
+        drc = self._drc(complete=False, issues=["原理图 S1/P1: document not ready"])
+        report = build_report(
+            self.facts, self.runs, self.hits, self.loose, "input", "cmd --drc",
+            generated_at="2026-12-16T00:00:00+08:00", drc=drc,
+        )
+        self.assertFalse(report["summary"]["drc"]["complete"])
+        self.assertFalse(report["summary"]["drc"]["all_green"])
+        self.assertEqual(report["summary"]["verdict"], "review_required")
+        self.assertTrue(any("取证不完整" in u["missing"] for u in report["unknowns"]))
+        markdown = render_markdown(report, self.facts)
+        self.assertIn("取证完整性：不完整", markdown)
+        self.assertIn("complete=false", markdown)
+
+    def test_rule_unknowns_carry_rule_about(self):
+        report = build_report(
+            self.facts, self.runs, self.hits, self.loose, "input", "cmd",
+            generated_at="2026-12-16T00:00:00+08:00",
+        )
+        by_rule = {r["rule"]: r for r in report["rule_runs"]}
+        self.assertGreaterEqual(by_rule["R-001"]["unknowns"], 1)
+        self.assertTrue(all(u["about"] for u in report["unknowns"]))
+        project_unknowns = [u for u in report["unknowns"] if u["about"] == "project"]
+        self.assertEqual(len(project_unknowns), 1)
+        self.assertIn("DRC", project_unknowns[0]["missing"])
 
 
 if __name__ == "__main__":

@@ -213,5 +213,126 @@ class FixtureFactsTests(unittest.TestCase):
             build_facts(ROOT / "tests" / "fixtures" / "does-not-exist")
 
 
+class ParserBoundaryRegressionTests(unittest.TestCase):
+    @staticmethod
+    def _line(rec, attrs=None):
+        import json
+        if attrs is None:
+            return json.dumps(rec, ensure_ascii=False) + "|||"
+        return json.dumps(rec, ensure_ascii=False) + "||" + json.dumps(attrs, ensure_ascii=False) + "|"
+
+    def _write_project(self, root, pcbs, sheets=None):
+        import json
+        (root / "pcb").mkdir(parents=True)
+        profile = {"pcbs": {f"p{i}": {"title": title, "uuid": f"p{i}"} for i, (title, _) in enumerate(pcbs, 1)}}
+        if sheets:
+            profile["schematics"] = {f"s{i}": {"name": name} for i, (name, _, _) in enumerate(sheets, 1)}
+            profile["sheets"] = {
+                f"p{i}": {"title": title, "schematic_uuid": f"s{i}"}
+                for i, (_, title, _) in enumerate(sheets, 1)
+            }
+        (root / "proj.eprj3").write_text(json.dumps({"name": "proj", "profile": profile}), encoding="utf-8")
+        for title, rows in pcbs:
+            (root / "pcb" / f"{title}.epcb2").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        if sheets:
+            for name, title, rows in sheets:
+                folder = root / "sch" / name
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / f"{title}.esch2").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    def _pcb_rows(self, designator="R1", cid="c1", device="dev1", pads=None):
+        L = self._line
+        rows = [
+            L({"type": "DOCHEAD", "ticket": 1}, {"docType": "SYMBOL", "uuid": "sym1"}),
+            L({"type": "PIN", "ticket": 2, "id": "p1"}),
+            L({"type": "ATTR", "ticket": 3, "id": "a1"}, {"parentId": "p1", "key": "Pin Number", "value": "1"}),
+            L({"type": "ATTR", "ticket": 4, "id": "a2"}, {"parentId": "p1", "key": "Pin Name", "value": "1"}),
+            L({"type": "DOCHEAD", "ticket": 5}, {"docType": "DEVICE", "uuid": device}),
+            L({"type": "META", "ticket": 6, "id": "META"}, {"title": "RES", "attributes": {"Symbol": "sym1", "Value": "1k"}}),
+            L({"type": "DOCHEAD", "ticket": 7}, {"docType": "PCB", "uuid": "pcb1"}),
+            L({"type": "COMPONENT", "ticket": 8, "id": cid}, {"x": 1, "y": 2, "angle": 0, "layerId": 1}),
+            L({"type": "ATTR", "ticket": 9, "id": "b1"}, {"parentId": cid, "key": "Designator", "value": designator}),
+            L({"type": "ATTR", "ticket": 10, "id": "b2"}, {"parentId": cid, "key": "Device", "value": device}),
+        ]
+        for index, (pad, attrs) in enumerate(pads or [], 11):
+            rows.append(
+                L(
+                    {"type": "PAD_NET", "ticket": index, "id": f'["PAD_NET","{cid}","{pad}","e{index}"]'},
+                    attrs,
+                )
+            )
+        return rows
+
+    def test_missing_invalid_and_orphan_padnet_are_counted(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            rows = self._pcb_rows(
+                pads=[("1", {"padNet": "VDD"}), ("2", {}), ("3", {"padNet": ""})]
+            )
+            L = self._line
+            rows.append(L({"type": "PAD_NET", "ticket": 90, "id": "not-json"}, {"padNet": ""}))
+            rows.append(L({"type": "PAD_NET", "ticket": 91, "id": '["PAD_NET","c1"]'}, {"padNet": ""}))
+            rows.append(L({"type": "PAD_NET", "ticket": 92, "id": '["PAD_NET","missing","1","e1"]'}, {"padNet": "X"}))
+            self._write_project(root, [("PCB1", rows)])
+            facts = build_facts(root)
+        stats = facts["project"]["stats"]
+        self.assertEqual(stats["missing_padnet_fields"], 1)
+        self.assertEqual(stats["invalid_padnet_records"], 2)
+        self.assertEqual(stats["orphan_padnet_records"], 1)
+        pins = {p["pad"]: p for p in facts["components"][0]["pins"]}
+        self.assertFalse(pins["2"]["net_known"])
+        self.assertTrue(pins["1"]["net_known"])
+
+    def test_multiple_populated_pcbs_are_rejected(self):
+        import tempfile
+        from bdrc.eprj3 import ProjectError
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            rows_a = self._pcb_rows(designator="R1", cid="c1")
+            rows_b = self._pcb_rows(designator="R2", cid="c2")
+            self._write_project(root, [("PCB1", rows_a), ("PCB2", rows_b)])
+            with self.assertRaises(ProjectError) as ctx:
+                build_facts(root)
+        self.assertIn("non-empty PCB", str(ctx.exception))
+
+    def test_empty_pcb_file_is_ignored(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            rows = self._pcb_rows(designator="R1", cid="c1", pads=[("1", {"padNet": "VDD"})])
+            empty = [self._line({"type": "DOCHEAD", "ticket": 1}, {"docType": "PCB", "uuid": "empty"})]
+            self._write_project(root, [("PCB1", rows), ("PCB2", empty)])
+            facts = build_facts(root)
+        self.assertEqual(facts["project"]["pcb_files"], ["pcb/PCB1.epcb2"])
+        self.assertEqual(len(facts["components"]), 1)
+
+    def test_conflicting_schematic_values_are_recorded_not_applied(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            pcb_rows = self._pcb_rows(designator="R2", cid="c1", pads=[("1", {"padNet": "VDD"})])
+            L = self._line
+
+            def sheet_rows(value):
+                return [
+                    L({"type": "DOCHEAD", "ticket": 1}, {"docType": "SCH_PAGE", "uuid": "page"}),
+                    L({"type": "COMPONENT", "ticket": 2, "id": "s1"}, {"x": 1, "y": 2}),
+                    L({"type": "ATTR", "ticket": 3, "id": "sa1"}, {"parentId": "s1", "key": "Designator", "value": "R2"}),
+                    L({"type": "ATTR", "ticket": 4, "id": "sa2"}, {"parentId": "s1", "key": "Value", "value": value}),
+                ]
+
+            self._write_project(
+                root,
+                [("PCB1", pcb_rows)],
+                sheets=[("S1", "P1", sheet_rows("10k")), ("S2", "P2", sheet_rows("4.7k"))],
+            )
+            facts = build_facts(root)
+        self.assertEqual(facts["components"][0]["value"], "1k")
+        self.assertEqual(facts["components"][0]["value_source"], "device_default")
+        self.assertEqual(facts["project"]["stats"]["value_conflicts"], 1)
+        self.assertEqual(facts["project"]["value_conflicts"][0]["designator"], "R2")
+
+
 if __name__ == "__main__":
     unittest.main()

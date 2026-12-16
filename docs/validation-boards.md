@@ -45,7 +45,7 @@
 | 2 | XL6019 | 两个 PCB 均 failed：各 1 条 `Netlist Error` | 0 / 28（control 20、power 8） | false | 工程内含 1 个空 PCB1 与有效 PCB_XL6019_SEPIC |
 | 3 | f103c8t6 | passed，违规 0 | 0 / 0 | **true** | 完全干净：0 违规、0 警告 |
 | 4 | stm32f103rct6 | failed：1 条 `Netlist Error` | 0 / 14 | false | 两页原理图各 7 warn |
-| 5 | ADS1220 | passed，违规 0 | 0 / 224 | **true** | 警告以未用引脚 `CHECKFLOATPIN` 类为主 |
+| 5 | ADS1220 | passed，违规 0 | 0 / 224 | **true** | 警告以旧式记录导出的 `NETOBJECTONGRID` 类为主 |
 | 6 | OPA365 前端 | passed，违规 0 | 0 / 1 | **true** | 单页，1 条警告 |
 
 口径：`all_green = PCB 全部 passed 且违规 0 且原理图 error/fatalError 为 0`；原理图 `warn` 计数但不阻断。`Netlist Error` 说明该导出副本的原理图与 PCB 网表不一致（可能需要在客户端重新同步后另存）。

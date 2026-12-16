@@ -14,14 +14,16 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
 
-## 已实现规则（v0.5.0）
+## 已实现规则（v0.6.0）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
-| R-001 | FC-P05 | 供电网络（`*VDD`/`VDD*`/`*VCC`/`VCC*`/`VIN`/`VBAT`/`VBUS`/`V+` 引脚）上没有连接该网络与地的电容 | deterministic | P2 |
-| R-002 | FC-P03 | 控制/延时类输入引脚（EN/RESET/CT/BOOT 等）所在焊盘未连接任何网络 | inferred | P2 |
-| R-003 | FC-I07 | 网络仅由连接器引脚与 IC 引脚组成、无其他器件；按连接器聚合输出 | deterministic | INFO |
+| R-001 | FC-P05 | 供电命名网络（`*VDD`/`VDD*`/`*VCC`/`VCC*`/`VIN`/`VBAT`/`VBUS`/`V+` 引脚）上未见任一跨接至地的电容；不核对容值/数量是否符合手册 | deterministic | P2 |
+| R-002 | FC-P03 | 控制/延时类命名候选引脚（EN/RESET/CT/BOOT 等）所在网络为空或仅含自身引脚；按引脚名匹配，不判定引脚方向 | inferred | P2 |
+| R-003 | FC-I07 | 信号网络成员仅含连接器位号与 IC 位号、无其他位号；按连接器聚合，不判定器件类型或保护效果 | deterministic | INFO |
 | R-004 | FC-I04 | 声明的上拉网络缺少通向声明电源轨的电阻支路，或并联等效阻值超出声明范围 | deterministic | P1 / P2 |
+
+明确不能判断：器件耐压/绝对最大额定、反灌与上电时序、保护器件选型与效果、电平兼容、电源余量、环路/EMC/热/布局几何。
 
 ## 安装与要求
 
@@ -55,7 +57,7 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --drc --out out/re
 {"ok": true, "out": "out/review", "files": ["report.json", "report.md"], "verdict": "review_required", "findings": 3, "unknowns": 5}
 ```
 
-输入错误或参数文件非法时返回 `{"ok": false, "error": "..."}`，退出码 2。
+输入错误、参数文件非法或 `--out` 位于工程目录内时返回 `{"ok": false, "error": "..."}`，退出码 2。
 
 ### 参数文件 `--params`
 
@@ -75,14 +77,14 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --drc --out out/re
 | `rail` | 是 | 上拉目标电源网络名 |
 | `min_ohm` / `max_ohm` | 否 | 允许的等效上拉阻值范围（Ω），用于范围判定 |
 
-网络名不在网表、电阻 Value 无法解析、阻值为 0Ω 等情形记入未知项；未提供 `pullups` 时 R-004 输出一条“无输入”未知项。
+格式/类型/范围非法（`pullups` 非数组、缺少 `net`/`rail`、非数值、非有限、负值、`min_ohm > max_ohm`）返回 `ok:false`（退出码 2）。`net` 或 `rail` 不在网表、电阻 `Value` 无法解析、阻值为 0Ω（无论是否声明范围）记入未知项；未提供 `pullups` 时 R-004 输出一条“无输入”未知项。R-004 的 finding 证据包含电阻 `Value` 与 `value_source`（`pcb_instance`/`device_default`/`schematic_instance`）以及 `--params` 声明摘要（含参数文件 sha256 前缀）。
 
 ### DRC 接口（`--drc`）
 
-- 依赖本机 `lceda-pro`（嘉立创EDA专业版 4.1.70+，`lceda-pro.exe` 在 PATH 或默认安装目录）。
+- 依赖本机 `lceda-pro`（仓库实测版本 4.1.128，`lceda-pro.exe` 在 PATH 或默认安装目录；其他版本未验证）。
 - 流程：把工程复制到临时目录 → `lceda-pro open --headless true` → 对每个 PCB 调 `pcb_Drc.check` / `getDrcResult`，对每页原理图调 `sch_Drc.check` → `session close --destroy`；原工程不被打开或修改。
-- 结果写入 `report.json` 的 `meta.external.drc` 与 `summary.drc`（`all_green`、`pcb_passed`、`pcb_violations`、`sch_errors`、`sch_warnings`、`lceda_pro_version`），`report.md` 增加「DRC 状态」段；提供 DRC 后不再输出「DRC 结果未提供」未知项。
-- 判定口径：`all_green = PCB 全部 passed 且 PCB 违规数 0 且原理图 error/fatalError 为 0`；原理图 `warn` 单独计数并在报告列出规则名，不阻断 `all_green`。`all_green=false` 时 verdict 记为 `review_required`。
+- 结果写入 `report.json` 的 `meta.external.drc` 与 `summary.drc`（`all_green`、`complete`、`pcb_passed`、`pcb_violations`、`sch_errors`、`sch_warnings`、`issues`、`lceda_pro_version`），`report.md` 增加「DRC 状态」段；提供 DRC 后不再输出「DRC 结果未提供」未知项。
+- 判定口径：只有预期 PCB 文档数/原理图页数一致、每个文档都成功返回有效结果、PCB `passed=true` 且违规 0、原理图 error/fatalError 为 0 时 `all_green=true` 且 `complete=true`。缺页、打开失败、返回结构异常会让 `complete=false`、`all_green=false` 并新增一条未知项；原理图 `warn` 单独计数并在报告列出规则名，不阻断。`all_green=false` 时 verdict 记为 `review_required`。
 - `lceda-pro` 不可用或调用失败时返回 `{"ok": false, "error": "..."}`，退出码 2，不修改工程。
 
 ### 在 AD5941-EIS 上的结果
@@ -124,7 +126,7 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --drc --out out/re
 python -m unittest discover -s tests -v
 ```
 
-54 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、Value 实例覆盖、空焊盘号过滤与 `extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数文件校验与报错、DRC 结果的报告渲染与 verdict 影响、报告结构与确定性、CLI 错误路径。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+77 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、Value 来源与多页冲突、空焊盘号过滤、缺失/非法/孤儿 `PAD_NET` 记账、多非空 PCB 拒绝、`extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数 schema 校验与报错、`--out` 只读目录限制、DRC 完整性判定（缺页/失败/异常结构不能全绿）、报告一致性与确定性、CLI 错误路径。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -155,9 +157,10 @@ beyond-drc/
 │   ├── fixtures/                  # 测试样本（不随 skill 分发）
 │   │   ├── README.md              # 来源、授权与变异登记
 │   │   └── AD5941-EIS/            # 公开 fixture（42 元件 / 36 网络）
-│   └── test_*.py                  # unittest 测试（54 个）
+│   └── test_*.py                  # unittest 测试（77 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
-│   ├── mutate_sch_value.py        # 复制工程并改一处元件 Value
+│   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）
+│   ├── mutate_sch_value.py        # 早期 Value 单点变异工具
 │   └── apply_import_changes.py    # 无头 importChanges 同步原理图→PCB
 ├── docs/
 │   ├── decisions.md               # 决策记录

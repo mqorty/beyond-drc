@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ from bdrc.cli_drc import run_drc
 from bdrc.eprj3 import ProjectError, build_facts, write_facts
 from bdrc.records import RecordError
 from bdrc.report import build_report, write_report
-from bdrc.rules import run_rules
+from bdrc.rules import run_rules, validate_params
 
 
 def _emit(payload: dict) -> None:
@@ -32,9 +33,26 @@ def _display_path(path: Path) -> str:
         return path.as_posix()
 
 
+def _quote(part: str) -> str:
+    return f'"{part}"' if any(ch.isspace() for ch in part) else part
+
+
+def _project_root(project_path) -> Path:
+    path = Path(project_path)
+    return path.resolve().parent if path.suffix == ".eprj3" else path.resolve()
+
+
+def _ensure_out_outside_project(out: Path, project_path) -> None:
+    root = _project_root(project_path)
+    target = out.resolve()
+    if target == root or root in target.parents:
+        raise ProjectError(f"--out ({out}) 不能位于工程目录内，保持只读约定")
+
+
 def cmd_facts(args) -> int:
     facts = build_facts(args.project)
     out = Path(args.out) if args.out else Path("out") / "facts"
+    _ensure_out_outside_project(out, args.project)
     written = write_facts(facts, out)
     stats = facts["project"]["stats"]
     _emit(
@@ -63,12 +81,26 @@ def cmd_review(args) -> int:
             raise ProjectError(f"{params_path}: params 文件无法读取或不是合法 JSON ({exc})")
         if not isinstance(params, dict):
             raise ProjectError(f"{params_path}: params 顶层必须是 JSON 对象")
-        params_display = f" --params {_display_path(params_path)}"
+        try:
+            validate_params(params)
+        except ValueError as exc:
+            raise ProjectError(f"{params_path}: {exc}")
+        try:
+            digest = hashlib.sha256(params_path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise ProjectError(f"{params_path}: 无法读取参数文件 ({exc})")
+        params_display = f" --params {_quote(_display_path(params_path))}"
+        params["_meta"] = {"path": _display_path(params_path), "sha256": digest}
     runs, hits, loose_unknowns = run_rules(facts, params)
     drc = run_drc(args.project) if getattr(args, "drc", False) else None
     out = Path(args.out) if args.out else Path("out") / "review"
+    _ensure_out_outside_project(out, args.project)
     input_display = _display_path(Path(args.project))
-    command = f"python scripts/beyond_drc.py review {input_display}{params_display}"
+    out_display = _display_path(out)
+    command = (
+        f"python scripts/beyond_drc.py review {_quote(input_display)}"
+        f"{params_display} --out {_quote(out_display)}"
+    )
     if drc is not None:
         command += " --drc"
     report = build_report(

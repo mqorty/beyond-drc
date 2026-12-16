@@ -14,7 +14,6 @@ _LOCAL_TZ = timezone(timedelta(hours=8))
 VERDICT_TEXT = {
     "review_required": "发现需处理或核对的事项，详见下文。",
     "no_finding_within_scope": "在本版本规则与已读取数据范围内未发现问题；结论范围受覆盖与未知项限制。",
-    "cannot_review": "输入不足，无法完成复核。",
 }
 
 
@@ -69,6 +68,17 @@ def build_report(
             },
             "project",
         )
+    else:
+        pre_summary = drc.get("summary") or {}
+        if pre_summary.get("complete", True) is False:
+            issues = pre_summary.get("issues") or []
+            unknown_id(
+                {
+                    "missing": "DRC/ERC 取证不完整" + ("：" + "；".join(issues) if issues else ""),
+                    "how_to_get": "检查 lceda-pro 无头会话与工程文件后重跑 review --drc",
+                },
+                "project",
+            )
 
     findings = []
     for number, hit in enumerate(ordered, 1):
@@ -110,10 +120,12 @@ def build_report(
         drc_summary = drc.get("summary") or {}
         drc_info = {
             "all_green": bool(drc_summary.get("all_green")),
+            "complete": bool(drc_summary.get("complete", True)),
             "pcb_passed": drc_summary.get("pcb_passed"),
             "pcb_violations": drc_summary.get("pcb_violations", 0),
             "sch_errors": drc_summary.get("sch_errors", 0),
             "sch_warnings": drc_summary.get("sch_warnings", 0),
+            "issues": list(drc_summary.get("issues") or []),
             "lceda_pro_version": drc.get("version"),
         }
     drc_blocking = bool(drc_info and not drc_info["all_green"])
@@ -142,8 +154,9 @@ def build_report(
             "drc": drc_info,
             "coverage": {
                 "rules_total": len(RULES),
-                "rules_evaluated": len(runs),
+                "rules_executed": len(runs),
                 "rules_with_findings": sum(1 for r in rule_runs if r["findings"]),
+                "rules_with_unknowns": sum(1 for r in rule_runs if r["unknowns"]),
                 "components": facts["project"]["stats"]["components"],
                 "nets": facts["project"]["stats"]["nets"],
             },
@@ -194,7 +207,8 @@ def render_markdown(report: dict, facts: dict) -> str:
         )
     lines.append("")
     lines.append(
-        f"规则覆盖：{coverage['rules_evaluated']}/{coverage['rules_total']} 条已评估；"
+        f"规则执行：{coverage['rules_executed']}/{coverage['rules_total']} 条已执行"
+        f"（{coverage['rules_with_findings']} 条有发现，{coverage['rules_with_unknowns']} 条含未知项）；"
         f"未知项 {counts['unknowns']} 项（见文末清单）。"
     )
     lines.append("")
@@ -205,8 +219,12 @@ def render_markdown(report: dict, facts: dict) -> str:
         lines.append("")
         lines.append(
             f"来源：lceda-pro {drc_detail.get('version') or '?'}（无头会话，工程临时副本）；"
-            f"all_green={str(bool(drc_summary.get('all_green'))).lower()}"
+            f"all_green={str(bool(drc_summary.get('all_green'))).lower()}；"
+            f"complete={str(bool(drc_summary.get('complete', True))).lower()}"
         )
+        if drc_summary.get("complete", True) is False:
+            issues = drc_summary.get("issues") or []
+            lines.append(f"- 取证完整性：不完整（{'；'.join(issues) if issues else '原因未记录'}）")
         for item in drc_detail.get("pcb", []):
             res = item.get("result") or {}
             state = res.get("state") or ("error" if item.get("error") else "?")
@@ -264,8 +282,10 @@ def render_markdown(report: dict, facts: dict) -> str:
 
     lines.append("## 验证清单")
     lines.append("")
-    if not report["findings"]:
+    if not report["findings"] and not report["unknowns"]:
         lines.append("无待验证项。")
+    elif not report["findings"]:
+        lines.append("无 finding 待处理项；以下为未知项核实路径。")
     for finding in report["findings"]:
         lines.append(f"- {finding['id']}（{finding['rule']}）：{finding['verify']}")
     for unknown in report["unknowns"]:
@@ -287,9 +307,15 @@ def render_markdown(report: dict, facts: dict) -> str:
     lines.append(
         "- 数据来源：`.eprj3` 索引与 `pcb/*.epcb2` 记录流（网表、器件属性、符号引脚表）；未读取原理图页图形。"
     )
-    lines.append(
-        "- 未执行 DRC/ERC、仿真或实测；相关结论以器件手册与上电测量为准。"
-    )
+    if drc_detail:
+        lines.append(
+            "- 已通过 lceda-pro 无头会话在工程临时副本上执行 PCB DRC 与原理图 ERC；"
+            "未执行仿真或实测，相关结论以器件手册与上电测量为准。"
+        )
+    else:
+        lines.append(
+            "- 未执行 DRC/ERC、仿真或实测；相关结论以器件手册与上电测量为准。"
+        )
     lines.append(
         "- 规则集见上表；器件手册类参数未纳入本次判定，已逐项记入未知项。"
     )

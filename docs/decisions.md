@@ -99,6 +99,16 @@
 - 预登记隐藏样本 4 个（预期先写入 `out/blind/expectations.json`）：B-001 删 C12/C21 → R-001 P2 DVDD 检出；B-002 删 R13 → 带参数 R-004 P1 DRDY 检出、无参数弃判；B-003 仅删 C20、B-004 R15 10K→4.7k 均 0 误报；四例 DRC PCB 0 违规 / ERC 0 error（222–224 条既有 warn）。
 - 披露：ADS1220 在 W2/D-006 已出现，属准盲测；不宣称统计泛化。详见 `docs/blind-test.md`。
 
+## D-018 按 GPT 仓库评审修复可信度与契约（2026-12-16）
+- DRC 完整性：`cli_drc.summarize_drc` 重新计算并校验预期 PCB/原理图页数、逐文档成功状态、结果类型与计数；任何缺失/异常使 `complete=false`、`all_green=false`、`issues` 列出原因，并在报告新增未知项；`summary.drc` 增加 `complete/issues`。
+- 报告矛盾：有 DRC 时不再写“未执行 DRC/ERC”；无 finding 但有未知项时不再写“无待验证项”；规则级未知项自动补 `about=规则号`；覆盖率改为 `rules_executed/rules_with_findings/rules_with_unknowns`。
+- R-004 与参数：CLI 对 `pullups` schema 严格校验（数组/对象/非空字符串/正有限数值/`min<=max`）非法即退出码 2；轨道名不在网表记为未知项而非 P1；0Ω 无论是否给范围均为未知项；电阻证据加入 `Value` 与 `value_source`，finding 证据加入参数文件路径、声明摘要与 sha256 前缀。
+- 规则措辞：R-001 `impact` 降为“可能缺少所需去耦”；R-002 改为“控制类名称候选引脚”，覆盖单引脚网络并声明方向未判定，`padNet` 缺失跳过；R-003 改为按位号前缀的成员陈述。
+- 解析边界：拒绝多个非空 PCB 板（空 PCB 忽略）；记录 `invalid_padnet_records`/`missing_padnet_fields`/`orphan_padnet_records`；`Value` 记录 `value_source`，多页原理图值冲突写入 `project.json.value_conflicts` 且不覆盖。
+- CLI 只读：`--out` 位于工程目录内报错；`meta.command` 记录 `--out` 并对含空格路径加引号。
+- 文档：SKILL/README/references 同步到 v0.6.0；`scope.md` 改为四类实际覆盖与明确非目标；`output-contract.md` 删除不可达的 `cannot_review`；修正 ADS1220 警告类型描述。
+- 测试 54 → 77，全部通过。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

@@ -3,6 +3,11 @@
 This is an optional evidence source for the review report. It never touches
 the original project directory: the project is copied to a temp folder, opened
 in a headless editor session, checked, and the session is destroyed.
+
+Evidence completeness: every expected PCB document and every schematic page
+must be opened and return a well-formed DRC/ERC result. An incomplete run is
+never reported as all_green; the missing pieces are listed in
+``summary.issues`` and surfaced as an unknown item in the report.
 """
 from __future__ import annotations
 
@@ -16,7 +21,7 @@ from .eprj3 import ProjectError, load_project
 
 _JS = r"""
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const out = { version: null, pcb: [], sch: [] };
+const out = { version: null, pcb: [], sch: [], expected: { pcb: 0, sch_pages: 0 } };
 try { out.version = eda.sys_Environment.getEditorCurrentVersion(); } catch (e) { out.versionError = String(e); }
 
 let ready = false;
@@ -27,29 +32,38 @@ for (let i = 0; i < 80; i++) {
 }
 if (!ready) throw new Error("project not ready in headless editor");
 
-const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
-for (const p of (pcbs || [])) {
+const pcbList = (await eda.dmt_Pcb.getAllPcbsInfo()) || [];
+out.expected.pcb = pcbList.length;
+for (const p of pcbList) {
   const item = { name: p.name, uuid: p.uuid, passed: null, result: null, error: null };
   try {
     const tab = await eda.dmt_EditorControl.openDocument(p.uuid);
     const ok = tab ? await eda.dmt_EditorControl.waitForDocumentReady(tab) : false;
     if (!ok) { item.error = "document not ready"; out.pcb.push(item); continue; }
     await sleep(600);
-    item.passed = await eda.pcb_Drc.check(true, false, false);
+    const passed = await eda.pcb_Drc.check(true, false, false);
+    item.passed = passed === true ? true : passed === false ? false : null;
     const r = await eda.pcb_Drc.getDrcResult();
-    item.result = {
-      state: r && r.state,
-      totalCount: r && r.totalCount,
-      failedItems: r && r.failedItems,
-      violations: ((r && r.violations) || []).slice(0, 20)
-    };
+    if (!r || typeof r !== "object" || typeof r.totalCount !== "number") {
+      item.error = "unexpected DRC result";
+    } else {
+      item.result = {
+        state: r.state,
+        totalCount: r.totalCount,
+        failedItems: r.failedItems,
+        violations: ((r.violations) || []).slice(0, 20)
+      };
+    }
   } catch (e) { item.error = String(e); }
   out.pcb.push(item);
 }
 
-const schs = await eda.dmt_Schematic.getAllSchematicsInfo();
-for (const s of (schs || [])) {
-  for (const page of (s.page || [])) {
+const schs = (await eda.dmt_Schematic.getAllSchematicsInfo()) || [];
+let pageCount = 0;
+for (const s of schs) {
+  const pages = Array.isArray(s.page) ? s.page : [];
+  pageCount += pages.length;
+  for (const page of pages) {
     const item = { schematic: s.name, page: page.name, counts: null, entries: [], error: null };
     try {
       const tab = await eda.dmt_EditorControl.openDocument(page.uuid);
@@ -57,14 +71,18 @@ for (const s of (schs || [])) {
       if (!ok) { item.error = "document not ready"; out.sch.push(item); continue; }
       await sleep(400);
       const raw = await eda.sch_Drc.check(true, false, true);
-      const list = Array.isArray(raw) ? raw : [];
+      if (!Array.isArray(raw)) {
+        item.error = "unexpected ERC result";
+        out.sch.push(item);
+        continue;
+      }
       const counts = { fatalError: 0, error: 0, warn: 0, other: 0 };
-      for (const it of list) {
+      for (const it of raw) {
         const t = (it && it.type) || "other";
         if (t in counts) counts[t]++; else counts.other++;
       }
       item.counts = counts;
-      item.entries = list.slice(0, 20).map((it) => ({
+      item.entries = raw.slice(0, 20).map((it) => ({
         type: it.type,
         rule: it.rule,
         primitives: ((it.primitives) || []).slice(0, 6).map((pr) => pr.name || pr.primitiveId)
@@ -73,13 +91,7 @@ for (const s of (schs || [])) {
     out.sch.push(item);
   }
 }
-
-out.summary = {
-  pcb_passed: out.pcb.length === 0 ? null : out.pcb.every((x) => x.passed === true),
-  pcb_violations: out.pcb.reduce((n, x) => n + ((x.result && x.result.totalCount) || 0), 0),
-  sch_errors: out.sch.reduce((n, x) => n + ((x.counts && (x.counts.error + x.counts.fatalError)) || 0), 0),
-  sch_warnings: out.sch.reduce((n, x) => n + ((x.counts && x.counts.warn) || 0), 0)
-};
+out.expected.sch_pages = pageCount;
 return out;
 """
 
@@ -109,6 +121,109 @@ def _parse_json_output(stdout: str) -> dict:
         if isinstance(data, dict) and "ok" in data:
             return data
     return {}
+
+
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def summarize_drc(value) -> dict:
+    """Derive the authoritative DRC summary from raw per-document results.
+
+    Missing documents, failed document opens, or malformed results make the
+    run incomplete. ``all_green`` is true only when the run is complete,
+    every PCB passed with zero violations, and every schematic page returned
+    zero errors/fatal errors. Warnings are counted separately.
+    """
+    if not isinstance(value, dict):
+        return {
+            "all_green": False,
+            "complete": False,
+            "pcb_passed": False,
+            "pcb_violations": None,
+            "sch_errors": None,
+            "sch_warnings": None,
+            "issues": ["DRC 结果不是对象"],
+        }
+    issues = []
+    if not value.get("version"):
+        issues.append("未取得 lceda-pro 版本号")
+
+    expected = value.get("expected") if isinstance(value.get("expected"), dict) else {}
+    pcb = value.get("pcb")
+    if not isinstance(pcb, list):
+        issues.append("PCB DRC 结果缺失")
+        pcb = []
+    elif not pcb:
+        issues.append("未返回任何 PCB DRC 结果")
+    exp_pcb = expected.get("pcb")
+    if _is_int(exp_pcb) and exp_pcb != len(pcb):
+        issues.append(f"PCB 文档数不一致：期望 {exp_pcb}，实际 {len(pcb)}")
+
+    pcb_violations = 0
+    pcb_results_valid = True
+    for item in pcb:
+        if not isinstance(item, dict):
+            issues.append("PCB DRC 条目格式无效")
+            pcb_results_valid = False
+            continue
+        name = item.get("name") or "(未命名)"
+        if item.get("error"):
+            issues.append(f"PCB {name}: {item['error']}")
+        if item.get("passed") is not True:
+            issues.append(f"PCB {name}: DRC 未返回 passed=true")
+        res = item.get("result")
+        if not isinstance(res, dict) or not _is_int(res.get("totalCount")):
+            issues.append(f"PCB {name}: 缺少有效的 DRC 违规计数")
+            pcb_results_valid = False
+        else:
+            pcb_violations += res["totalCount"]
+            if res.get("state") != "passed" and item.get("passed") is True:
+                issues.append(f"PCB {name}: state={res.get('state')} 与 passed=true 不一致")
+
+    sch = value.get("sch")
+    if not isinstance(sch, list):
+        issues.append("原理图 ERC 结果缺失")
+        sch = []
+    elif not sch:
+        issues.append("未返回任何原理图 ERC 结果")
+    exp_sch = expected.get("sch_pages")
+    if _is_int(exp_sch) and exp_sch != len(sch):
+        issues.append(f"原理图页数不一致：期望 {exp_sch}，实际 {len(sch)}")
+
+    sch_errors = 0
+    sch_warnings = 0
+    sch_results_valid = True
+    for item in sch:
+        if not isinstance(item, dict):
+            issues.append("原理图 ERC 条目格式无效")
+            sch_results_valid = False
+            continue
+        label = f"{item.get('schematic') or '?'}/{item.get('page') or '?'}"
+        if item.get("error"):
+            issues.append(f"原理图 {label}: {item['error']}")
+        counts = item.get("counts")
+        if not isinstance(counts, dict) or any(
+            not _is_int(counts.get(k)) for k in ("fatalError", "error", "warn")
+        ):
+            issues.append(f"原理图 {label}: 缺少有效的 ERC 计数")
+            sch_results_valid = False
+            continue
+        sch_errors += counts["error"] + counts["fatalError"]
+        sch_warnings += counts["warn"]
+
+    complete = not issues
+    pcb_passed = bool(pcb and pcb_results_valid and all(item.get("passed") is True for item in pcb))
+    all_green = bool(complete and pcb_passed and pcb_violations == 0 and sch_errors == 0)
+    return {
+        "all_green": all_green,
+        "complete": complete,
+        "pcb_passed": pcb_passed,
+        "pcb_violations": pcb_violations if pcb_results_valid else None,
+        "sch_errors": sch_errors if sch_results_valid else None,
+        "sch_warnings": sch_warnings if sch_results_valid else None,
+        "issues": issues,
+    }
 
 
 def _run(cmd, timeout):
@@ -175,12 +290,8 @@ def run_drc(project_path, timeout: int = 300) -> dict:
     if not payload.get("ok"):
         detail = payload.get("error") or res.stderr.strip()[:300]
         raise ProjectError(f"lceda-pro DRC invoke failed: {detail}")
-    value = payload.get("value") or {}
-    summary = value.get("summary") or {}
-    summary["all_green"] = bool(
-        summary.get("pcb_violations", 1) == 0
-        and summary.get("pcb_passed") is not False
-        and summary.get("sch_errors", 1) == 0
-    )
-    value["summary"] = summary
+    value = payload.get("value")
+    if not isinstance(value, dict):
+        raise ProjectError("lceda-pro DRC invoke returned no result object")
+    value["summary"] = summarize_drc(value)
     return value

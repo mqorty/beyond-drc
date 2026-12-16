@@ -105,7 +105,25 @@ class FloatingControlPinTests(unittest.TestCase):
         self.assertEqual(hits[0]["evidence"][0]["locator"].count("U2"), 1)
 
     def test_connected_control_pin_is_not_reported(self):
-        f = facts([comp("U2", [(4, "CT", "DELAY")])], {"DELAY": []})
+        f = facts(
+            [comp("U2", [(4, "CT", "DELAY")]), comp("R1", [(1, "1", "DELAY")])],
+            {"DELAY": [net_entry("U2", 4, "CT", "DELAY"), net_entry("R1", 1, "1", "DELAY")]},
+        )
+        self.assertEqual(rule_floating_control_pin(f)[0], [])
+
+    def test_single_member_net_is_reported_as_isolated(self):
+        f = facts(
+            [comp("U2", [(4, "CT", "DELAY")])],
+            {"DELAY": [net_entry("U2", 4, "CT", "DELAY")]},
+        )
+        hits = rule_floating_control_pin(f)[0]
+        self.assertEqual(len(hits), 1)
+        self.assertIn("仅含该引脚", hits[0]["claim"])
+
+    def test_missing_net_field_is_skipped(self):
+        comp_u2 = comp("U2", [(4, "CT", "")])
+        comp_u2["pins"][0]["net_known"] = False
+        f = facts([comp_u2], {})
         self.assertEqual(rule_floating_control_pin(f)[0], [])
 
     def test_unconnected_plain_pin_is_not_reported(self):
@@ -280,6 +298,49 @@ class PullupRuleTests(unittest.TestCase):
         self.assertEqual(hits, [])
         self.assertEqual(len(unknowns), 1)
         self.assertIn("SDA_X", unknowns[0]["missing"])
+
+    def test_unknown_rail_name_becomes_unknown_not_p1(self):
+        f = self._facts("10kΩ")
+        hits, unknowns = rule_pullup_network(
+            f, {"pullups": [{"net": "SDA", "rail": "3V3_TYPO"}]}
+        )
+        self.assertEqual(hits, [])
+        self.assertEqual(len(unknowns), 1)
+        self.assertIn("3V3_TYPO", unknowns[0]["missing"])
+
+    def test_zero_ohm_without_range_becomes_unknown(self):
+        f = self._facts("0Ω")
+        hits, unknowns = rule_pullup_network(f, {"pullups": [{"net": "SDA", "rail": "3V3"}]})
+        self.assertEqual(hits, [])
+        self.assertEqual(len(unknowns), 1)
+        self.assertIn("0Ω", unknowns[0]["missing"])
+
+    def test_invalid_bounds_become_unknown_not_exception(self):
+        f = self._facts("10kΩ")
+        for bad in (
+            {"min_ohm": "1k"},
+            {"min_ohm": float("inf")},
+            {"min_ohm": 10000, "max_ohm": 1000},
+        ):
+            spec = {"net": "SDA", "rail": "3V3", **bad}
+            hits, unknowns = rule_pullup_network(f, {"pullups": [spec]})
+            self.assertEqual(hits, [], bad)
+            self.assertTrue(unknowns, bad)
+
+    def test_out_of_range_evidence_includes_value_and_params(self):
+        f = self._facts("100kΩ")
+        params = {
+            "pullups": [{"net": "SDA", "rail": "3V3", "min_ohm": 1000, "max_ohm": 10000}],
+            "_meta": {"path": "out/intent.json", "sha256": "a" * 64},
+        }
+        hits, _ = rule_pullup_network(f, params)
+        self.assertEqual(len(hits), 1)
+        excerpts = " ".join(ref["excerpt"] for ref in hits[0]["evidence"])
+        self.assertIn("100kΩ", excerpts)
+        self.assertIn("value_source=", excerpts)
+        self.assertIn("pullups[0]", excerpts)
+        sources = {ref["source"] for ref in hits[0]["evidence"]}
+        self.assertIn("out/intent.json", sources)
 
     def test_no_params_emits_loose_unknown(self):
         facts_data = build_facts(ROOT / "tests" / "fixtures" / "AD5941-EIS")
