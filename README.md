@@ -164,7 +164,8 @@ beyond-drc/
 │   ├── roadmap.md                 # 里程碑
 │   ├── status.md                  # 进度与投稿素材
 │   ├── validation-boards.md       # 6 块外部验证板台账（含 DRC 状态）
-│   └── mutations.md               # 变异基准记录（6 缺陷 + 6 反例 + 3 原板）
+│   ├── mutations.md               # 变异基准记录（6 缺陷 + 6 反例 + 3 原板）
+│   └── blind-test.md              # ADS1220 冻结规则盲测（检出/误报/弃判）
 └── LICENSE                        # Apache-2.0
 ```
 
@@ -175,7 +176,7 @@ beyond-drc/
 - 失效类目录：`references/failure-taxonomy.md`
 - 输出契约：`references/output-contract.md`
 - 决策与计划：`docs/decisions.md`、`docs/roadmap.md`、`docs/status.md`
-- 验证与变异：`docs/validation-boards.md`、`docs/mutations.md`
+- 验证与变异：`docs/validation-boards.md`、`docs/mutations.md`、`docs/blind-test.md`
 
 ## 许可
 

@@ -93,6 +93,12 @@
 - 3 块原板对照（f103c8t6 / ADS1220 / OPA365）均 `no_finding_within_scope`；记录见 `docs/mutations.md`。
 - 边界披露：R-003 为 INFO 不改变 verdict；R-002 被 ERC 以 warn 提前提示；D-005 为 DRC 全绿做了 PCB 走线重命名与补线（属变异工艺）。盲测留待后续。
 
+## D-017 ADS1220 冻结规则盲测（2026-12-16）
+- 冻结：`git 6a6ade5` / v0.5.0，`rules.py` sha256 `da3b0f40b9edfd10…`，54 测试通过，盲测期间不改规则。
+- 原板（无参数，带 DRC）：`no_finding_within_scope`，1 条 R-003 INFO（CN1.5→U1.DOUT/DRDY#，网表复核为真），0 误报，3 条未知项（弃判）；带 `DRDY→DVDD 1k–10kΩ` 参数后 R-004 0 命中、未知项 3→2。
+- 预登记隐藏样本 4 个（预期先写入 `out/blind/expectations.json`）：B-001 删 C12/C21 → R-001 P2 DVDD 检出；B-002 删 R13 → 带参数 R-004 P1 DRDY 检出、无参数弃判；B-003 仅删 C20、B-004 R15 10K→4.7k 均 0 误报；四例 DRC PCB 0 违规 / ERC 0 error（222–224 条既有 warn）。
+- 披露：ADS1220 在 W2/D-006 已出现，属准盲测；不宣称统计泛化。详见 `docs/blind-test.md`。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。
