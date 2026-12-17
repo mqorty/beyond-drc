@@ -15,6 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .geometry import extract_geometry
 from .records import RecordError, read_documents
 
 
@@ -501,7 +502,10 @@ def build_facts(project_path) -> dict:
         "value_conflicts": value_conflicts,
     }
 
-    return {"project": project_facts, "components": components, "nets": nets_out}
+    geometry = extract_geometry(
+        [project.root / rel for rel in pcb_sources], components, nets_out
+    )
+    return {"project": project_facts, "components": components, "nets": nets_out, "geometry": geometry}
 
 
 def write_facts(facts: dict, out_dir) -> list:

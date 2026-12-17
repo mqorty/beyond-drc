@@ -27,7 +27,7 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS \
   --params examples/public-case/intent.json --out out/public-case
 ```
 
-## 预期结果（v0.6.0）
+## 预期结果（v0.7.0）
 
 - `verdict = review_required`；`P0 0 / P1 1 / P2 1 / INFO 2`，发现 4 项，未知项 4 项。
 - 核心是 **R-004 P1**：声明上拉的 `MISO` 网络（成员 `R11.2(2)`、`U1.MISO(18)`）没有连接至 `IOVDD` 的电阻支路。

@@ -2,7 +2,7 @@
 
 > 用于最终压缩成 ≤2000 字的提交材料；此处只记事实与证据位置。
 
-## 更新：2026-12-16（v0.6.0）
+## 更新：2026-12-17（v0.7.0）
 
 | 项 | 状态 | 证据 |
 |---|---|---|
@@ -14,7 +14,7 @@
 | 设计意图参数 | 完成 | `review --params`；`pullups` 声明；`examples/intent.example.json` |
 | DRC / ERC 自动取证 | 完成 | `review --drc`：lceda-pro 4.1.128 无头会话在临时副本上跑 PCB + 逐页原理图 DRC；结果入 `meta.external.drc` 与「DRC 状态」段 |
 | 外部验证集 | 6 块板已跑通 | `docs/validation-boards.md`：电源 2、MCU 接口 2、模拟 2；六板 `unresolved_pins=0`；DRC 全绿 3 块（f103c8t6 0 违规 0 警告、ADS1220、OPA365 前端），3 块有 1 条 `Netlist Error` |
-| 可运行测试 | 80 个通过 | `python -m unittest discover -s tests -v` |
+| 可运行测试 | 99 个通过 | `python -m unittest discover -s tests -v` |
 | 真实工程结果（公开 fixture） | 已复现 | `review tests/fixtures/AD5941-EIS`：`review_required`，P2 1 + INFO 2，未知 5；`--drc` 显示 PCB 120 违规 / 原理图 0 error 5 warn（不作 DRC 全绿基线） |
 | 六块外部板的规则表现 | 已复现 | #1 P2×2（`U1.EN`、`U2.EN` 悬空待查）；#2 0；#3 INFO×3（GPIO/SWD 排针直连）；#4 P2×1（`USB` 网络无跨接电容）；#5 INFO×1（CN1.5→DOUT）；#6 0 |
 | 模型评审 | 已执行 | `gpt-6.3-astra` 红队评审（D-010~D-012）与仓库评审（D-018，修复 DRC 假绿/报告矛盾/参数校验/解析边界并统一文档） |
@@ -23,10 +23,11 @@
 | 公开复现案例 | 完成 | `examples/public-case/`（参数 + 预期 + `reproduce.py` + 报告样例）；`examples/agent-walkthrough.md` |
 | 发布包 | 完成 | `tools/build_release.py` 生成白名单 ZIP（排除 `tools/tests/docs/out`，确定性压缩） |
 | 2000 字简述 | 完成初稿 | `docs/submission-2000.md`（约 1500 字符，截稿前可再压缩） |
-| 能力升级规划 | 完成（GPT-6.3-Astra） | `docs/capability-plan.md`：四层事实 + R-005~R-017 + P0/P1/P2 路线；下一步按 P0 实现耐压/时序/余量/几何与数据层 |
+| 能力升级 P0 | 完成 | 新增 R-005/006 耐压、R-009 时序、R-014 余量、R-015 几何；`--datasheet` 逐条来源与冲突、`geometry.py` 离线焊盘抽取；99 测试通过。P1（反灌/保护/RC/时序细项/散热过孔）待做 |
+| 能力升级规划 | 完成（GPT-6.3-Astra） | `docs/capability-plan.md`：四层事实 + R-005~R-017 + P0/P1/P2 路线 |
 | 演示视频 | 待开始 | W5/W6 |
 
-**当前一句话**：`beyond-drc` v0.6.0 离线解析真实 `.eprj3` 工程，`--drc` 无头取得 DRC/ERC 并校验取证完整性；4 条规则在 6 个目标变异上产生预期输出、在 6 个合理反例上未新增待处理项；ADS1220 冻结规则准盲测完成；80 个测试通过。
+**当前一句话**：`beyond-drc` v0.6.0 离线解析真实 `.eprj3` 工程，`--drc` 无头取得 DRC/ERC 并校验取证完整性；4 条规则在 6 个目标变异上产生预期输出、在 6 个合理反例上未新增待处理项；ADS1220 冻结规则准盲测完成；99 个测试通过（v0.7.0 P0）。
 
 ## 证据索引
 

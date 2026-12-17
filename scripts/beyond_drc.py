@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bdrc import __version__
 from bdrc.cli_drc import run_drc
+from bdrc.datasheet import load_datasheet
 from bdrc.eprj3 import ProjectError, build_facts, write_facts
 from bdrc.records import RecordError
 from bdrc.report import build_report, write_report
@@ -91,6 +92,16 @@ def cmd_review(args) -> int:
             raise ProjectError(f"{params_path}: 无法读取参数文件 ({exc})")
         params_display = f" --params {_quote(_display_path(params_path))}"
         params["_meta"] = {"path": _display_path(params_path), "sha256": digest}
+    datasheet = None
+    datasheet_display = ""
+    if getattr(args, "datasheet", None):
+        ds_path = Path(args.datasheet)
+        try:
+            datasheet = load_datasheet(ds_path)
+        except ValueError as exc:
+            raise ProjectError(str(exc))
+        datasheet_display = f" --datasheet {_quote(_display_path(ds_path))}"
+        facts["_datasheet"] = datasheet
     runs, hits, loose_unknowns = run_rules(facts, params)
     drc = run_drc(args.project) if getattr(args, "drc", False) else None
     out = Path(args.out) if args.out else Path("out") / "review"
@@ -99,7 +110,7 @@ def cmd_review(args) -> int:
     out_display = _display_path(out)
     command = (
         f"python scripts/beyond_drc.py review {_quote(input_display)}"
-        f"{params_display} --out {_quote(out_display)}"
+        f"{params_display}{datasheet_display} --out {_quote(out_display)}"
     )
     if drc is not None:
         command += " --drc"
@@ -138,6 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_review.add_argument("project", help=".eprj3 folder or index file")
     p_review.add_argument("--out", help="output directory (default: out/review)")
     p_review.add_argument("--params", help="optional design-intent JSON file (e.g. declared pull-ups)")
+    p_review.add_argument("--datasheet", help="optional datasheet_facts JSON file with traceable device parameters")
     p_review.add_argument(
         "--drc",
         action="store_true",

@@ -227,7 +227,7 @@ class ConnectorDirectTests(unittest.TestCase):
     def test_fixture_rule_runs(self):
         facts_data = build_facts(ROOT / "tests" / "fixtures" / "AD5941-EIS")
         runs, hits, _ = run_rules(facts_data)
-        self.assertEqual([r["rule"] for r in runs], ["R-001", "R-002", "R-003", "R-004"])
+        self.assertEqual([r["rule"] for r in runs], ["R-001", "R-002", "R-003", "R-004", "R-005", "R-006", "R-009", "R-014", "R-015"])
         by_rule = {}
         for hit in hits:
             by_rule[hit["rule"]] = by_rule.get(hit["rule"], 0) + 1

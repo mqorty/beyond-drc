@@ -14,7 +14,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
 
-## 已实现规则（v0.6.0）
+## 已实现规则（v0.7.0）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -23,7 +23,19 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 | R-003 | FC-I07 | 信号网络成员仅含连接器位号与 IC 位号、无其他位号；按连接器聚合，不判定器件类型或保护效果 | deterministic | INFO |
 | R-004 | FC-I04 | 声明的上拉网络缺少通向声明电源轨的电阻支路，或并联等效阻值超出声明范围 | deterministic | P1 / P2 |
 
-明确不能判断：器件耐压/绝对最大额定、反灌与上电时序、保护器件选型与效果、电平兼容、电源余量、环路/EMC/热/布局几何。
+### v0.7 P0 工程约束规则（需 `--params` 设计意图文件与/或 `--datasheet` 手册事实文件）
+
+| 规则 | 失效类 | 检查内容 | 输入 | 严重度/通道 |
+| :--- | :--- | :--- | :--- | :--- |
+| R-005 | FC-I01 | 网络电压区间超过引脚手册绝对最大额定 | params `signals/rails` + datasheet `pin.abs_max_voltage` | P0 确定越界 / P2 区间跨界 inferred |
+| R-006 | FC-I01 | 信号最高电压相对本地供电最低电压偏移超过手册允许值 | params `signals/rails/roles` + datasheet `pin.max_offset_from_supply` | P0 deterministic |
+| R-009 | FC-P07 | 声明上电顺序区间不满足最小间隔 | params `timing` + `sequence_requirements` | P1 确定违反 / P2 边界推断 |
+| R-014 | FC-P01 | 电源轨负载最大合计超出额定输出或降额后余量 | params `power_budget` + datasheet `regulator.output_current_max` | P0 超额定 / P1 超降额余量 |
+| R-015 | FC-G01 | 去耦电容焊盘中心到目标引脚焊盘中心距超过声明阈值 | params `geometry.decap_max_mm` + `roles` + 离线 geometry facts | P1 deterministic（中心距近似） |
+
+`--datasheet` 读入逐条可溯源的 `datasheet_facts.json`（`id/mpn/pin/property/value/unit/source{file,sha256,revision,page,quote}`）；缺事实、事实冲突、单位不符、参数缺失时一律输出未知项，不做无参数猜测。反灌（R-007/008）、保护（R-012/013）、时序细项（R-010/011）、散热过孔/净空（R-016/017）按 `docs/capability-plan.md` 的 P1/P2 继续实现。
+
+明确不能判断：反灌/保护效果/时序细项/散热与净空规则尚未实现；对已声明电压/时序/预算/手册参数的判定不等于仿真或实测。
 
 ## 安装与要求
 
@@ -49,6 +61,9 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/
 
 # 附带 DRC：在临时副本上调用 lceda-pro 无头会话，执行 PCB 与原理图 DRC/ERC
 python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --drc --out out/review-drc
+
+# 带手册事实：提供 datasheet_facts.json（逐条来源）
+python scripts/beyond_drc.py review <工程> --params intent.json --datasheet datasheet_facts.json --out out/review
 ```
 
 `review` 的标准输出为一行 JSON 摘要：
@@ -145,7 +160,7 @@ python tools/build_release.py   # 生成 dist/beyond-drc-0.6.0.zip（确定性�
 python -m unittest discover -s tests -v
 ```
 
-80 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、Value 来源与多页冲突、空焊盘号过滤、缺失/非法/孤儿 `PAD_NET` 记账、多非空 PCB 拒绝、`extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数 schema 校验与报错、`--out` 只读目录限制、DRC 完整性判定（缺页/失败/异常结构不能全绿）、报告一致性与确定性、CLI 错误路径、发布包白名单与确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+99 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、Value 来源与多页冲突、空焊盘号过滤、缺失/非法/孤儿 `PAD_NET` 记账、多非空 PCB 拒绝、`extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数 schema 校验与报错、`--out` 只读目录限制、DRC 完整性判定（缺页/失败/异常结构不能全绿）、报告一致性与确定性、CLI 错误路径、发布包白名单与确定性、R-005/006/009/014/015 正负例与未知项、手册事实加载/冲突/非法、离线几何焊盘抽取。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -171,7 +186,9 @@ beyond-drc/
 │   └── bdrc/
 │       ├── records.py             # .esch2/.epcb2 记录流读取
 │       ├── eprj3.py               # 工程索引与 PCB 事实抽取
-│       ├── rules.py               # 规则 R-001 ~ R-004
+│       ├── rules.py               # 规则 R-001 ~ R-004 + P0 工程规则 R-005/006/009/014/015
+│       ├── datasheet.py           # datasheet_facts.json 加载/匹配/冲突
+│       ├── geometry.py            # 离线焊盘/走线/过孔/覆铜几何抽取
 │       ├── report.py              # report.json / report.md
 │       └── cli_drc.py             # --drc：lceda-pro 无头 DRC（临时副本）
 ├── tests/

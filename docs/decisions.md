@@ -120,6 +120,12 @@
 - 已由 GPT-6.3-Astra 生成方案 `docs/capability-plan.md`：保留 R-001~R-004，新增 R-005~R-017；新增 datasheet_facts.json（逐条来源/条件/冲突）、扩展 --params（rails/states/signals/roles/timing/power_budget/protection/geometry）、离线 geometry facts（PAD 坐标变换/LINE/VIA/POUR 连通与距离）；所有数值用区间，缺事实走 U，不伪精确。
 - 实施路线：P0 R-005/006/009/014/015（耐压/时序/余量/几何 + 数据层）；P1 R-007/008/010/011/012/016（反灌/时序细项/保护/散热过孔）；P2 R-013/017（保险丝/净空）。
 
+## D-021 v0.7.0 P0 工程约束实现（2026-12-17）
+- 新增 `scripts/bdrc/datasheet.py`（datasheet_facts.json 加载/匹配/冲突）与 `scripts/bdrc/geometry.py`（离线 COMPONENT+FOOTPRINT PAD 坐标变换、LINE/VIA/POUR 抽取，单位 mm）。
+- 新增规则：R-005/006 耐压与相对供电偏移、R-009 时序间隔、R-014 电源预算、R-015 去耦焊盘中心距；规则在无对应 params/datasheet 时不适用，缺事实输出未知项。
+- CLI 新增 `--datasheet`；params 扩展 rails/states/signals/roles/timing/sequence_requirements/power_budget/geometry。
+- 测试 80→99；公开案例预期与发布包同步 v0.7.0；P1（反灌/保护/RC/时序细项/散热过孔）及 P2（保险丝/净空）待做。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

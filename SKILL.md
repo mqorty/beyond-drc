@@ -3,7 +3,7 @@ name: beyond-drc
 description: 面向嘉立创EDA专业版 .eprj3 工程的只读复核（DRC 之后、打板之前），只做四类可解析检查：供电网络是否已有跨接至地的电容、控制/延时类命名引脚是否孤立、连接器位号是否与 IC 位号同网直连、声明的上拉网络是否有电阻支路且等效阻值在范围内。输出带证据编号的 JSON/Markdown 报告与未知项。当用户问“这块板 DRC 过了能不能打样”“帮我看看 .eprj3 的供电去耦/悬空控制脚/接口直连/上拉”“读一下这个 .eprj3 工程”时使用；不能判断器件耐压、反灌、保护效果、时序或回路稳定性。
 license: Apache-2.0
 metadata:
-  version: 0.6.0
+  version: 0.7.0
 ---
 
 # beyond-drc
@@ -62,6 +62,11 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 | R-002 | FC-P03 | 控制/延时类命名候选引脚（EN/RESET/CT/BOOT 等；不含 PG/PGOOD/POK 状态输出）所在网络为空或仅含自身引脚（未判定引脚方向） | inferred | P2 | facts |
 | R-003 | FC-I07 | 信号网络成员仅含连接器位号与 IC 位号（位号前缀识别，不含其他位号），按连接器聚合 | deterministic | INFO | facts |
 | R-004 | FC-I04 | 声明的上拉网络缺少至声明电源轨的电阻支路，或并联等效阻值超出声明范围 | deterministic | P1 / P2 | facts + params |
+| R-005 | FC-I01 | 网络电压区间超过引脚手册绝对最大额定 | deterministic/inferred | P0 / P2 | facts + params + datasheet |
+| R-006 | FC-I01 | 信号相对本地供电偏移超过手册允许值 | deterministic | P0 | facts + params + datasheet |
+| R-009 | FC-P07 | 声明上电顺序区间不满足最小间隔 | deterministic/inferred | P1 / P2 | params |
+| R-014 | FC-P01 | 负载预算超出源器件额定/降额能力 | deterministic | P0 / P1 | facts + params + datasheet |
+| R-015 | FC-G01 | 去耦电容焊盘中心距超过声明阈值 | deterministic | P1 | facts + params + geometry |
 
 ## 边界
 
@@ -77,5 +82,6 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 - `references/architecture.md`：解析口径、facts 字段、参数校验、DRC 完整性
 - `references/failure-taxonomy.md`：失效类与四条规则映射
 - `references/output-contract.md`：报告字段、编号与 verdict 语义
+- `docs/capability-plan.md`：六类能力（耐压/反灌/时序/保护/余量/几何）升级路线
 - `examples/intent.example.json`：`--params` 示例
 - `docs/`：评审记录、变异基准、盲测与进度
