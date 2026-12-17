@@ -119,9 +119,13 @@ class ReportTests(unittest.TestCase):
             "R-013": 0, "R-014": 0, "R-015": 0, "R-016": 0, "R-017": 0, "R-018": 1,
         })
         self.assertEqual(report["summary"]["coverage"]["rules_total"], 18)
-        self.assertEqual(report["summary"]["coverage"]["rules_executed"], 18)
+        self.assertEqual(report["summary"]["coverage"]["rules_configured"], 4)
+        self.assertEqual(report["summary"]["coverage"]["rules_executed"], 4)
+        self.assertEqual(report["summary"]["coverage"]["rules_not_configured"], 14)
         self.assertIn("rules_with_unknowns", report["summary"]["coverage"])
         self.assertEqual(report["summary"]["coverage"]["rules_with_findings"], 3)
+        self.assertTrue(report["missing_inputs"])
+        self.assertTrue(any(item["rule"] == "R-004" for item in report["missing_inputs"]))
 
     def test_review_with_params_reports_missing_pullup(self):
         with tempfile.TemporaryDirectory() as tmp:

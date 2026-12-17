@@ -111,8 +111,16 @@ def _poured_mm(value):
     return round(float(value) * POURED_UNIT_MM, 4)
 
 
-def _arc_points(x0, y0, x1, y1, sweep_deg):
-    """Sample a circular arc from (x0,y0) to (x1,y1) with signed sweep (CCW positive)."""
+ARC_SAGITTA_MM = 0.01  # target maximum chord sagitta error for sampled arcs
+
+
+def _arc_points(x0, y0, x1, y1, sweep_deg, sagitta_units=None):
+    """Sample a circular arc from (x0,y0) to (x1,y1) with signed sweep (CCW positive).
+
+    Sampling step is adaptive: at most 15 degrees, and smaller when needed to
+    keep the chord sagitta under ``ARC_SAGITTA_MM`` (coordinates here are in
+    POURED path units, 0.254 mm each).
+    """
     dx, dy = x1 - x0, y1 - y0
     chord = math.hypot(dx, dy)
     sweep = float(sweep_deg)
@@ -131,7 +139,13 @@ def _arc_points(x0, y0, x1, y1, sweep_deg):
     cy = my + sign * ny * dist
     start_angle = math.atan2(y0 - cy, x0 - cx)
     total = math.radians(sweep)
-    steps = max(2, int(math.ceil(abs(sweep) / 15.0)))
+    tol = sagitta_units if sagitta_units is not None else ARC_SAGITTA_MM / POURED_UNIT_MM
+    max_step_deg = 15.0
+    if radius > tol > 0:
+        adaptive_deg = math.degrees(2.0 * math.acos(max(-1.0, min(1.0, 1.0 - tol / radius))))
+        if adaptive_deg > 0:
+            max_step_deg = min(max_step_deg, adaptive_deg)
+    steps = max(2, int(math.ceil(abs(sweep) / max_step_deg)))
     points = []
     for step in range(1, steps + 1):
         angle = start_angle + total * step / steps
@@ -239,6 +253,9 @@ def extract_geometry(paths, components, nets):
     pad_by_designator = defaultdict(dict)
     tracks, vias, pours = [], [], []
     errors = []
+    duplicate_pads = []
+    incomplete_pads = []
+    layers_seen = set()
     for path in paths:
         docs = read_documents(path)
         footprints = _footprint_pads(docs)
@@ -271,6 +288,8 @@ def extract_geometry(paths, components, nets):
                     comps[item.record.get("id")] = item.attrs
                 elif rtype == "LINE" and "netName" in item.attrs:
                     a = item.attrs
+                    if a.get("layerId") is not None:
+                        layers_seen.add(a.get("layerId"))
                     tracks.append({
                         "net": a.get("netName"),
                         "layer": a.get("layerId"),
@@ -325,33 +344,62 @@ def extract_geometry(paths, components, nets):
                 cy = float(a.get("y", place.get("y") or 0))
                 angle = float(a.get("angle", place.get("angle") or 0))
                 layer_id = a.get("layerId", 1)
+                if layer_id is not None:
+                    layers_seen.add(layer_id)
                 for pad in footprints.get(fp_uuid, []):
                     # Calibrated against lceda-pro 4.1.128 (ADS1220 L4/L5/L6 and
                     # AD5941 C1): pad board position = component + R(angle)*local
                     # for both top and bottom layers (bottom footprints are
                     # already stored in the orientation used by the editor).
                     rx, ry = _rotate(pad["x"], pad["y"], angle)
-                    through = bool(pad.get("hole"))
+                    hole = pad.get("hole")
+                    plated = pad.get("plated")
+                    through = bool(hole) and plated is not False
+                    nominal_w = float(pad["width"] or 0) * MIL_TO_MM
+                    nominal_h = float(pad["height"] or 0) * MIL_TO_MM
+                    rad = math.radians(angle or 0)
+                    cos_a, sin_a = abs(math.cos(rad)), abs(math.sin(rad))
+                    # axial bounding box of the rotated rectangular pad; exact
+                    # for 90/180/270 degrees, conservative bbox for other angles
+                    box_w = nominal_w * cos_a + nominal_h * sin_a
+                    box_h = nominal_w * sin_a + nominal_h * cos_a
+                    net = pad_net.get(designator, {}).get(pad["num"])
+                    if nominal_w <= 0 or nominal_h <= 0:
+                        incomplete_pads.append({
+                            "designator": designator, "pad": pad["num"], "net": net,
+                            "reason": "封装焊盘宽/高缺失或为 0",
+                        })
+                    if pad["num"] in pad_by_designator[designator]:
+                        duplicate_pads.append({
+                            "designator": designator, "pad": pad["num"], "net": net,
+                        })
                     pad_by_designator[designator][pad["num"]] = {
                         "x_mm": round((cx + rx) * MIL_TO_MM, 4),
                         "y_mm": round((cy + ry) * MIL_TO_MM, 4),
-                        "net": pad_net.get(designator, {}).get(pad["num"]),
+                        "net": net,
                         "pin": pin_names.get((designator, pad["num"])),
                         "shape": pad["shape"],
-                        "width_mm": round(float(pad["width"] or 0) * MIL_TO_MM, 4),
-                        "height_mm": round(float(pad["height"] or 0) * MIL_TO_MM, 4),
+                        "width_mm": round(box_w, 4),
+                        "height_mm": round(box_h, 4),
+                        "nominal_width_mm": round(nominal_w, 4),
+                        "nominal_height_mm": round(nominal_h, 4),
+                        "rotation_deg": round(angle or 0, 4),
                         "layer": layer_id,
-                        "layers": [1, 2] if through else [layer_id],
+                        "layers": ([1, 2] if through else ([layer_id] if plated is not False or not hole else [])),
                         "through": through,
-                        "plated": pad.get("plated"),
+                        "plated": plated,
                     }
     return {
         "units": "mm",
-        "transform": "center + rot(angle) * local (calibrated with lceda-pro 4.1.128, top/bottom); pad rects are axial approximations",
+        "transform": "center + rot(angle) * local (calibrated with lceda-pro 4.1.128, top/bottom); pad rects are rotated axial bounding boxes",
         "pads": {k: dict(sorted(v.items())) for k, v in sorted(pad_by_designator.items())},
         "tracks": tracks,
         "vias": vias,
         "pours": pours,
         "poured_unit_mm": POURED_UNIT_MM,
+        "arc_sagitta_mm": ARC_SAGITTA_MM,
+        "layers_seen": sorted(layers_seen),
+        "duplicate_pads": duplicate_pads,
+        "incomplete_pads": incomplete_pads,
         "errors": errors,
     }

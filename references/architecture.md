@@ -22,7 +22,8 @@ facts（bdrc facts --out out/facts）
    ├── components.json   # 位号、器件、料号、Value 及来源、封装、坐标/角度/面、引脚
    ├── nets.json         # 网络名 → [{designator, pad, pin, type}]
    └── geometry.json     # pads（变换后焊盘中心/尺寸/网络）、tracks、vias（含孔径/类型）、pours
-   │  bdrc.rules（纯函数，只读 facts、params 与 datasheet）
+   │  bdrc.schema / interval（输入契约与区间语义）
+  │  bdrc.rules（纯函数，只读 facts、params 与 datasheet）
    ▼
 hits + rule_unknowns（R-001 ~ R-018）  →  bdrc.report
    ▼
@@ -135,9 +136,11 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 | `scripts/beyond_drc.py` | CLI：`facts` / `review`（含 `--params` / `--datasheet` / `--drc`），只读输出目录校验、参数校验、JSON 输出、错误码 |
 | `scripts/bdrc/records.py` | 记录流解码、`DOCHEAD` 分段 |
 | `scripts/bdrc/eprj3.py` | 工程索引解析、PCB 事实抽取、Value 来源/冲突、facts 写盘 |
-| `scripts/bdrc/rules.py` | 规则规格 `RuleSpec`、`validate_params`、R-001 ~ R-018、阻容值解析、规则级未知项 |
-| `scripts/bdrc/datasheet.py` | `datasheet_facts.json` 加载与逐条来源校验、`lookup`/`lookup_all` 匹配与冲突检测 |
-| `scripts/bdrc/geometry.py` | 离线焊盘坐标变换、走线/过孔/覆铜边界与 POURED 填充（ARC 采样、描边）抽取 |
+| `scripts/bdrc/schema.py` | `--params` 全量 schema 校验（类型/必填/有限值/区间顺序/枚举/引用格式），错误路径精确到字段 |
+| `scripts/bdrc/interval.py` | 区间归一化（拒绝逆序/非有限）与 `compare_upper/compare_lower` 判定语义 |
+| `scripts/bdrc/rules.py` | 规则规格 `RuleSpec`、`validate_params`（委托 schema）、R-001 ~ R-018、阻容值解析、规则级未知项、`rule_configured` 状态 |
+| `scripts/bdrc/datasheet.py` | `datasheet_facts.json` v2 加载（id 唯一/sha256 格式/schema_version）、pin 精确匹配、value/unit/condition/kind 冲突检测、typical 标记 |
+| `scripts/bdrc/geometry.py` | 离线焊盘坐标变换与旋转后轴向尺寸、走线/过孔/覆铜边界与 POURED 填充（自适应 ARC 采样、描边）抽取、重复/不完整焊盘记账 |
 | `scripts/bdrc/copper.py` | 铜连通图（同网同层接触建边、通孔/过孔跨层、Union-Find）、焊盘/覆铜多边形布尔与孔洞奇偶、代表点最短路 |
 | `scripts/bdrc/report.py` | 编号分配、证据/未知项去重、DRC 状态段、JSON 与 Markdown 渲染 |
 | `scripts/bdrc/cli_drc.py` | `--drc`：临时副本 + 无头会话逐文档执行 DRC/ERC；`summarize_drc` 完整性判定 |

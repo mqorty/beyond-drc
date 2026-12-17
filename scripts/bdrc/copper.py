@@ -97,7 +97,11 @@ def point_rect_distance(px, py, cx, cy, hw, hh):
 
 
 def segment_rect_distance(x1, y1, x2, y2, cx, cy, hw, hh):
-    # segment vs AABB: inside/intersect -> 0, else min endpoint distance to rect
+    """Minimum distance between a segment and an axis-aligned rectangle.
+
+    Handles the case where the rectangle edge (not its corners) is closest to
+    an interior point of the segment, which endpoint-only distances miss.
+    """
     rx0, rx1 = cx - hw, cx + hw
     ry0, ry1 = cy - hh, cy + hh
     if rx0 - EPS <= x1 <= rx1 + EPS and ry0 - EPS <= y1 <= ry1 + EPS:
@@ -105,15 +109,15 @@ def segment_rect_distance(x1, y1, x2, y2, cx, cy, hw, hh):
     if rx0 - EPS <= x2 <= rx1 + EPS and ry0 - EPS <= y2 <= ry1 + EPS:
         return 0.0
     corners = [(rx0, ry0), (rx1, ry0), (rx1, ry1), (rx0, ry1)]
+    distances = []
     for i in range(4):
-        c = corners[i]
-        d = corners[(i + 1) % 4]
-        if segments_intersect((x1, y1), (x2, y2), c, d):
+        a = corners[i]
+        b = corners[(i + 1) % 4]
+        edge_dist = segment_segment_distance((x1, y1), (x2, y2), a, b)
+        if edge_dist <= EPS:
             return 0.0
-    return min(
-        point_rect_distance(x1, y1, cx, cy, hw, hh),
-        point_rect_distance(x2, y2, cx, cy, hw, hh),
-    )
+        distances.append(edge_dist)
+    return min(distances)
 
 
 def rects_overlap(a, b, eps=EPS):
@@ -215,6 +219,69 @@ class UnionFind:
         ra, rb = self.find(a), self.find(b)
         if ra != rb:
             self.parent[rb] = ra
+
+
+def _point_in_ring(ring, x, y):
+    inside = False
+    count = len(ring)
+    if count < 3:
+        return False
+    j = count - 1
+    for i in range(count):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi + 1e-15) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _ring_area(ring):
+    total = 0.0
+    count = len(ring)
+    for i in range(count):
+        x1, y1 = ring[i]
+        x2, y2 = ring[(i + 1) % count]
+        total += x1 * y2 - x2 * y1
+    return abs(total) / 2.0
+
+
+def split_region_rings(rings):
+    """Split POURED rings into independent copper islands with their holes.
+
+    Even-odd parity alone tells whether a point is copper, but multiple outer
+    rings in one fill may be disconnected islands. This groups each outer
+    ring (containment depth even) with the odd-depth holes directly inside it.
+    """
+    cleaned = [list(ring) for ring in rings or [] if len(ring) >= 3]
+    if not cleaned:
+        return []
+    contained_by = []
+    for i, ring in enumerate(cleaned):
+        probe = ring[0]
+        containers = []
+        for j, other in enumerate(cleaned):
+            if i == j:
+                continue
+            if _point_in_ring(other, probe[0], probe[1]):
+                containers.append(j)
+        contained_by.append(containers)
+    groups = {}
+    for i, ring in enumerate(cleaned):
+        depth = len(contained_by[i])
+        if depth % 2 == 0:
+            groups[i] = [ring]
+    for i, ring in enumerate(cleaned):
+        if len(contained_by[i]) % 2 == 0:
+            continue
+        candidates = [j for j in contained_by[i] if j in groups]
+        if candidates:
+            owner = min(candidates, key=lambda j: _ring_area(cleaned[j]))
+            groups[owner].append(ring)
+        else:
+            # orphan hole: keep it as its own region so the copper is not silently dropped
+            groups[i] = [ring]
+    return [groups[key] for key in sorted(groups)]
 
 
 class CopperGraph:
@@ -486,13 +553,31 @@ def build_copper_graph(geometry):
         graph.net_nodes[node["net"]].append(nid)
         return nid
 
+    for item in geometry.get("duplicate_pads") or []:
+        if isinstance(item, dict) and item.get("net"):
+            graph.unknown_nets[item["net"]].append(
+                f"位号 {item.get('designator')}.{item.get('pad')} 存在多个同号物理焊盘，焊盘映射不唯一"
+            )
+    for item in geometry.get("incomplete_pads") or []:
+        if isinstance(item, dict) and item.get("net"):
+            graph.unknown_nets[item["net"]].append(
+                f"焊盘 {item.get('designator')}.{item.get('pad')} 几何不完整：{item.get('reason') or '尺寸/坐标缺失'}"
+            )
+
     # pads
     for designator in sorted(pads):
         for pad_num, pad in sorted((pads[designator] or {}).items()):
             net = pad.get("net")
             if not net:
                 continue
-            layers = pad.get("layers") or ([1, 2] if pad.get("through") else [pad.get("layer", 1)])
+            if pad.get("through") and pad.get("plated") is False:
+                graph.unknown_nets[net].append(
+                    f"焊盘 {designator}.{pad_num} 为非金属化孔但带网络，无法按铜层连接判定"
+                )
+                continue
+            layers = pad.get("layers")
+            if layers is None:
+                layers = [1, 2] if pad.get("through") else [pad.get("layer", 1)]
             node = {
                 "type": "pad", "net": net, "designator": designator, "pad": str(pad_num),
                 "pin": pad.get("pin"),
@@ -562,34 +647,35 @@ def build_copper_graph(geometry):
                 rings = fill.get("polygons") or []
                 if not rings:
                     continue
-                xs = [pt[0] for pt in rings[0]]
-                ys = [pt[1] for pt in rings[0]]
-                rep = (sum(xs) / len(xs), sum(ys) / len(ys))
-                node = {
-                    "type": "pour", "net": net, "layers": {layer},
-                    "rings": rings, "name": label,
-                }
-                add_node(node, rep)
+                for region in split_region_rings(rings):
+                    xs = [pt[0] for pt in region[0]]
+                    ys = [pt[1] for pt in region[0]]
+                    rep = (sum(xs) / len(xs), sum(ys) / len(ys))
+                    node = {
+                        "type": "pour", "net": net, "layers": {layer},
+                        "rings": region, "name": label,
+                    }
+                    add_node(node, rep)
             else:
                 width = float(fill.get("width_mm") or 0)
-                rings = fill.get("strokes") or []
-                if width <= 0 or not rings:
+                polylines = fill.get("strokes") or []
+                if width <= 0 or not polylines:
                     continue
-                segments = []
-                for polyline in rings:
+                for polyline in polylines:
+                    segments = []
                     for i in range(len(polyline) - 1):
                         segments.append((
                             polyline[i][0], polyline[i][1],
                             polyline[i + 1][0], polyline[i + 1][1],
                         ))
-                if not segments:
-                    continue
-                node = {
-                    "type": "pour_stroke", "net": net, "layers": {layer},
-                    "segments": segments, "width": width, "name": label,
-                }
-                seg0 = segments[0]
-                add_node(node, ((seg0[0] + seg0[2]) / 2.0, (seg0[1] + seg0[3]) / 2.0))
+                    if not segments:
+                        continue
+                    node = {
+                        "type": "pour_stroke", "net": net, "layers": {layer},
+                        "segments": segments, "width": width, "name": label,
+                    }
+                    seg0 = segments[0]
+                    add_node(node, ((seg0[0] + seg0[2]) / 2.0, (seg0[1] + seg0[3]) / 2.0))
 
     # pair-wise touch per net/layer (with bbox rejection)
     net_groups = defaultdict(list)

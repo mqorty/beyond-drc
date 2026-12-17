@@ -8,7 +8,7 @@ python -m unittest discover -s tests -v
 
 仅使用标准库 `unittest`，离线、无 GUI、无网络。
 
-## 测试清单（218 个）
+## 测试清单（245 个）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
@@ -22,6 +22,7 @@ python -m unittest discover -s tests -v
 | `tests/test_p2_rules.py` | 33 | R-013 保险丝（合规/额定电压 P0/分断能力 P0 与跨界 inferred/并联旁路/同网未串联/未跨接/缺电路电压与 rails 回退/缺短路电流/缺手册事实/时间-电流超限/曲线未覆盖/缺器件）；R-017 禁布区（走线/过孔/覆铜/器件冲突、豁免、层过滤、bbox_mm、穿越矩形、大覆铜包含区域、margin、缺源器件几何、缺区域定义、空铜几何、覆铜无法解析、非法 margin/forbid）；覆铜路径解析与 fixture 覆铜多边形 |
 | `tests/test_copper.py` | 32 | 铜连通图（走线/间隙/异网/过孔跨层/通孔焊盘/覆铜填充与孔洞/描边连接/缺几何与未知过孔类型/最短路）；POURED 路径与 ARC 采样/填充与描边解析/区域孔洞布尔；底面器件坐标变换（不镜像校准）；R-018 开路/连通/单焊盘/未知/无几何/fixture DVDD 开路；R-017 孔洞内不冲突/铜面冲突/描边冲突；R-012/R-013 铜层连通与入口顺序正反例 |
 | `tests/test_release.py` | 3 | 发布包白名单（含运行时文件、排除 `tools/tests/docs/out` 与缓存）、ZIP 确定性与禁止条目、CLI 构建与 sha256 |
+| `tests/test_v011_trust.py` | 17 | 全量参数 schema（25 组畸形输入 + CLI 退出码 2 无 traceback）、区间逆序/跨界比较、R-006 多电源域绑定与跨界降级、R-007 网络绑定与对称限值、R-008 多断电轨、手册 v2（id 唯一/sha256/精确引脚/条件冲突/typical 降级）、报告 configured/status、missing_inputs 与未知项按 about 去重 |
 
 > `--drc` 的真实无头会话依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器；DRC 的报告逻辑由注入用例覆盖。
 
@@ -39,3 +40,4 @@ python -m unittest discover -s tests -v
 - 报告测试校验每个 `evidence` / `unknowns` 引用都能在对应列表中找到，编号数量与列表长度一致。
 - **R-005 ~ R-016**：见 `tests/test_engineering_rules.py` 与 `tests/test_p1_rules.py`；每条规则覆盖违规、合规、缺事实（未知项）与边界值。
 - **R-013 / R-017**：见 `tests/test_p2_rules.py`，覆盖违规、合规、缺事实（未知项）与边界值。
+- **v0.11 可信度测试**：见 `tests/test_v011_trust.py`；铜图新增矩形边-线段距离、多外环铜岛、独立描边折线等测试在 `tests/test_copper.py`。

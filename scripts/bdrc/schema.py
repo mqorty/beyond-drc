@@ -1,0 +1,431 @@
+"""Strict schema validation for --params design-intent JSON.
+
+Every section is validated up front so malformed input produces a precise
+``ValueError`` (CLI exit code 2, JSON ``ok:false``) instead of silently
+skipping a rule or crashing with AttributeError/TypeError deep inside a rule.
+Semantic gaps (referenced net/pin missing from the project) remain unknowns
+in the rule output; only structure, types, units and interval ordering are
+checked here.
+"""
+from __future__ import annotations
+
+import math
+
+TOP_LEVEL_KEYS = {
+    "schema_version",
+    "_note",
+    "_meta",
+    "pullups",
+    "rails",
+    "signals",
+    "states",
+    "roles",
+    "injection_checks",
+    "interlocks",
+    "rc_models",
+    "protection",
+    "fuses",
+    "timing",
+    "sequence_requirements",
+    "power_budget",
+    "geometry",
+}
+
+_RANGE_KEYS = (
+    ("min", "max"),
+    ("min_v", "max_v"),
+    ("min_ms", "max_ms"),
+    ("lo", "hi"),
+)
+
+
+def _err(path: str, message: str):
+    raise ValueError(f"{path}: {message}")
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+def _number(value, path: str, *, positive=False, nonneg=False) -> float:
+    if not _is_number(value):
+        _err(path, "必须是有限数值")
+    number = float(value)
+    if positive and number <= 0:
+        _err(path, "必须是正的有限数值")
+    if nonneg and number < 0:
+        _err(path, "必须是非负有限数值")
+    return number
+
+
+def _int(value, path: str, *, nonneg=False):
+    if isinstance(value, bool) or not isinstance(value, int):
+        _err(path, "必须是整数")
+    if nonneg and value < 0:
+        _err(path, "必须是非负整数")
+    return value
+
+
+def _text(value, path: str, *, allow_empty=False) -> str:
+    if not isinstance(value, str):
+        _err(path, "必须是非空字符串")
+    if not allow_empty and not value.strip():
+        _err(path, "必须是非空字符串")
+    return value
+
+
+def _ref(value, path: str) -> str:
+    text = _text(value, path)
+    if "." not in text or text.startswith(".") or text.endswith("."):
+        _err(path, "引脚引用格式应为 '位号.引脚'（例如 U1.8 或 U1.VDD）")
+    return text
+
+
+def _range(value, path: str, *, positive=False, nonneg=False):
+    """Validate a numeric interval; returns (lo, hi). Rejects inverted ranges."""
+    if isinstance(value, (list, tuple)):
+        if len(value) != 2:
+            _err(path, "区间必须是长度为 2 的数组 [min, max]")
+        lo_raw, hi_raw = value
+    elif isinstance(value, dict):
+        lo_raw = hi_raw = None
+        for lo_key, hi_key in _RANGE_KEYS:
+            if lo_key in value or hi_key in value:
+                lo_raw, hi_raw = value.get(lo_key), value.get(hi_key)
+                break
+        if lo_raw is None or hi_raw is None:
+            _err(path, "区间对象必须同时包含 min/max（或 min_v/max_v、min_ms/max_ms）")
+    else:
+        _err(path, "必须是 [min, max] 数值区间或 {min,max} 对象")
+    lo = _number(lo_raw, f"{path}[0]", positive=positive, nonneg=nonneg)
+    hi = _number(hi_raw, f"{path}[1]", positive=positive, nonneg=nonneg)
+    if lo > hi:
+        _err(path, f"区间下限 {lo} 不能大于上限 {hi}")
+    return lo, hi
+
+
+def _scalar_or_range(value, path: str, *, positive=False, nonneg=False):
+    if isinstance(value, (list, tuple, dict)):
+        return _range(value, path, positive=positive, nonneg=nonneg)
+    number = _number(value, path, positive=positive, nonneg=nonneg)
+    return number, number
+
+
+def _dict(value, path: str) -> dict:
+    if not isinstance(value, dict):
+        _err(path, "必须是对象")
+    return value
+
+
+def _list(value, path: str) -> list:
+    if not isinstance(value, list):
+        _err(path, "必须是数组")
+    return value
+
+
+def _check_pullups(value):
+    for index, spec in enumerate(_list(value, "pullups")):
+        where = f"pullups[{index}]"
+        spec = _dict(spec, where)
+        for key in ("net", "rail"):
+            if key not in spec:
+                _err(f"{where}.{key}", "缺少必填字段")
+            _text(spec.get(key), f"{where}.{key}")
+        bounds = {}
+        for key in ("min_ohm", "max_ohm"):
+            if spec.get(key) is not None:
+                bounds[key] = _number(spec[key], f"{where}.{key}", positive=True)
+        if "min_ohm" in bounds and "max_ohm" in bounds and bounds["min_ohm"] > bounds["max_ohm"]:
+            _err(where, "min_ohm 不能大于 max_ohm")
+
+
+def _check_rails(value):
+    for net, spec in _dict(value, "rails").items():
+        where = f"rails[{net}]"
+        spec = _dict(spec, where)
+        if "voltage_v" not in spec:
+            _err(f"{where}.voltage_v", "缺少必填字段（电压区间 [min,max] V）")
+        _range(spec["voltage_v"], f"{where}.voltage_v")
+
+
+def _check_signals(value):
+    for net, spec in _dict(value, "signals").items():
+        where = f"signals[{net}]"
+        spec = _dict(spec, where)
+        if "high_v" not in spec:
+            _err(f"{where}.high_v", "缺少必填字段（高电平区间 [min,max] V）")
+        _range(spec["high_v"], f"{where}.high_v")
+        if spec.get("low_v") is not None:
+            _range(spec["low_v"], f"{where}.low_v")
+        if spec.get("active_states") is not None:
+            for index, state in enumerate(_list(spec["active_states"], f"{where}.active_states")):
+                _text(state, f"{where}.active_states[{index}]")
+
+
+def _check_states(value):
+    for state, rails in _dict(value, "states").items():
+        where = f"states[{state}]"
+        rails = _dict(rails, where)
+        if not rails:
+            _err(where, "至少声明一条电源轨的 on/off 状态")
+        for net, level in rails.items():
+            _text(net, f"{where}.<net>")
+            if not isinstance(level, str) or level.lower() not in ("on", "off"):
+                _err(f"{where}[{net}]", "取值必须是 'on' 或 'off'")
+
+
+def _check_roles(value):
+    for designator, role in _dict(value, "roles").items():
+        where = f"roles[{designator}]"
+        role = _dict(role, where)
+        kind = role.get("role")
+        if kind is not None:
+            _text(kind, f"{where}.role")
+            kind_l = kind.lower()
+        else:
+            kind_l = None
+        if "supply_net" in role and role["supply_net"] is not None:
+            _text(role["supply_net"], f"{where}.supply_net")
+        if "supply_pin" in role and role["supply_pin"] is not None:
+            value = role["supply_pin"]
+            if isinstance(value, bool) or not isinstance(value, (str, int)) or str(value) == "":
+                _err(f"{where}.supply_pin", "必须是引脚号或引脚名")
+        for key in ("anode", "cathode", "source", "drain"):
+            if key in role and role[key] is not None:
+                value = role[key]
+                if isinstance(value, bool) or not isinstance(value, (str, int)) or str(value) == "":
+                    _err(f"{where}.{key}", "必须是引脚号或引脚名")
+        if kind_l == "decoupling":
+            _ref(role.get("target"), f"{where}.target")
+        elif kind_l == "thermal_pad":
+            pad = role.get("pad")
+            if pad is None or isinstance(pad, bool) or not isinstance(pad, (str, int)) or str(pad) == "":
+                _err(f"{where}.pad", "必须是焊盘号")
+            if role.get("min_vias") is not None:
+                _int(role["min_vias"], f"{where}.min_vias", nonneg=True)
+            if role.get("min_hole_mm") is not None:
+                _number(role["min_hole_mm"], f"{where}.min_hole_mm", nonneg=True)
+            if role.get("net") is not None:
+                _text(role["net"], f"{where}.net")
+        elif kind_l == "mos":
+            channel = role.get("channel")
+            if not isinstance(channel, str) or channel.lower() not in ("nmos", "pmos"):
+                _err(f"{where}.channel", "必须是 'nmos' 或 'pmos'")
+            for key in ("source", "drain"):
+                if role.get(key) is None:
+                    _err(f"{where}.{key}", "mos 角色缺少该引脚")
+        elif kind_l == "diode":
+            for key in ("anode", "cathode"):
+                if role.get(key) is None:
+                    _err(f"{where}.{key}", "diode 角色缺少该引脚")
+
+
+def _check_injection_checks(value):
+    for index, spec in enumerate(_list(value, "injection_checks")):
+        where = f"injection_checks[{index}]"
+        spec = _dict(spec, where)
+        _ref(spec.get("victim"), f"{where}.victim")
+        if spec.get("net") is not None:
+            _text(spec["net"], f"{where}.net")
+        if "off_voltage_v" not in spec:
+            _err(f"{where}.off_voltage_v", "缺少必填字段（断电轨电压区间 [min,max] V）")
+        _range(spec["off_voltage_v"], f"{where}.off_voltage_v")
+        if spec.get("driver_voltage_v") is not None:
+            _range(spec["driver_voltage_v"], f"{where}.driver_voltage_v")
+        if "total_resistance_ohm" not in spec:
+            _err(f"{where}.total_resistance_ohm", "缺少必填字段（总串联电阻数值或区间 Ω）")
+        _scalar_or_range(spec["total_resistance_ohm"], f"{where}.total_resistance_ohm", positive=True)
+
+
+def _check_interlocks(value):
+    for index, spec in enumerate(_list(value, "interlocks")):
+        where = f"interlocks[{index}]"
+        spec = _dict(spec, where)
+        _ref(spec.get("pg"), f"{where}.pg")
+        _ref(spec.get("en"), f"{where}.en")
+        for key in ("pg_active_level", "en_active_level"):
+            if spec.get(key) is not None:
+                level = spec[key]
+                if not isinstance(level, str) or level.lower() not in ("high", "low"):
+                    _err(f"{where}.{key}", "必须是 'high' 或 'low'")
+
+
+def _check_rc_models(value):
+    for index, spec in enumerate(_list(value, "rc_models")):
+        where = f"rc_models[{index}]"
+        spec = _dict(spec, where)
+        _ref(spec.get("target"), f"{where}.target")
+        _text(spec.get("resistor"), f"{where}.resistor")
+        _text(spec.get("capacitor"), f"{where}.capacitor")
+        if "vstep_v" not in spec:
+            _err(f"{where}.vstep_v", "缺少必填字段（阶跃电压区间 [min,max] V）")
+        _range(spec["vstep_v"], f"{where}.vstep_v", positive=True)
+        if "vth_v" not in spec:
+            _err(f"{where}.vth_v", "缺少必填字段（阈值区间 [min,max] V）")
+        _range(spec["vth_v"], f"{where}.vth_v", nonneg=True)
+        for key in ("r_tolerance", "c_tolerance"):
+            if spec.get(key) is not None:
+                tol = _number(spec[key], f"{where}.{key}", nonneg=True)
+                if tol >= 1:
+                    _err(f"{where}.{key}", "容差必须是 0 ≤ tol < 1 的小数")
+        for key in ("min_release_ms", "max_release_ms"):
+            if spec.get(key) is not None:
+                _number(spec[key], f"{where}.{key}", nonneg=True)
+        if (
+            spec.get("min_release_ms") is not None
+            and spec.get("max_release_ms") is not None
+            and float(spec["min_release_ms"]) > float(spec["max_release_ms"])
+        ):
+            _err(where, "min_release_ms 不能大于 max_release_ms")
+
+
+def _check_protection(value):
+    for index, spec in enumerate(_list(value, "protection")):
+        where = f"protection[{index}]"
+        spec = _dict(spec, where)
+        _text(spec.get("net"), f"{where}.net")
+        _ref(spec.get("entry"), f"{where}.entry")
+        _ref(spec.get("victim"), f"{where}.victim")
+        _text(spec.get("device"), f"{where}.device")
+        if spec.get("pulse") is not None:
+            _text(spec["pulse"], f"{where}.pulse")
+        if spec.get("peak_a") is not None:
+            _number(spec["peak_a"], f"{where}.peak_a", positive=True)
+        if spec.get("allow_transient_v") is not None:
+            _scalar_or_range(spec["allow_transient_v"], f"{where}.allow_transient_v", positive=True)
+
+
+def _check_fuses(value):
+    for index, spec in enumerate(_list(value, "fuses")):
+        where = f"fuses[{index}]"
+        spec = _dict(spec, where)
+        _text(spec.get("device"), f"{where}.device")
+        _ref(spec.get("input"), f"{where}.input")
+        _ref(spec.get("output"), f"{where}.output")
+        if spec.get("circuit_voltage_v") is not None:
+            _range(spec["circuit_voltage_v"], f"{where}.circuit_voltage_v")
+        if spec.get("short_circuit_current_a") is not None:
+            _scalar_or_range(spec["short_circuit_current_a"], f"{where}.short_circuit_current_a", positive=True)
+        if spec.get("max_clear_ms") is not None:
+            _number(spec["max_clear_ms"], f"{where}.max_clear_ms", positive=True)
+
+
+def _check_timing(value):
+    for event, raw in _dict(value, "timing").items():
+        where = f"timing[{event}]"
+        _scalar_or_range(raw, where, nonneg=True)
+
+
+def _check_sequence_requirements(value):
+    for index, spec in enumerate(_list(value, "sequence_requirements")):
+        where = f"sequence_requirements[{index}]"
+        spec = _dict(spec, where)
+        _text(spec.get("first"), f"{where}.first")
+        _text(spec.get("second"), f"{where}.second")
+        if "min_delay_ms" not in spec:
+            _err(f"{where}.min_delay_ms", "缺少必填字段（最小间隔 ms）")
+        _number(spec["min_delay_ms"], f"{where}.min_delay_ms", nonneg=True)
+
+
+def _check_power_budget(value):
+    for rail, spec in _dict(value, "power_budget").items():
+        where = f"power_budget[{rail}]"
+        spec = _dict(spec, where)
+        _text(spec.get("source"), f"{where}.source")
+        loads = _dict(spec.get("loads_ma"), f"{where}.loads_ma")
+        if not loads:
+            _err(f"{where}.loads_ma", "至少声明一项负载电流")
+        for load, raw in loads.items():
+            _text(load, f"{where}.loads_ma.<name>")
+            _scalar_or_range(raw, f"{where}.loads_ma[{load}]", nonneg=True)
+        if spec.get("reserve_ratio") is not None:
+            ratio = _number(spec["reserve_ratio"], f"{where}.reserve_ratio", nonneg=True)
+            if ratio >= 1:
+                _err(f"{where}.reserve_ratio", "必须是 0 ≤ reserve_ratio < 1 的小数")
+        if spec.get("complete") is not None and not isinstance(spec["complete"], bool):
+            _err(f"{where}.complete", "必须是 true/false")
+
+
+_KEEPOUT_FORBID = ("tracks", "vias", "pours", "components")
+
+
+def _check_geometry(value):
+    geo = _dict(value, "geometry")
+    if geo.get("decap_max_mm") is not None:
+        _number(geo["decap_max_mm"], "geometry.decap_max_mm", positive=True)
+    if geo.get("thermal_via_min") is not None:
+        _number(geo["thermal_via_min"], "geometry.thermal_via_min", nonneg=True)
+    if geo.get("keepouts") is None:
+        return
+    for index, spec in enumerate(_list(geo["keepouts"], "geometry.keepouts")):
+        where = f"geometry.keepouts[{index}]"
+        spec = _dict(spec, where)
+        has_bbox = spec.get("bbox_mm") is not None
+        has_comp = spec.get("component") is not None
+        if has_bbox:
+            bbox = spec["bbox_mm"]
+            if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+                _err(f"{where}.bbox_mm", "必须是 [x_min,y_min,x_max,y_max] 毫米坐标")
+            for i, raw in enumerate(bbox):
+                _number(raw, f"{where}.bbox_mm[{i}]")
+            x0, x1 = sorted([float(bbox[0]), float(bbox[2])])
+            y0, y1 = sorted([float(bbox[1]), float(bbox[3])])
+            if x1 <= x0 or y1 <= y0:
+                _err(f"{where}.bbox_mm", "矩形面积必须大于 0")
+        if has_comp:
+            _text(spec["component"], f"{where}.component")
+        if not has_bbox and not has_comp:
+            _err(where, "需要 component 或 bbox_mm 定义禁布区")
+        if spec.get("margin_mm") is not None:
+            _number(spec["margin_mm"], f"{where}.margin_mm", nonneg=True)
+        if spec.get("layers") is not None:
+            layers = _list(spec["layers"], f"{where}.layers")
+            if not layers:
+                _err(f"{where}.layers", "不能为空数组")
+            for layer in layers:
+                _int(layer, f"{where}.layers[]")
+                if layer < 1:
+                    _err(f"{where}.layers[]", "层号必须是正整数")
+        if spec.get("forbid") is not None:
+            forbid = _list(spec["forbid"], f"{where}.forbid")
+            if not forbid:
+                _err(f"{where}.forbid", "不能为空数组")
+            for item in forbid:
+                if not isinstance(item, str) or item not in _KEEPOUT_FORBID:
+                    _err(f"{where}.forbid", f"仅支持 {list(_KEEPOUT_FORBID)} 中的类别")
+        for key in ("exempt_components", "exempt_nets"):
+            if spec.get(key) is not None:
+                for i, item in enumerate(_list(spec[key], f"{where}.{key}")):
+                    _text(item, f"{where}.{key}[{i}]")
+
+
+_SECTIONS = (
+    ("pullups", _check_pullups),
+    ("rails", _check_rails),
+    ("signals", _check_signals),
+    ("states", _check_states),
+    ("roles", _check_roles),
+    ("injection_checks", _check_injection_checks),
+    ("interlocks", _check_interlocks),
+    ("rc_models", _check_rc_models),
+    ("protection", _check_protection),
+    ("fuses", _check_fuses),
+    ("timing", _check_timing),
+    ("sequence_requirements", _check_sequence_requirements),
+    ("power_budget", _check_power_budget),
+    ("geometry", _check_geometry),
+)
+
+
+def validate_params(params) -> None:
+    """Validate all --params sections. Raises ValueError with an exact path."""
+    if params is None:
+        return
+    if not isinstance(params, dict):
+        raise ValueError("params 顶层必须是 JSON 对象")
+    unknown = sorted(set(params) - TOP_LEVEL_KEYS)
+    if unknown:
+        raise ValueError(f"params 含未知顶层字段：{', '.join(unknown)}")
+    for key, checker in _SECTIONS:
+        if key in params and params[key] is not None:
+            checker(params[key])

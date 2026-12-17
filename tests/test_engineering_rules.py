@@ -119,7 +119,7 @@ class PowerSequenceTests(unittest.TestCase):
 
 class PowerBudgetTests(unittest.TestCase):
     def _f(self, rating, unit="mA", complete=True):
-        comps = [comp("U1", []), comp("U2", []), comp("U3", [], device="REG", mpn="R1")]
+        comps = [comp("U1", []), comp("U2", []), comp("U3", [(1, "VOUT", "3V3")], device="REG", mpn="R1")]
         ds = make_ds([("REG", None, "regulator.output_current_max", rating, unit)])
         params = {"power_budget": {"3V3": {
             "source": "U3", "loads_ma": {"U1": [50, 100], "U2": [20, 60]},

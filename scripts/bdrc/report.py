@@ -16,9 +16,37 @@ VERDICT_TEXT = {
     "no_finding_within_scope": "在本版本规则与已读取数据范围内未发现问题；结论范围受覆盖与未知项限制。",
 }
 
+RULE_NEEDS = {
+    "R-004": ("params.pullups", "在 --params 文件中声明需要上拉的网络、目标电源轨与阻值范围"),
+    "R-005": ("params.rails/signals + datasheet_facts.json", "声明网络电压区间并在 datasheet_facts.json 中补充引脚绝对最大额定"),
+    "R-006": ("params.rails + params.signals (+ roles.supply_pin/supply_net)", "声明供电轨与信号高电平区间，并绑定信号参考的本地供电域"),
+    "R-007": ("params.injection_checks + datasheet_facts.json", "声明断电轨电压、驱动电压与串联电阻，并补充钳位/注入电流手册事实"),
+    "R-008": ("params.roles(diode/mos) + params.states", "为二极管/功率 MOS 声明方向模型与上电/断电状态"),
+    "R-009": ("params.timing + params.sequence_requirements", "声明事件时间区间与最小上电间隔要求"),
+    "R-010": ("params.interlocks", "声明 PG→EN 互锁引脚对与有效电平"),
+    "R-011": ("params.rc_models", "声明 RC 复位回路、阶跃/阈值区间与释放时间要求"),
+    "R-012": ("params.protection + datasheet_facts.json", "声明接口/TVS 保护条目与脉冲条件，并补充 TVS 手册事实"),
+    "R-013": ("params.fuses + datasheet_facts.json", "声明保险丝路径与电路条件，并补充保险丝手册事实"),
+    "R-014": ("params.power_budget + datasheet_facts.json", "声明逐轨负载预算（complete=true）并补充稳压器输出电流手册事实"),
+    "R-015": ("params.geometry.decap_max_mm + params.roles(decoupling)", "声明去耦距离阈值并将去耦电容映射到目标引脚"),
+    "R-016": ("params.roles(thermal_pad) + geometry", "声明散热焊盘角色、最少过孔数并确保焊盘/过孔几何可解析"),
+    "R-017": ("params.geometry.keepouts + geometry", "声明禁布区区域/源器件与禁止对象类别"),
+}
+
 
 def _now_iso() -> str:
     return datetime.now(_LOCAL_TZ).replace(microsecond=0).isoformat()
+
+
+def _datasheet_meta(datasheet):
+    if not isinstance(datasheet, dict):
+        return None
+    return {
+        "path": datasheet.get("path"),
+        "sha256": datasheet.get("sha256"),
+        "schema_version": datasheet.get("schema_version"),
+        "facts": len(datasheet.get("facts") or []),
+    }
 
 
 def build_report(
@@ -44,7 +72,7 @@ def build_report(
     unknown_list = []
 
     def unknown_id(entry, about):
-        key = (entry["missing"], entry["how_to_get"])
+        key = (about, entry["missing"], entry["how_to_get"])
         if key not in unknown_index:
             uid = f"U-{len(unknown_list) + 1:03d}"
             unknown_index[key] = uid
@@ -105,15 +133,44 @@ def build_report(
 
     rule_runs = []
     for run in runs:
+        configured = run.get("configured")
+        if configured is None:
+            configured = run.get("status") != "not_configured"
+        rule_findings = sum(1 for f in findings if f["rule"] == run["rule"])
+        rule_unknowns = sum(1 for u in unknown_list if u["about"] == run["rule"])
+        status = run.get("status")
+        if status is None:
+            if not configured:
+                status = "not_configured"
+            elif rule_findings and rule_unknowns:
+                status = "evaluated_with_unknowns"
+            elif rule_findings:
+                status = "evaluated"
+            elif rule_unknowns:
+                status = "abstained"
+            else:
+                status = "evaluated"
         rule_runs.append(
             {
                 "rule": run["rule"],
                 "class": run["class"],
                 "title": run["title"],
-                "findings": sum(1 for f in findings if f["rule"] == run["rule"]),
-                "unknowns": sum(1 for u in unknown_list if u["about"] == run["rule"]),
+                "findings": rule_findings,
+                "unknowns": rule_unknowns,
+                "configured": bool(configured),
+                "status": status,
             }
         )
+    configured_rules = [r for r in rule_runs if r["configured"]]
+    missing_inputs = [
+        {
+            "rule": r["rule"],
+            "need": RULE_NEEDS[r["rule"]][0],
+            "how_to_get": RULE_NEEDS[r["rule"]][1],
+        }
+        for r in rule_runs
+        if r["status"] == "not_configured" and r["rule"] in RULE_NEEDS
+    ]
 
     drc_info = None
     if drc is not None:
@@ -141,6 +198,8 @@ def build_report(
             "input": {
                 "path": str(input_path),
                 "hashes": facts["project"].get("files", {}),
+                "params": facts.get("_params_meta"),
+                "datasheet": _datasheet_meta(facts.get("_datasheet")),
             },
             "external": {
                 "lceda_pro": (drc.get("version") if drc else None),
@@ -154,14 +213,19 @@ def build_report(
             "drc": drc_info,
             "coverage": {
                 "rules_total": len(RULES),
-                "rules_executed": len(runs),
+                "rules_configured": len(configured_rules),
+                "rules_executed": len(configured_rules),
+                "rules_evaluated": sum(1 for r in rule_runs if r["status"] in ("evaluated", "evaluated_with_unknowns")),
+                "rules_abstained": sum(1 for r in rule_runs if r["status"] == "abstained"),
+                "rules_not_configured": sum(1 for r in rule_runs if r["status"] == "not_configured"),
                 "rules_with_findings": sum(1 for r in rule_runs if r["findings"]),
                 "rules_with_unknowns": sum(1 for r in rule_runs if r["unknowns"]),
-                "components": facts["project"]["stats"]["components"],
-                "nets": facts["project"]["stats"]["nets"],
+                "components": (facts.get("project", {}).get("stats") or {}).get("components", 0),
+                "nets": (facts.get("project", {}).get("stats") or {}).get("nets", 0),
             },
         },
         "rule_runs": rule_runs,
+        "missing_inputs": missing_inputs,
         "findings": findings,
         "unknowns": unknown_list,
         "evidence": evidence_list,
@@ -199,19 +263,33 @@ def render_markdown(report: dict, facts: dict) -> str:
 
     lines.append("## 覆盖与未知项")
     lines.append("")
-    lines.append("| 规则 | 失效类 | 检查内容 | 发现 | 未知 |")
-    lines.append("| :--- | :--- | :--- | ---: | ---: |")
+    lines.append("| 规则 | 失效类 | 检查内容 | 状态 | 发现 | 未知 |")
+    lines.append("| :--- | :--- | :--- | :--- | ---: | ---: |")
+    status_text = {
+        "not_configured": "未配置",
+        "evaluated": "已检查",
+        "evaluated_with_unknowns": "已检查(含未知)",
+        "abstained": "弃判",
+    }
     for run in report["rule_runs"]:
         lines.append(
-            f"| {run['rule']} | {run['class']} | {run['title']} | {run['findings']} | {run['unknowns']} |"
+            f"| {run['rule']} | {run['class']} | {run['title']} | "
+            f"{status_text.get(run.get('status'), run.get('status') or '-')} | {run['findings']} | {run['unknowns']} |"
         )
     lines.append("")
     lines.append(
-        f"规则执行：{coverage['rules_executed']}/{coverage['rules_total']} 条已执行"
-        f"（{coverage['rules_with_findings']} 条有发现，{coverage['rules_with_unknowns']} 条含未知项）；"
+        f"规则状态：共 {coverage['rules_total']} 条，已配置 {coverage['rules_configured']} 条"
+        f"（其中已检查 {coverage['rules_evaluated']} 条、弃判 {coverage['rules_abstained']} 条），"
+        f"未配置 {coverage['rules_not_configured']} 条；"
+        f"{coverage['rules_with_findings']} 条有发现，{coverage['rules_with_unknowns']} 条含未知项；"
         f"未知项 {counts['unknowns']} 项（见文末清单）。"
     )
     lines.append("")
+    if report.get("missing_inputs"):
+        lines.append("未配置规则的输入需求：")
+        for item in report["missing_inputs"]:
+            lines.append(f"- {item['rule']}：需要 `{item['need']}` — {item['how_to_get']}")
+        lines.append("")
     drc_detail = (meta.get("external") or {}).get("drc")
     if drc_detail:
         drc_summary = drc_detail.get("summary") or {}
@@ -316,9 +394,22 @@ def render_markdown(report: dict, facts: dict) -> str:
         lines.append(
             "- 未执行 DRC/ERC、仿真或实测；相关结论以器件手册与上电测量为准。"
         )
-    lines.append(
-        "- 规则集见上表；器件手册类参数未纳入本次判定，已逐项记入未知项。"
-    )
+    ds_meta = (meta.get("input") or {}).get("datasheet")
+    params_meta = (meta.get("input") or {}).get("params")
+    if ds_meta:
+        lines.append(
+            f"- 已纳入 datasheet_facts.json（{ds_meta.get('facts')} 条事实，sha256 `{_short_hash(str(ds_meta.get('sha256') or ''))}…`）；"
+            "手册事实仅在其条件与保证性质满足时支撑结论，缺失/冲突/典型值已记入未知项或降级。"
+        )
+    else:
+        lines.append("- 未提供 datasheet_facts.json：依赖手册事实的规则未配置或已记入未知项，不得视为通过。")
+    if params_meta:
+        lines.append(
+            f"- 已纳入设计意图参数文件 `{params_meta.get('path')}`（sha256 `{_short_hash(str(params_meta.get('sha256') or ''))}…`）；"
+            "未声明的设计意图不在本次判定范围内。"
+        )
+    else:
+        lines.append("- 未提供 --params：设计意图相关规则均为未配置，不构成对其通过性的判断。")
     lines.append("")
     return "\n".join(lines)
 

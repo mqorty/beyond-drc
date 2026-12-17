@@ -48,6 +48,8 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertFalse(any("/tools/" in name or "/tests/" in name or "/docs/" in name for name in names))
             self.assertIn("beyond-drc/SKILL.md", names)
             self.assertIn("beyond-drc/scripts/bdrc/report.py", names)
+            self.assertIn("beyond-drc/scripts/bdrc/schema.py", names)
+            self.assertIn("beyond-drc/scripts/bdrc/interval.py", names)
             self.assertIn("beyond-drc/examples/public-case/AD5941-EIS/AD5941-EIS.eprj3", names)
 
     def test_cli_builds_zip_and_reports_sha256(self):
@@ -60,7 +62,7 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             payload = json.loads(proc.stdout.strip().splitlines()[-1])
             self.assertTrue(payload["ok"])
-            self.assertEqual(payload["version"], "0.10.0")
+            self.assertEqual(payload["version"], "0.11.0")
             self.assertTrue(out.is_file())
             self.assertEqual(len(payload["sha256"]), 64)
 

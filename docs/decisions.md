@@ -146,6 +146,15 @@
 - R-012/R-013 在有铜几何时检查入口/保护器件/被保护端铜层连通，并用最短路近似判断 TVS 是否位于入口侧/保险丝路径连通；含覆铜或距离接近时仍记未知项。
 - 新增 `tests/test_copper.py`（32 个测试），测试 186 → 218；公开案例预期/报告样例、README/SKILL/references/docs 同步 v0.10.0。
 
+## D-025 v0.11.0 可信判定版（GPT-6.3-Astra 评审修复，2026-12-17）
+- 用 GPT-6.3-Astra 对 v0.10.0 全量源码与文档做红队评审（`.workbuddy/gpt_skill_eval_v010.md`）：核心结论是判定强度超过事实证明能力，建议暂停扩规则、先做 Trust & Soundness。
+- 新增 `scripts/bdrc/schema.py`（14 个参数段全量严格校验，CLI 非法输入统一退出码 2）与 `scripts/bdrc/interval.py`（拒绝逆序/非有限区间，上下限比较语义）。
+- 按统一区间语义与具体缺陷修复 R-005~R-018：R-006 供电域绑定与跨界降级；R-007 网络绑定/限值幅值/文案一致；R-008 全目标 BFS；R-009 事件键兼容；R-011 阈值定义域与电容裸数字拒绝；R-012 同条件 Vc 匹配与 VRWM 跨界降级；R-013 旁路分类与额定电压区间语义；R-014 完整性/负值/源负载校验；R-015 唯一目标与接地确认；R-016 网络绑定与整数阈值；R-017 局部弃判；R-018 缺几何未知项并降级为 P1 inferred。
+- `datasheet.py` 升级为 v2：id 唯一、sha256 格式、schema_version、pin 精确匹配、value/unit/condition/kind 冲突；`kind="typical"` 不得支撑 P0（自动转 P2 inferred 并标注）。
+- `geometry.py`/`copper.py`：修复 `segment_rect_distance` 矩形边-线段内部距离漏算；POURED 多外环按包含深度拆分独立铜岛、描边按折线拆分；焊盘旋转后轴向尺寸、NPTH 不跨层、重复焊盘/缺尺寸记账；ARC 采用弦高 ≤0.01mm 自适应采样。
+- `report.py`：规则 `configured/status`、覆盖率拆项、`missing_inputs`、params/datasheet 摘要、未知项去重含 `about`、按实际输入生成尾注；更新公开案例预期与报告样例。
+- 新增 `tools/benchmark_v2.py`（30 个合成样本，10 类 × 违规/反例/缺事实）与 `docs/benchmark-v2.md`；测试 218 → 245 全部通过；版本 0.11.0。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

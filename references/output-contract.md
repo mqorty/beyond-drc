@@ -49,10 +49,10 @@ severity 由规则定义，不由模型调整。
 {
   "meta": {
     "skill": "beyond-drc",
-    "skill_version": "0.10.0",
+    "skill_version": "0.11.0",
     "generated_at": "2026-12-16T16:20:00+08:00",
     "command": "python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --out out/review",
-    "input": {"path": "tests/fixtures/AD5941-EIS", "hashes": {"pcb/PCB1.epcb2": "<sha256>"}},
+    "input": {"path": "tests/fixtures/AD5941-EIS", "hashes": {"pcb/PCB1.epcb2": "<sha256>"}, "params": {"path": "examples/public-case/intent.json", "sha256": "<sha256>"}, "datasheet": null},
     "external": {"lceda_pro": null, "drc_log": null, "drc": null}
   },
   "summary": {
@@ -60,16 +60,24 @@ severity 由规则定义，不由模型调整。
     "counts": {"P0": 0, "P1": 0, "P2": 1, "INFO": 2, "findings": 3, "unknowns": 5},
     "drc": null,
     "coverage": {
-      "rules_total": 4,
-      "rules_executed": 4,
-      "rules_with_findings": 2,
-      "rules_with_unknowns": 4,
+      "rules_total": 18,
+      "rules_configured": 5,
+      "rules_executed": 5,
+      "rules_evaluated": 5,
+      "rules_abstained": 0,
+      "rules_not_configured": 13,
+      "rules_with_findings": 4,
+      "rules_with_unknowns": 3,
       "components": 42,
       "nets": 36
     }
   },
   "rule_runs": [
-    {"rule": "R-001", "class": "FC-P05", "title": "供电网络上没有跨接至地的电容", "findings": 0, "unknowns": 1}
+    {"rule": "R-001", "class": "FC-P05", "title": "供电网络上没有跨接至地的电容", "findings": 0, "unknowns": 1, "configured": true, "status": "evaluated"},
+    {"rule": "R-014", "class": "FC-P01", "title": "电源轨负载预算超出降额后输出能力", "findings": 0, "unknowns": 0, "configured": false, "status": "not_configured"}
+  ],
+  "missing_inputs": [
+    {"rule": "R-014", "need": "params.power_budget + datasheet_facts.json", "how_to_get": "声明逐轨负载预算（complete=true）并补充稳压器输出电流手册事实"}
   ],
   "findings": [
     {
@@ -94,7 +102,10 @@ severity 由规则定义，不由模型调整。
 }
 ```
 
-- `coverage.rules_executed` 表示规则函数执行数；`rules_with_findings` / `rules_with_unknowns` 分别统计有发现、含未知项的规则数（`rule_runs[].unknowns` 按 `about=规则号` 统计，含该规则 finding 关联的未知项）。
+- `rule_runs[].configured` 表示该规则所需输入（参数段/工程数据）是否提供；`status` 取值：`not_configured`（未配置，不产生发现/未知项）、`evaluated`（已检查且无发现）、`evaluated_with_unknowns`（有发现且仍有未知项）、`abstained`（有输入但无发现、全部落入未知项）。项目型规则 R-001/002/003/018 恒为 configured。
+- `coverage.rules_executed` 仅统计 `configured` 的规则数（与 `rules_configured` 相同），不得把未配置规则宣称为已检查；`rules_evaluated`、`rules_abstained`、`rules_not_configured` 分别计数。`missing_inputs[]` 列出每个未配置规则需要的输入与获取方式。`rules_with_findings` / `rules_with_unknowns` 分别统计有发现、含未知项的规则数（`rule_runs[].unknowns` 按 `about=规则号` 统计，含该规则 finding 关联的未知项；未知项去重键为 `(about, missing, how_to_get)`）。
+- `meta.input.params` / `meta.input.datasheet`：未提供时为 `null`；提供时记录路径、sha256（datasheet 另含 `schema_version` 与事实条数）。
+- 手册事实 `kind="typical"` 不得支撑 P0：命中时报告会给出 `P2 inferred` 且在 claim 标注“典型值”。
 - `meta.command` 记录实际复核命令（含 `--params`、`--out`、`--drc`；含空格的路径会加双引号）。
 
 ## DRC 字段（可选，`review --drc`）
@@ -109,13 +120,13 @@ severity 由规则定义，不由模型调整。
 ## report.md 版式（固定顺序）
 
 1. 标题、结论（verdict 原文 + 计数）、输入路径、生成时间/版本/命令、输入哈希
-2. 覆盖与未知项：规则表（规则、失效类、检查内容、发现数、未知数）+ 规则执行统计（执行数、有发现数、含未知项数）+ 未知项总数
+2. 覆盖与未知项：规则表（规则、失效类、检查内容、状态、发现数、未知数）+ 规则状态统计（已配置/已检查/弃判/未配置）+ 未配置规则的输入需求（来自 `missing_inputs`）+ 未知项总数
 3. DRC 状态（仅 `--drc`）：来源与版本、`all_green`、`complete`、不完整时的 `issues`、每个 PCB 的 `state`/违规数、每页原理图 error/warn 数
 4. 发现：按 P0 → P1 → P2 → INFO 排序，每条含 claim、证据编号与定位、影响、验证方法、关联未知项
 5. 未知项表：编号、关联对象、缺失信息、获取方式
 6. 验证清单：无 finding 且有未知项时写明“无 finding 待处理项；以下为未知项核实路径”，不写“无待验证项”；仅当 finding 与未知项都为空时才写“无待验证项”
 7. 证据索引：编号、来源、定位、摘录
-8. 覆盖范围与限制：数据来源、规则集范围、是否执行了 DRC/ERC/仿真/实测
+8. 覆盖范围与限制：数据来源、是否提供 params/datasheet（路径与 sha256 前缀，按实际输入生成说明）、是否执行了 DRC/ERC/仿真/实测
 
 ## 措辞约定
 

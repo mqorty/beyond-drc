@@ -36,7 +36,7 @@ def main() -> int:
         "counts": report["summary"]["counts"],
         "coverage": {k: report["summary"]["coverage"][k] for k in expected["coverage"]},
         "rule_runs": [
-            {"rule": x["rule"], "findings": x["findings"], "unknowns": x["unknowns"]}
+            {"rule": x["rule"], "findings": x["findings"], "unknowns": x["unknowns"], "status": x["status"]}
             for x in report["rule_runs"]
         ],
         "findings": [

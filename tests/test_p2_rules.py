@@ -91,11 +91,41 @@ class FuseProtectionTests(unittest.TestCase):
             ("FU1", None, "fuse.rated_voltage", 16.0, "V"),
             ("FU1", None, "fuse.breaking_capacity", 50.0, "A"),
         ])
-        hits, _ = rule_fuse_protection(f, self._params(circuit_voltage_v=[12.0, 24.0]))
+        hits, _ = rule_fuse_protection(f, self._params(circuit_voltage_v=[20.0, 24.0]))
         self.assertEqual(len(hits), 1)
         self.assertEqual((hits[0]["rule"], hits[0]["severity"], hits[0]["channel"]), ("R-013", "P0", "deterministic"))
         self.assertIn("额定电压 16V", hits[0]["claim"])
         self.assertIn("24V", hits[0]["claim"])
+
+    def test_rated_voltage_interval_crossing_is_inferred(self):
+        f = self._facts([
+            ("FU1", None, "fuse.rated_voltage", 16.0, "V"),
+            ("FU1", None, "fuse.breaking_capacity", 50.0, "A"),
+        ])
+        hits, _ = rule_fuse_protection(f, self._params(circuit_voltage_v=[12.0, 24.0]))
+        self.assertEqual(len(hits), 1)
+        self.assertEqual((hits[0]["rule"], hits[0]["severity"], hits[0]["channel"]), ("R-013", "P2", "inferred"))
+        self.assertTrue(hits[0]["claim"].startswith("待验证："))
+
+    def test_capacitor_across_fuse_is_not_bypass(self):
+        f = self._facts()
+        f["components"].append(comp("C9", [(1, "1", "VIN"), (2, "2", "VBUS_OUT")], value="100nF"))
+        hits, unknowns = rule_fuse_protection(f, self._params())
+        self.assertFalse(any("C9" in h["claim"] for h in hits))
+        self.assertFalse(any("C9" in u["missing"] for u in unknowns))
+
+    def test_zero_ohm_shunt_across_fuse_is_bypass(self):
+        f = self._facts()
+        f["components"].append(comp("R9", [(1, "1", "VIN"), (2, "2", "VBUS_OUT")], value="0Ω"))
+        hits, _ = rule_fuse_protection(f, self._params())
+        self.assertTrue(any("R9" in h["claim"] and "并联路径" in h["claim"] for h in hits))
+
+    def test_unknown_resistor_across_fuse_is_unknown(self):
+        f = self._facts()
+        f["components"].append(comp("R9", [(1, "1", "VIN"), (2, "2", "VBUS_OUT")], value="??"))
+        hits, unknowns = rule_fuse_protection(f, self._params())
+        self.assertFalse(any("R9" in h["claim"] for h in hits))
+        self.assertTrue(any("R9" in u["missing"] for u in unknowns))
 
     def test_breaking_capacity_below_short_current_is_p0(self):
         f = self._facts([

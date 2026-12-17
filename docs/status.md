@@ -2,7 +2,7 @@
 
 > 用于最终压缩成 ≤2000 字的提交材料；此处只记事实与证据位置。
 
-## 更新：2026-12-17（v0.10.0）
+## 更新：2026-12-17（v0.11.0）
 
 | 项 | 状态 | 证据 |
 |---|---|---|
@@ -14,10 +14,10 @@
 | 设计意图参数 | 完成 | `review --params`：`pullups/rails/states/signals/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（含 `geometry.keepouts`）；`examples/constraints.example.json` |
 | DRC / ERC 自动取证 | 完成 | `review --drc`：lceda-pro 4.1.128 无头会话在临时副本上跑 PCB + 逐页原理图 DRC；结果入 `meta.external.drc` 与「DRC 状态」段 |
 | 外部验证集 | 6 块板已跑通 | `docs/validation-boards.md`：电源 2、MCU 接口 2、模拟 2；六板 `unresolved_pins=0`；DRC 全绿 3 块（f103c8t6 0 违规 0 警告、ADS1220、OPA365 前端），3 块有 1 条 `Netlist Error` |
-| 可运行测试 | 218 个通过 | `python -m unittest discover -s tests -v` |
-| 真实工程结果（公开 fixture） | 已复现 | `review tests/fixtures/AD5941-EIS`：`review_required`，P1 1（R-018 DVDD 铜层 5 个连通组）+ P2 1 + INFO 2，未知 5；`--drc` 显示 PCB 120 违规 / 原理图 0 error 5 warn（不作 DRC 全绿基线） |
+| 可运行测试 | 245 个通过 | `python -m unittest discover -s tests -v` |
+| 真实工程结果（公开 fixture） | 已复现 | `review tests/fixtures/AD5941-EIS`：`review_required`，P1 1（R-018 DVDD 铜层 5 个连通组，P1 inferred）+ P2 1 + INFO 2，未知 5；默认 `rules_configured=4/18`，其余 14 条 `not_configured` 并列入 `missing_inputs`；`--drc` 显示 PCB 120 违规 / 原理图 0 error 5 warn（不作 DRC 全绿基线） |
 | 六块外部板的规则表现 | 已复现 | #1 P2×2（`U1.EN`、`U2.EN` 悬空待查）；#2 0；#3 INFO×3（GPIO/SWD 排针直连）；#4 P2×1（`USB` 网络无跨接电容）；#5 INFO×1（CN1.5→DOUT）；#6 0 |
-| 模型评审 | 已执行 | `gpt-6.3-astra` 红队评审（D-010~D-012）与仓库评审（D-018，修复 DRC 假绿/报告矛盾/参数校验/解析边界并统一文档） |
+| 模型评审 | 已执行 | `gpt-6.3-astra` 红队评审（D-010~D-012）、仓库评审（D-018）与 v0.10 可信度评审（D-025，修复区间语义/参数校验/手册典型值/几何/报告契约） |
 | 变异基准 | 完成（6 目标变异 + 6 反例 + 3 原板） | `docs/mutations.md`：6 个目标变异均 DRC 全绿且产生预期输出（5 个 verdict 翻转、1 个仅新增 INFO）；6 个合理反例未新增待处理项；3 块原板基线 0 待处理项 |
 | 盲测 | 完成（ADS1220 冻结规则准盲测） | `docs/blind-test.md`：原板 1 INFO/0 误报/3 弃判；4 个预登记隐藏样本中 2 缺陷均检出（B-002 需参数）、2 合理反例 0 误报；如实披露准盲测局限，不宣称统计泛化 |
 | 公开复现案例 | 完成 | `examples/public-case/`（参数 + 预期 + `reproduce.py` + 报告样例）；`examples/agent-walkthrough.md` |
@@ -25,9 +25,10 @@
 | 2000 字简述 | 完成初稿 | `docs/submission-2000.md`（约 1500 字符，截稿前可再压缩） |
 | 能力升级 P0+P1+P2+铜连通 | 完成 | P0：R-005/006、R-009、R-014、R-015；P1：R-007/008、R-010/011、R-012、R-016；P2：R-013、R-017；铜连通增强：`copper.py` 铜连通图（焊盘/走线/过孔/通孔焊盘/POURED 填充与描边）+ R-018 开路规则、R-017 覆铜填充孔洞布尔、R-012/R-013 铜层连通与顺序检查；POURED 填充/ARC 解析、底面焊盘变换校准（lceda-pro 4.1.128）；218 测试通过 |
 | 能力升级规划 | 完成（GPT-6.3-Astra） | `docs/capability-plan.md`：四层事实 + R-005~R-017 + P0/P1/P2 路线 |
+| 可信判定加固 v0.11 | 完成 | `schema.py`/`interval.py` 全量参数与区间语义；R-005~R-018 P0 审计与降级；datasheet v2（典型值不得支撑 P0、pin 精确匹配、条件冲突）；铜图距离/多铜岛/描边修正；报告 `configured/status` + `missing_inputs`；`tools/benchmark_v2.py` 30 个合成样本（30/30）；245 测试通过 |
 | 演示视频 | 待开始 | W5/W6 |
 
-**当前一句话**：`beyond-drc` v0.10.0 离线解析真实 `.eprj3` 工程与焊盘/走线/过孔/POURED 填充几何，内建铜连通图与覆铜孔洞布尔，`--drc` 无头取得 DRC/ERC 并校验取证完整性；18 条规则覆盖拓扑、耐压、反灌、时序、保护、余量、布局几何与铜层开路，缺数据一律未知项；218 个测试通过。
+**当前一句话**：`beyond-drc` v0.11.0 离线解析真实 `.eprj3` 工程与焊盘/走线/过孔/POURED 填充几何，18 条规则覆盖拓扑、耐压、反灌、时序、保护、余量、布局几何与铜层开路；v0.11 按 GPT 评审把全量参数校验、区间语义、手册典型值降级、几何近似边界与报告覆盖状态收紧，缺数据一律未知项；245 个测试与 30 个 benchmark_v2 合成样本全部通过。
 
 ## 证据索引
 

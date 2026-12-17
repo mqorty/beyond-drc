@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "_note": "示例文件：器件型号、数值与来源均为虚构演示，仅用于展示字段格式；实际使用时每条事实必须来自你核对过的器件手册并填写真实 file/sha256/revision/page/quote。",
   "facts": [
     {
@@ -20,7 +20,7 @@
         "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
         "revision": "A",
         "page": 7,
-        "quote": "Absolute maximum ratings: Voltage on any pin ... -0.3 V to VDD + 0.3 V"
+        "quote": "Absolute maximum ratings: Voltage on any pin ... 3.6 V"
       }
     },
     {
@@ -172,7 +172,9 @@
         "revision": "A",
         "page": 2,
         "quote": "Typical pre-arcing time 8 ms at 10 A"
-      }
+      },
+      "kind": "typical",
+      "_note": "典型值只能支撑 inferred/待验证结论，不能支撑 P0"
     }
   ]
 }

@@ -92,6 +92,7 @@ def cmd_review(args) -> int:
             raise ProjectError(f"{params_path}: 无法读取参数文件 ({exc})")
         params_display = f" --params {_quote(_display_path(params_path))}"
         params["_meta"] = {"path": _display_path(params_path), "sha256": digest}
+        facts["_params_meta"] = {"path": _display_path(params_path), "sha256": digest}
     datasheet = None
     datasheet_display = ""
     if getattr(args, "datasheet", None):
