@@ -115,6 +115,11 @@
 - 发布包：`tools/build_release.py` 白名单打包（`SKILL.md/README/LICENSE/scripts/references/examples`，排除 `tools/tests/docs/out/.git`），ZIP 时间戳固定可复现，生成到 `dist/`（不入库）；新增 3 个发布包测试（总计 80）。
 - 2000 字简述：`docs/submission-2000.md`（约 1500 字符）；视频留待 W5/W6。
 
+## D-020 能力升级规划：从拓扑检查到约束验证（2026-12-17）
+- 负责人指出仅 4 条拓扑规则不足以证明工程价值；要求补齐耐压、反灌、时序、保护效果、电源余量、布局几何六类能力。
+- 已由 GPT-6.3-Astra 生成方案 `docs/capability-plan.md`：保留 R-001~R-004，新增 R-005~R-017；新增 datasheet_facts.json（逐条来源/条件/冲突）、扩展 --params（rails/states/signals/roles/timing/power_budget/protection/geometry）、离线 geometry facts（PAD 坐标变换/LINE/VIA/POUR 连通与距离）；所有数值用区间，缺事实走 U，不伪精确。
+- 实施路线：P0 R-005/006/009/014/015（耐压/时序/余量/几何 + 数据层）；P1 R-007/008/010/011/012/016（反灌/时序细项/保护/散热过孔）；P2 R-013/017（保险丝/净空）。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

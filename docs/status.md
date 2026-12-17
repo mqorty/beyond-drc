@@ -23,6 +23,7 @@
 | 公开复现案例 | 完成 | `examples/public-case/`（参数 + 预期 + `reproduce.py` + 报告样例）；`examples/agent-walkthrough.md` |
 | 发布包 | 完成 | `tools/build_release.py` 生成白名单 ZIP（排除 `tools/tests/docs/out`，确定性压缩） |
 | 2000 字简述 | 完成初稿 | `docs/submission-2000.md`（约 1500 字符，截稿前可再压缩） |
+| 能力升级规划 | 完成（GPT-6.3-Astra） | `docs/capability-plan.md`：四层事实 + R-005~R-017 + P0/P1/P2 路线；下一步按 P0 实现耐压/时序/余量/几何与数据层 |
 | 演示视频 | 待开始 | W5/W6 |
 
 **当前一句话**：`beyond-drc` v0.6.0 离线解析真实 `.eprj3` 工程，`--drc` 无头取得 DRC/ERC 并校验取证完整性；4 条规则在 6 个目标变异上产生预期输出、在 6 个合理反例上未新增待处理项；ADS1220 冻结规则准盲测完成；80 个测试通过。
