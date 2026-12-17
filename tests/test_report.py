@@ -115,10 +115,10 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(counts, {
             "R-001": 0, "R-002": 1, "R-003": 2, "R-004": 0, "R-005": 0, "R-006": 0,
             "R-007": 0, "R-008": 0, "R-009": 0, "R-010": 0, "R-011": 0, "R-012": 0,
-            "R-014": 0, "R-015": 0, "R-016": 0,
+            "R-013": 0, "R-014": 0, "R-015": 0, "R-016": 0, "R-017": 0,
         })
-        self.assertEqual(report["summary"]["coverage"]["rules_total"], 15)
-        self.assertEqual(report["summary"]["coverage"]["rules_executed"], 15)
+        self.assertEqual(report["summary"]["coverage"]["rules_total"], 17)
+        self.assertEqual(report["summary"]["coverage"]["rules_executed"], 17)
         self.assertIn("rules_with_unknowns", report["summary"]["coverage"])
         self.assertEqual(report["summary"]["coverage"]["rules_with_findings"], 2)
 

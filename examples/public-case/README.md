@@ -27,7 +27,7 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS \
   --params examples/public-case/intent.json --out out/public-case
 ```
 
-## 预期结果（v0.8.0）
+## 预期结果（v0.9.0）
 
 - `verdict = review_required`；`P0 0 / P1 1 / P2 1 / INFO 2`，发现 4 项，未知项 4 项。
 - 核心是 **R-004 P1**：声明上拉的 `MISO` 网络（成员 `R11.2(2)`、`U1.MISO(18)`）没有连接至 `IOVDD` 的电阻支路。
@@ -38,6 +38,6 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS \
 
 ## 说明
 
-- 该案例用于演示规则、证据编号、参数声明与未知项处理，不依赖本机 `lceda-pro`；v0.8 新增的参数/手册驱动规则（R-005~R-012、R-014~R-016）在未提供对应 params 段时不适用，故本案例仍为 4 条发现。
+- 该案例用于演示规则、证据编号、参数声明与未知项处理，不依赖本机 `lceda-pro`；v0.9 新增的参数/手册驱动规则（R-005~R-013、R-014~R-017）在未提供对应 params 段时不适用，故本案例仍为 4 条发现。
 - 需要 DRC/ERC 证据时追加 `--drc`；本 fixture 的 PCB DRC 有 120 条违规，只作解析与规则回归样本，不作“DRC 全绿”基线（DRC 全绿变异证据见 `docs/mutations.md` 与 `docs/blind-test.md`）。
 - 参数文件若格式非法（如 `pullups` 非数组、`min_ohm > max_ohm`），CLI 返回 `ok:false` 与退出码 2。

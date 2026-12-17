@@ -9,7 +9,12 @@
       "property": "pin.abs_max_voltage",
       "value": 3.6,
       "unit": "V",
-      "condition": {"temperature_c": [-40, 85]},
+      "condition": {
+        "temperature_c": [
+          -40,
+          85
+        ]
+      },
       "source": {
         "file": "demo-adc.pdf",
         "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -38,7 +43,10 @@
       "mpn": "DEMO-ADC-16",
       "pin": "5",
       "property": "pin.clamp_model",
-      "value": {"type": "diode_to_vdd", "vf_v": 0.7},
+      "value": {
+        "type": "diode_to_vdd",
+        "vf_v": 0.7
+      },
       "unit": null,
       "source": {
         "file": "demo-adc.pdf",
@@ -70,7 +78,12 @@
       "property": "regulator.output_current_max",
       "value": 300,
       "unit": "mA",
-      "condition": {"temperature_c": [-40, 85]},
+      "condition": {
+        "temperature_c": [
+          -40,
+          85
+        ]
+      },
       "source": {
         "file": "demo-ldo.pdf",
         "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
@@ -101,13 +114,64 @@
       "property": "tvs.clamping_voltage",
       "value": 12.0,
       "unit": "V",
-      "condition": {"pulse": "8/20us", "current_a": 5},
+      "condition": {
+        "pulse": "8/20us",
+        "current_a": 5
+      },
       "source": {
         "file": "demo-tvs.pdf",
         "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
         "revision": "B",
         "page": 2,
         "quote": "Clamping voltage VC ... 12 V at IPP = 5 A (8/20 us)"
+      }
+    },
+    {
+      "id": "DS-008",
+      "mpn": "DEMO-FUSE-2A",
+      "pin": null,
+      "property": "fuse.rated_voltage",
+      "value": 32.0,
+      "unit": "V",
+      "source": {
+        "file": "demo-fuse.pdf",
+        "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "revision": "A",
+        "page": 1,
+        "quote": "Rated voltage 32 V DC"
+      }
+    },
+    {
+      "id": "DS-009",
+      "mpn": "DEMO-FUSE-2A",
+      "pin": null,
+      "property": "fuse.breaking_capacity",
+      "value": 50.0,
+      "unit": "A",
+      "source": {
+        "file": "demo-fuse.pdf",
+        "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "revision": "A",
+        "page": 1,
+        "quote": "Interrupting rating 50 A at 32 V DC"
+      }
+    },
+    {
+      "id": "DS-010",
+      "mpn": "DEMO-FUSE-2A",
+      "pin": null,
+      "property": "fuse.trip_time",
+      "value": 8.0,
+      "unit": "ms",
+      "condition": {
+        "current_a": 10
+      },
+      "source": {
+        "file": "demo-fuse.pdf",
+        "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "revision": "A",
+        "page": 2,
+        "quote": "Typical pre-arcing time 8 ms at 10 A"
       }
     }
   ]

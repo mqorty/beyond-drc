@@ -48,6 +48,59 @@ def _footprint_pads(docs):
     return table
 
 
+
+
+def _mm(value):
+    return round(float(value) * MIL_TO_MM, 4)
+
+
+def parse_pour_path(path):
+    """Parse a POUR boundary path into polygons in mm.
+
+    Supports [["R", x, y, w, h...]] rectangles and flat point rings
+    [x, y, "L", x, y, ...]. Returns None when a ring cannot be parsed so
+    callers can degrade to an unknown instead of guessing geometry.
+    """
+    if not isinstance(path, list) or not path:
+        return None
+    polygons = []
+    for ring in path:
+        if not isinstance(ring, list) or not ring:
+            return None
+        if isinstance(ring[0], str):
+            if ring[0].upper() != "R" or len(ring) < 5:
+                return None
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in ring[1:5]):
+                return None
+            x, y, w, h = [float(v) for v in ring[1:5]]
+            x0, x1 = sorted([_mm(x), _mm(x + w)])
+            y0, y1 = sorted([_mm(y), _mm(y + h)])
+            polygons.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+            continue
+        points = []
+        index = 0
+        while index < len(ring):
+            value = ring[index]
+            if isinstance(value, str):
+                if value.upper() != "L":
+                    return None
+                index += 1
+                continue
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                return None
+            if index + 1 >= len(ring):
+                return None
+            nxt = ring[index + 1]
+            if isinstance(nxt, str) or not isinstance(nxt, (int, float)) or isinstance(nxt, bool):
+                return None
+            points.append((_mm(value), _mm(nxt)))
+            index += 2
+        if len(points) < 3:
+            return None
+        polygons.append(points)
+    return polygons
+
+
 def extract_geometry(paths, components, nets):
     """Return geometry dict for the PCB files.
 
@@ -99,8 +152,19 @@ def extract_geometry(paths, components, nets):
                         "via_type": a.get("viaType"),
                     })
                 elif rtype == "POUR":
-                    a = item.attrs
-                    pours.append({"net": a.get("netName"), "layer": a.get("layerId"), "name": a.get("name")})
+                    a = item.attrs or {}
+                    if not a or a.get("layerId") is None:
+                        # Attribute-less POUR rows are legacy/history records with no geometry.
+                        continue
+                    polygons = parse_pour_path(a.get("path"))
+                    if polygons is None:
+                        errors.append(f"POUR {a.get('name') or item.record.get('id')}: 边界路径无法解析")
+                    pours.append({
+                        "net": a.get("netName"),
+                        "layer": a.get("layerId"),
+                        "name": a.get("name"),
+                        "polygons": polygons,
+                    })
             for cid, a in comps.items():
                 designator = attrs.get(cid, {}).get("Designator")
                 if not designator:

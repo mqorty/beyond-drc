@@ -7,7 +7,7 @@
 | FC-P01 | 供电轨静态超载 / 裕量不足 | R-014 | 已实现（需 `power_budget` + 手册额定） |
 | FC-P02 | 多电源域上电/掉电反灌 | R-007 / R-008 | 已实现（需 `injection_checks` / `states` + `roles`；R-008 仅模型化二极管/体二极管） |
 | FC-P03 | 控制类命名引脚孤立（悬空/单引脚网络） | R-002 | 已实现 |
-| FC-P04 | 保护器件选型与位置 | R-012 | 部分实现（同网络 VRWM/Vc 选型；走线顺序记未知项） |
+| FC-P04 | 保护器件选型与位置 | R-012 / R-013 | 部分实现（TVS 同网络 VRWM/Vc 选型；保险丝串联/旁路/额定/分断/曲线；物理入口顺序记未知项） |
 | FC-P05 | 稳压器与去耦配置 | R-001 | 已实现 |
 | FC-P07 | 上电/复位时序与使能互锁 | R-009 / R-010 / R-011 | 已实现（需 `timing`/`interlocks`/`rc_models`） |
 | FC-I01 | 引脚绝对最大额定越界 | R-005 / R-006 | 已实现（需 `signals`/`rails` + 手册额定） |
@@ -15,7 +15,8 @@
 | FC-I04 | 上下拉缺失 / 阻值不当 | R-004 | 已实现（上拉支路与等效阻值） |
 | FC-G01 | 去耦电容到引脚的距离 | R-015 | 已实现（焊盘中心距近似） |
 | FC-G02 | 散热焊盘缺少过孔 | R-016 | 已实现（轴向包围盒计数；层跨度记未知项） |
-| FC-P06 / FC-I02 / FC-I03 / FC-I05 / FC-I06 / FC-G03 | 反馈分压、电平兼容、双驱动、strap、专用引脚、净空 | — | 候选（未实现；R-013/R-017 见能力规划） |
+| FC-G03 | 晶振 / 天线 / 高频区净空不足 | R-017 | 已实现（禁布区包围盒 vs 走线/过孔/覆铜/器件；轴向近似） |
+| FC-P06 / FC-I02 / FC-I03 / FC-I05 / FC-I06 | 反馈分压、电平兼容、双驱动、strap、专用引脚 | — | 候选（未实现） |
 
 字段：**机制**（失效怎么发生）、**DRC 盲区**（为什么 DRC 通过也看不到）、**所需数据**、**判定**、**缺数据时**。
 
@@ -51,8 +52,9 @@
 - DRC 盲区：DRC 不解析保护链顺序与器件参数。
 - 所需数据：`protection`（net、entry、victim、device、pulse、peak_a、可选 `allow_transient_v`）、手册 `tvs.vrwm`、`tvs.clamping_voltage`（condition: pulse/current_a）、victim `pin.abs_max_voltage`。
 - 判定：保护器件不在声明网络 → P1 deterministic；正常电压上限 > VRWM → P1 deterministic；指定脉冲/峰值下 Vc > 声明的 `allow_transient_v` → P0 deterministic，未声明时用 victim abs max 近似 → P1 inferred。缺手册事实、峰值未被手册曲线覆盖、脉冲条件不匹配、entry/victim 不同网 → `U-xxx`。
-- 未实现：入口→TVS→victim 的走线顺序验证（每次检查记一条未知项）、保险丝（R-013）、反接保护 Vgs 等。
-- 规则实现：`R-012`。
+- 未实现：入口→TVS→victim 的走线顺序验证（每次检查记一条未知项）、反接保护 Vgs 等。
+- 规则实现：`R-012`、`R-013`（保险丝：见下）。
+- 补充 R-013 保险丝：params `fuses`（device/input/output、`circuit_voltage_v`、`short_circuit_current_a`、可选 `max_clear_ms`）+ 手册 `fuse.rated_voltage` / `fuse.breaking_capacity` / `fuse.trip_time`（condition `{current_a}`）。输入输出同网或保险丝未跨接 → P1 deterministic；存在其他器件同时连接输入/输出网络（并联旁路）→ P1 deterministic；电路电压上限 > 额定电压 → P0 deterministic；预期短路电流下限 > 分断能力 → P0 deterministic、上限越界 → P1 inferred；时间-电流曲线点（电流 ≤ 声明短路电流下限，取最慢）> `max_clear_ms` → P1 inferred；缺电路电压/短路电流/手册事实/覆盖曲线点 → `U-xxx`；物理入口顺序记未知项。
 
 ### FC-P05 稳压器与去耦配置（已实现：R-001）
 - 机制：LDO/DC-DC 输入输出电容缺失或不满足手册稳定条件；去耦电容距引脚过远。
@@ -142,9 +144,13 @@
 - 判定：按 `roles` 中 `thermal_pad` 的焊盘号、`min_vias`/`min_hole_mm`（或 `geometry.thermal_via_min`），在焊盘轴向包围盒内统计同网络且孔径达标的过孔；不足 → P1 deterministic；过孔层跨度无法从记录确认 → 记未知项；缺几何/过孔属性不全 → `U-xxx`。
 - 规则实现：`R-016`。
 
-### FC-G03 晶振 / 天线 / 高频区净空不足
+### FC-G03 晶振 / 天线 / 高频区净空不足（已实现：R-017）
 - 机制：敏感区域走线、铺铜或器件过近。
-- 判定：按板框/区域坐标计算。
+- 所需数据：`geometry.keepouts`（`component` 或 `bbox_mm`、可选 `margin_mm` / `layers` / `forbid` / `exempt_components` / `exempt_nets`）与离线几何（走线中心线+线宽、过孔外径、覆铜 POUR 边界多边形、其他器件焊盘）。
+- 判定：禁布区按轴向包围盒（源器件焊盘合并或显式 bbox）外扩 margin 后，检查被禁对象：走线线段与矩形相交（含线宽）、过孔圆与矩形相交、覆铜多边形与矩形相交（顶点/边/包含）、其他器件焊盘包围盒重叠；任一相交 → P1 deterministic，证据列出对象、网络、层与坐标。
+- 缺数据：缺源器件焊盘几何/区域定义、工程无任何走线/过孔/覆铜几何、覆铜边界无法解析、非法 margin/layers/forbid → `U-xxx`。
+- 近似说明：焊盘与覆铜按轴向包围盒/边界多边形近似，未做旋转轮廓布尔；覆铜用 POUR 边界表达，未解析 POURED 填充细节。
+- 规则实现：`R-017`。
 
 ---
 

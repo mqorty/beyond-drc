@@ -60,7 +60,7 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             payload = json.loads(proc.stdout.strip().splitlines()[-1])
             self.assertTrue(payload["ok"])
-            self.assertEqual(payload["version"], "0.8.0")
+            self.assertEqual(payload["version"], "0.9.0")
             self.assertTrue(out.is_file())
             self.assertEqual(len(payload["sha256"]), 64)
 

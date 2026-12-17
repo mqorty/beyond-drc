@@ -2,7 +2,7 @@
 
 - 结论：`review_required` — 发现需处理或核对的事项，详见下文。（P0 0 / P1 1 / P2 1 / INFO 2，发现 4 项，未知项 4 项）
 - 输入：`tests/fixtures/AD5941-EIS`（元件 42 个，网络 36 个）
-- 生成：2026-12-17T09:38:31+08:00；beyond-drc 0.8.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/public-case`
+- 生成：2026-12-17T09:43:03+08:00；beyond-drc 0.9.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/public-case`
 - 输入哈希：`AD5941-EIS.eprj3` sha256 `ea0e435db6b4…`
 - 输入哈希：`pcb/PCB1.epcb2` sha256 `59f05642cf68…`
 - 输入哈希：`sch/Schematic1/AD5941 Front End.esch2` sha256 `3a1e90a584d0…`
@@ -24,11 +24,13 @@
 | R-010 | FC-P07 | 声明的 PG→EN 硬件互锁缺失或连接不符 | 0 | 0 |
 | R-011 | FC-P07 | RC 复位释放时间估算超出声明范围 | 0 | 0 |
 | R-012 | FC-P04 | TVS 参数与正常电压/允许瞬态不匹配 | 0 | 0 |
+| R-013 | FC-P04 | 保险丝串联路径/额定电压/分断能力不满足声明 | 0 | 0 |
 | R-014 | FC-P01 | 电源轨负载预算超出降额后输出能力 | 0 | 0 |
 | R-015 | FC-G01 | 去耦电容焊盘到目标引脚距离超出声明阈值 | 0 | 0 |
 | R-016 | FC-G02 | 散热焊盘区域内同网络过孔数少于声明要求 | 0 | 0 |
+| R-017 | FC-G03 | 禁布区内存在被禁止的走线/过孔/覆铜/器件 | 0 | 0 |
 
-规则执行：15/15 条已执行（3 条有发现，3 条含未知项）；未知项 4 项（见文末清单）。
+规则执行：17/17 条已执行（3 条有发现，3 条含未知项）；未知项 4 项（见文末清单）。
 
 ## 发现
 

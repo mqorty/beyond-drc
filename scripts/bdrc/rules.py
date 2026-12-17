@@ -40,9 +40,11 @@ RULES = (
     RuleSpec("R-010", "FC-P07", "声明的 PG→EN 硬件互锁缺失或连接不符", "rule_enable_interlock"),
     RuleSpec("R-011", "FC-P07", "RC 复位释放时间估算超出声明范围", "rule_rc_reset_release"),
     RuleSpec("R-012", "FC-P04", "TVS 参数与正常电压/允许瞬态不匹配", "rule_tvs_protection"),
+    RuleSpec("R-013", "FC-P04", "保险丝串联路径/额定电压/分断能力不满足声明", "rule_fuse_protection"),
     RuleSpec("R-014", "FC-P01", "电源轨负载预算超出降额后输出能力", "rule_power_budget"),
     RuleSpec("R-015", "FC-G01", "去耦电容焊盘到目标引脚距离超出声明阈值", "rule_decap_distance"),
     RuleSpec("R-016", "FC-G02", "散热焊盘区域内同网络过孔数少于声明要求", "rule_thermal_vias"),
+    RuleSpec("R-017", "FC-G03", "禁布区内存在被禁止的走线/过孔/覆铜/器件", "rule_keepout_clearance"),
 )
 
 RULE_UNKNOWNS = {
@@ -64,9 +66,11 @@ RULE_UNKNOWNS = {
     "R-010": [],
     "R-011": [],
     "R-012": [],
+    "R-013": [],
     "R-014": [],
     "R-015": [],
     "R-016": [],
+    "R-017": [],
 }
 
 
@@ -2141,6 +2145,666 @@ def rule_thermal_vias(facts, params=None):
                 "未验证是否贯通至所需层"
             ),
             "how_to_get": "人工核对过孔属性（盲/埋/通孔）或提供层跨度声明",
+        })
+    return hits, unknowns
+
+
+def _ds_rating_value(fact, allow_unit=("V",)):
+    """Conservative lower bound of a scalar/range datasheet rating."""
+    if fact.get("unit") not in allow_unit:
+        return None
+    value = fact.get("value")
+    if isinstance(value, dict):
+        values = [
+            float(v)
+            for k, v in value.items()
+            if k in ("min", "max") and isinstance(v, (int, float)) and not isinstance(v, bool)
+        ]
+        if not values:
+            return None
+        return min(values)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def rule_fuse_protection(facts, params=None):
+    """R-013: fuse series path, rated voltage, breaking capacity, optional trip time."""
+    from .datasheet import lookup_all
+
+    specs = (params or {}).get("fuses")
+    hits, unknowns = [], []
+    if specs is None:
+        return hits, unknowns
+    if not isinstance(specs, list):
+        return hits, [{
+            "missing": "params.fuses 必须是数组",
+            "how_to_get": "改为保险丝检查数组，每条含 device/input/output 与电路条件",
+        }]
+    index = _component_by_designator(facts)
+    for position, spec in enumerate(specs):
+        where = f"fuses[{position}]"
+        if not isinstance(spec, dict):
+            unknowns.append({
+                "missing": f"{where} 必须是对象",
+                "how_to_get": '按 {"device":"F1","input":"J1.VBUS","output":"U2.VBUS"} 填写',
+            })
+            continue
+        device_des = spec.get("device")
+        device = index.get(device_des) if isinstance(device_des, str) else None
+        if device is None:
+            unknowns.append({
+                "missing": f"{where}.device 位号 {device_des!r} 不在元件表中",
+                "how_to_get": "提供保险丝位号",
+            })
+            continue
+        in_comp, in_pin, in_error = _resolve_pin_ref(facts, spec.get("input"))
+        if in_error:
+            unknowns.append({
+                "missing": f"{where}.input 无效：{in_error}",
+                "how_to_get": "提供 '位号.引脚'（电源入口侧）",
+            })
+            continue
+        out_comp, out_pin, out_error = _resolve_pin_ref(facts, spec.get("output"))
+        if out_error:
+            unknowns.append({
+                "missing": f"{where}.output 无效：{out_error}",
+                "how_to_get": "提供 '位号.引脚'（负载侧）",
+            })
+            continue
+        in_net = in_pin.get("net") or ""
+        out_net = out_pin.get("net") or ""
+        if not in_net or not out_net:
+            unknowns.append({
+                "missing": f"{where}: input/output 引脚网络为空（{in_net or '空'} / {out_net or '空'}），无法核对串联路径",
+                "how_to_get": "核对网表中声明引脚的连接",
+            })
+            continue
+        ev_common = [
+            _pin_evidence(facts, {**in_pin, "designator": in_comp["designator"]}, net=in_net),
+            _pin_evidence(facts, {**out_pin, "designator": out_comp["designator"]}, net=out_net),
+            _component_evidence(facts, device, f"串联路径声明 {in_net}→{out_net}"),
+            _param_evidence(params, f"fuses[{position}]", f"device={device_des} input={spec.get('input')}({in_net}) output={spec.get('output')}({out_net})"),
+        ]
+
+        if in_net == out_net:
+            hits.append({
+                "rule": "R-013", "cls": "FC-P04", "severity": "P1", "channel": "deterministic",
+                "claim": f"声明保险丝 {device['designator']} 的输入与输出同属网络 {in_net}，保险丝未串联在电源通路中",
+                "impact": "输入与输出同名网络时，保险丝不在串联必经路径上，短路时无法切断负载电流。",
+                "verify": "核对保险丝两端网络：保险丝必须跨接在入口网络与负载网络之间。",
+                "evidence": ev_common,
+                "unknowns": [],
+            })
+            continue
+        fuse_nets = {p.get("net") for p in device.get("pins", []) if p.get("net")}
+        if in_net not in fuse_nets or out_net not in fuse_nets:
+            hits.append({
+                "rule": "R-013", "cls": "FC-P04", "severity": "P1", "channel": "deterministic",
+                "claim": (
+                    f"保险丝 {device['designator']} 未跨接在 {in_net} 与 {out_net} 之间"
+                    f"（保险丝已连接网络：{', '.join(sorted(fuse_nets)) or '无'}）"
+                ),
+                "impact": "按声明路径，保险丝不在这两个网络之间，无法对负载侧提供串联过流保护。",
+                "verify": "核对保险丝位号与引脚网络，或修正 fuses 声明中的 input/output。",
+                "evidence": ev_common,
+                "unknowns": [],
+            })
+            continue
+
+        bypass = []
+        for comp in facts.get("components", []):
+            if comp["designator"] == device["designator"]:
+                continue
+            nets = {p.get("net") for p in comp.get("pins", []) if p.get("net")}
+            if in_net in nets and out_net in nets:
+                bypass.append(comp["designator"])
+        if bypass:
+            hits.append({
+                "rule": "R-013", "cls": "FC-P04", "severity": "P1", "channel": "deterministic",
+                "claim": (
+                    f"存在绕过保险丝 {device['designator']} 的并联路径：{', '.join(sorted(bypass))} "
+                    f"同时连接 {in_net} 与 {out_net}"
+                ),
+                "impact": "并联路径可在保险丝熔断后继续供电或分流，使保险丝不能切断故障电流。",
+                "verify": "核对并联器件功能；若为必要的保护/滤波支路，请确认其不会旁路保险丝。",
+                "evidence": ev_common + [
+                    _component_evidence(facts, index[b], f"跨接 {in_net} ↔ {out_net}")
+                    for b in sorted(bypass)[:4] if b in index
+                ],
+                "unknowns": [],
+            })
+
+        circuit = _number_range(spec.get("circuit_voltage_v"))
+        if circuit is None:
+            for net in (in_net, out_net):
+                rail = ((params or {}).get("rails") or {}).get(net)
+                if isinstance(rail, dict):
+                    circuit = _range_pair(rail.get("voltage_v"))
+                    if circuit:
+                        break
+        if circuit is None:
+            unknowns.append({
+                "missing": f"{where}: 缺少电路电压区间 circuit_voltage_v（或 rails[{in_net}/{out_net}].voltage_v）",
+                "how_to_get": "提供 [min,max] 伏特值或声明对应电源轨",
+            })
+        else:
+            rv_status, rv_fact = _lookup_ds(facts, device, None, "fuse.rated_voltage")
+            if rv_status == "missing":
+                unknowns.append({
+                    "missing": f"{where}: 保险丝 {device['designator']} 缺少 fuse.rated_voltage 手册事实",
+                    "how_to_get": "在 datasheet_facts.json 补充额定电压与来源",
+                })
+            elif rv_status == "conflict":
+                unknowns.append({
+                    "missing": f"{where}: 保险丝 {device['designator']} 的 fuse.rated_voltage 存在冲突事实",
+                    "how_to_get": "确认型号/版本后保留单条事实",
+                })
+            else:
+                rated_v = _ds_rating_value(rv_fact, ("V",))
+                if rated_v is None:
+                    unknowns.append({
+                        "missing": f"{where}: 手册事实 {rv_fact.get('id')} 的额定电压值/单位不可用",
+                        "how_to_get": "单位为 V，值为数值",
+                    })
+                elif circuit[1] > rated_v:
+                    hits.append({
+                        "rule": "R-013", "cls": "FC-P04", "severity": "P0", "channel": "deterministic",
+                        "claim": (
+                            f"保险丝 {device['designator']} 额定电压 {rated_v:g}V 低于声明最高电路电压 "
+                            f"{circuit[1]:g}V（手册事实 {rv_fact.get('id')}）"
+                        ),
+                        "impact": "电路电压高于保险丝额定电压，熔断时可能无法安全灭弧或造成持续拉弧。",
+                        "verify": "按最高电路电压选择额定电压足够的保险丝，核对手册分断条件。",
+                        "evidence": ev_common + [
+                            _ds_evidence(rv_fact, "fuse.rated_voltage"),
+                            _param_evidence(params, f"fuses[{position}].circuit_voltage_v", f"电路电压区间 {circuit}V"),
+                        ],
+                        "unknowns": [],
+                    })
+
+        sc = _number_range(spec.get("short_circuit_current_a"))
+        if sc is None:
+            unknowns.append({
+                "missing": f"{where}: 缺少预期短路电流 short_circuit_current_a",
+                "how_to_get": "提供预期短路电流数值或 [min,max]（A）",
+            })
+        else:
+            bc_status, bc_fact = _lookup_ds(facts, device, None, "fuse.breaking_capacity")
+            if bc_status == "missing":
+                unknowns.append({
+                    "missing": f"{where}: 保险丝 {device['designator']} 缺少 fuse.breaking_capacity 手册事实",
+                    "how_to_get": "在 datasheet_facts.json 补充分断能力与来源",
+                })
+            elif bc_status == "conflict":
+                unknowns.append({
+                    "missing": f"{where}: 保险丝 {device['designator']} 的 fuse.breaking_capacity 存在冲突事实",
+                    "how_to_get": "确认条件后保留单条事实",
+                })
+            else:
+                capacity_a = _ds_rating_value(bc_fact, ("A", "mA"))
+                if capacity_a is not None and bc_fact.get("unit") == "mA":
+                    capacity_a /= 1000.0
+                if capacity_a is None or capacity_a <= 0:
+                    unknowns.append({
+                        "missing": f"{where}: 手册事实 {bc_fact.get('id')} 的分断能力值/单位不可用",
+                        "how_to_get": "单位为 A 或 mA，值为正数值",
+                    })
+                elif sc[1] <= 0:
+                    unknowns.append({
+                        "missing": f"{where}: short_circuit_current_a 必须为正：{sc}",
+                        "how_to_get": "提供正数或正区间（A）",
+                    })
+                elif sc[0] > capacity_a:
+                    hits.append({
+                        "rule": "R-013", "cls": "FC-P04", "severity": "P0", "channel": "deterministic",
+                        "claim": (
+                            f"保险丝 {device['designator']} 预期短路电流下限 {sc[0]:g}A 超过手册分断能力 "
+                            f"{capacity_a:g}A（手册事实 {bc_fact.get('id')}）"
+                        ),
+                        "impact": "短路电流超过保险丝分断能力，故障时可能无法安全切断或造成爆裂/持续拉弧。",
+                        "verify": "核对该电源的预期短路电流与保险丝分断能力；选择分断能力更高的保险丝。",
+                        "evidence": ev_common + [
+                            _ds_evidence(bc_fact, "fuse.breaking_capacity"),
+                            _param_evidence(params, f"fuses[{position}].short_circuit_current_a", f"预期短路电流区间 {sc}A"),
+                        ],
+                        "unknowns": [],
+                    })
+                elif sc[1] > capacity_a:
+                    hits.append({
+                        "rule": "R-013", "cls": "FC-P04", "severity": "P1", "channel": "inferred",
+                        "claim": (
+                            f"待验证：保险丝 {device['designator']} 预期短路电流区间 [{sc[0]:g},{sc[1]:g}]A "
+                            f"上限超过手册分断能力 {capacity_a:g}A（手册事实 {bc_fact.get('id')}）"
+                        ),
+                        "impact": "最坏短路条件下电流可能超过分断能力；是否发生取决于实际电源阻抗。",
+                        "verify": "按最坏电源阻抗复核预期短路电流，并核对保险丝分断能力。",
+                        "evidence": ev_common + [
+                            _ds_evidence(bc_fact, "fuse.breaking_capacity"),
+                            _param_evidence(params, f"fuses[{position}].short_circuit_current_a", f"预期短路电流区间 {sc}A"),
+                        ],
+                        "unknowns": [],
+                    })
+
+        max_clear = spec.get("max_clear_ms")
+        if max_clear is not None:
+            if isinstance(max_clear, bool) or not isinstance(max_clear, (int, float)) or not math.isfinite(float(max_clear)) or float(max_clear) <= 0:
+                unknowns.append({
+                    "missing": f"{where}: max_clear_ms 无效：{max_clear!r}",
+                    "how_to_get": "提供正的毫秒数值",
+                })
+            elif sc is None:
+                unknowns.append({
+                    "missing": f"{where}: 声明 max_clear_ms 但缺少 short_circuit_current_a，无法比较切断时间",
+                    "how_to_get": "补充预期短路电流区间",
+                })
+            else:
+                mpns = {v for v in (device.get("manufacturer_part"), device.get("device")) if v}
+                trip_facts = lookup_all(facts.get("_datasheet"), mpns, None, "fuse.trip_time")
+                eligible = []
+                for fact in trip_facts:
+                    condition = fact.get("condition") or {}
+                    current = condition.get("current_a") if isinstance(condition, dict) else None
+                    trip = _ds_number(fact, ("ms",))
+                    if (
+                        isinstance(current, (int, float))
+                        and not isinstance(current, bool)
+                        and trip is not None
+                        and float(current) <= sc[0]
+                    ):
+                        eligible.append((float(current), fact, trip))
+                if not eligible:
+                    unknowns.append({
+                        "missing": (
+                            f"{where}: 缺少覆盖声明短路电流下限 {sc[0]:g}A 的 fuse.trip_time 曲线点"
+                            "（曲线点电流需不高于声明短路电流下限才能作为保守上界）"
+                        ),
+                        "how_to_get": "在 datasheet_facts.json 补充 fuse.trip_time 及 condition{current_a}",
+                    })
+                else:
+                    current, trip_fact, trip_ms = max(eligible, key=lambda item: item[2])
+                    if trip_ms > float(max_clear):
+                        hits.append({
+                            "rule": "R-013", "cls": "FC-P04", "severity": "P1", "channel": "inferred",
+                            "claim": (
+                                f"待验证：按手册时间-电流曲线点 {current:g}A 对应切断时间 {trip_ms:g}ms"
+                                f"（取不高于声明短路电流下限的曲线点作为保守上界），超过允许切断时间 {max_clear}ms"
+                                f"（手册事实 {trip_fact.get('id')}）"
+                            ),
+                            "impact": "预期短路电流下保险丝切断时间可能超过允许值，上游器件需承受更长时间应力。",
+                            "verify": "核对时间-电流曲线与实际短路电流；必要时选择更快熔断或更低额定电流的保险丝。",
+                            "evidence": ev_common + [
+                                _ds_evidence(trip_fact, "fuse.trip_time"),
+                                _param_evidence(params, f"fuses[{position}].max_clear_ms", f"最大允许切断时间 {max_clear}ms，短路电流下限 {sc[0]:g}A"),
+                            ],
+                            "unknowns": [],
+                        })
+
+        unknowns.append({
+            "missing": (
+                f"{where}: 保险丝 {device['designator']} 是否位于接口入口的物理走线顺序未验证"
+                "（当前仅核对网表串联拓扑与并联器件）"
+            ),
+            "how_to_get": "结合 PCB 布局/走线核对 入口→保险丝→负载 的物理顺序",
+        })
+    return hits, unknowns
+
+
+def _point_in_rect(x, y, rect):
+    return rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]
+
+
+def _segment_intersects_rect(seg, rect):
+    x1, y1, x2, y2 = seg
+    if _point_in_rect(x1, y1, rect) or _point_in_rect(x2, y2, rect):
+        return True
+    corners = [(rect[0], rect[1]), (rect[2], rect[1]), (rect[2], rect[3]), (rect[0], rect[3])]
+    edges = [(corners[i], corners[(i + 1) % 4]) for i in range(4)]
+
+    def orient(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    def on_segment(a, b, c):
+        return (
+            min(a[0], b[0]) - 1e-9 <= c[0] <= max(a[0], b[0]) + 1e-9
+            and min(a[1], b[1]) - 1e-9 <= c[1] <= max(a[1], b[1]) + 1e-9
+        )
+
+    def intersects(a, b, c, d):
+        o1, o2 = orient(a, b, c), orient(a, b, d)
+        o3, o4 = orient(c, d, a), orient(c, d, b)
+        if ((o1 > 1e-12 and o2 < -1e-12) or (o1 < -1e-12 and o2 > 1e-12)) and (
+            (o3 > 1e-12 and o4 < -1e-12) or (o3 < -1e-12 and o4 > 1e-12)
+        ):
+            return True
+        if abs(o1) <= 1e-9 and on_segment(a, b, c):
+            return True
+        if abs(o2) <= 1e-9 and on_segment(a, b, d):
+            return True
+        if abs(o3) <= 1e-9 and on_segment(c, d, a):
+            return True
+        if abs(o4) <= 1e-9 and on_segment(c, d, b):
+            return True
+        return False
+
+    for a, b in edges:
+        if intersects((x1, y1), (x2, y2), a, b):
+            return True
+    return False
+
+
+def _point_in_polygon(x, y, polygon):
+    inside = False
+    count = len(polygon)
+    j = count - 1
+    for i in range(count):
+        xi, yi = polygon[i]
+        xj, yj = polygon[j]
+        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi + 1e-15) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _polygon_intersects_rect(polygon, rect):
+    if not polygon:
+        return False
+    for x, y in polygon:
+        if _point_in_rect(x, y, rect):
+            return True
+    corners = [(rect[0], rect[1]), (rect[2], rect[1]), (rect[2], rect[3]), (rect[0], rect[3])]
+    for cx, cy in corners:
+        if _point_in_polygon(cx, cy, polygon):
+            return True
+    count = len(polygon)
+    for i in range(count):
+        nxt = (i + 1) % count
+        seg = (polygon[i][0], polygon[i][1], polygon[nxt][0], polygon[nxt][1])
+        if _segment_intersects_rect(seg, rect):
+            return True
+    return False
+
+
+_KEEPOUT_FORBID = ("tracks", "vias", "pours", "components")
+
+
+def rule_keepout_clearance(facts, params=None):
+    """R-017: declared keepout rectangles vs copper/vias/pours/components."""
+    geo_params = (params or {}).get("geometry") or {}
+    keepouts = geo_params.get("keepouts")
+    hits, unknowns = [], []
+    if keepouts is None:
+        return hits, unknowns
+    if not isinstance(keepouts, list):
+        return hits, [{
+            "missing": "params.geometry.keepouts 必须是数组",
+            "how_to_get": "改为禁布区数组，每条含 component 或 bbox_mm",
+        }]
+    geometry = facts.get("geometry") or {}
+    pads_by_designator = geometry.get("pads") or {}
+    tracks = geometry.get("tracks") or []
+    vias = geometry.get("vias") or []
+    pours = geometry.get("pours") or []
+    for position, spec in enumerate(keepouts):
+        where = f"geometry.keepouts[{position}]"
+        if not isinstance(spec, dict):
+            unknowns.append({
+                "missing": f"{where} 必须是对象",
+                "how_to_get": "按 {name, component 或 bbox_mm, margin_mm, layers, forbid} 填写",
+            })
+            continue
+        name = spec.get("name") or where
+        source_comp = spec.get("component")
+        rect = None
+        if spec.get("bbox_mm") is not None:
+            bbox = spec.get("bbox_mm")
+            if (
+                isinstance(bbox, (list, tuple))
+                and len(bbox) == 4
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in bbox)
+            ):
+                xs = sorted([float(bbox[0]), float(bbox[2])])
+                ys = sorted([float(bbox[1]), float(bbox[3])])
+                if xs[1] > xs[0] and ys[1] > ys[0]:
+                    rect = [xs[0], ys[0], xs[1], ys[1]]
+            if rect is None:
+                unknowns.append({
+                    "missing": f"{where}: bbox_mm 无效：{bbox!r}",
+                    "how_to_get": "提供 [x_min,y_min,x_max,y_max] 毫米坐标（板坐标）",
+                })
+                continue
+        elif isinstance(source_comp, str) and source_comp:
+            comp_pads = pads_by_designator.get(source_comp) or {}
+            if not comp_pads:
+                unknowns.append({
+                    "missing": f"{where}: 缺少器件 {source_comp} 的焊盘几何，无法确定禁布区",
+                    "how_to_get": "确认封装焊盘可解析，或直接提供 bbox_mm",
+                })
+                continue
+            points = []
+            for pad in comp_pads.values():
+                px = float(pad.get("x_mm", 0))
+                py = float(pad.get("y_mm", 0))
+                half_w = float(pad.get("width_mm") or 0) / 2.0
+                half_h = float(pad.get("height_mm") or 0) / 2.0
+                points.append((px - half_w, py - half_h))
+                points.append((px + half_w, py + half_h))
+            rect = [
+                min(p[0] for p in points), min(p[1] for p in points),
+                max(p[0] for p in points), max(p[1] for p in points),
+            ]
+        else:
+            unknowns.append({
+                "missing": f"{where}: 需要 component 或 bbox_mm 定义禁布区",
+                "how_to_get": "指定源器件位号或 [x_min,y_min,x_max,y_max] 毫米区域",
+            })
+            continue
+        margin_raw = spec.get("margin_mm")
+        margin = 0.0
+        if margin_raw is not None:
+            if isinstance(margin_raw, bool) or not isinstance(margin_raw, (int, float)) or float(margin_raw) < 0:
+                unknowns.append({
+                    "missing": f"{where}: margin_mm 无效：{margin_raw!r}",
+                    "how_to_get": "提供非负毫米外扩值",
+                })
+                continue
+            margin = float(margin_raw)
+        rect = [rect[0] - margin, rect[1] - margin, rect[2] + margin, rect[3] + margin]
+        layers = spec.get("layers")
+        if layers is not None:
+            if (
+                not isinstance(layers, list)
+                or not layers
+                or not all(isinstance(v, int) and not isinstance(v, bool) for v in layers)
+            ):
+                unknowns.append({
+                    "missing": f"{where}: layers 必须是非空整数层号数组（如 [1,2]）",
+                    "how_to_get": "提供要检查的层号",
+                })
+                continue
+            layer_set = set(layers)
+        else:
+            layer_set = None
+        forbid_raw = spec.get("forbid")
+        if forbid_raw is None:
+            forbid = set(_KEEPOUT_FORBID)
+        elif isinstance(forbid_raw, list) and forbid_raw and all(isinstance(v, str) for v in forbid_raw):
+            bad = sorted(set(forbid_raw) - set(_KEEPOUT_FORBID))
+            if bad:
+                unknowns.append({
+                    "missing": f"{where}: forbid 含未知类别 {bad}",
+                    "how_to_get": f"仅支持 {list(_KEEPOUT_FORBID)}",
+                })
+                continue
+            forbid = set(forbid_raw)
+        else:
+            unknowns.append({
+                "missing": f"{where}: forbid 必须是类别数组",
+                "how_to_get": f"从 {list(_KEEPOUT_FORBID)} 中选择",
+            })
+            continue
+        exempt_components = set()
+        if isinstance(source_comp, str) and source_comp:
+            exempt_components.add(source_comp)
+        for item in (spec.get("exempt_components") or []):
+            if isinstance(item, str):
+                exempt_components.add(item)
+        exempt_nets = {n for n in (spec.get("exempt_nets") or []) if isinstance(n, str)}
+        if forbid & {"tracks", "vias", "pours"} and not tracks and not vias and not pours:
+            unknowns.append({
+                "missing": f"{where}: 工程未解析到走线/过孔/覆铜几何（可能为未布线板或几何抽取为空），无法核对净空",
+                "how_to_get": "确认 PCB 已布线并重新运行 facts 检查 geometry.json",
+            })
+            continue
+        if "pours" in forbid:
+            unparsed = [p for p in pours if not p.get("polygons")]
+            if unparsed:
+                unknowns.append({
+                    "missing": f"{where}: 有 {len(unparsed)} 条覆铜记录缺少可解析边界几何，净空核对不完整",
+                    "how_to_get": "核对这些 POUR 记录的路径格式，或人工检查其与禁布区关系",
+                })
+                continue
+
+        conflicts = []
+
+        def layer_ok(layer):
+            return layer_set is None or layer in layer_set
+
+        if "tracks" in forbid:
+            for track in tracks:
+                if not layer_ok(track.get("layer")):
+                    continue
+                if track.get("net") in exempt_nets:
+                    continue
+                half = float(track.get("width_mm") or 0) / 2.0
+                expanded = [rect[0] - half, rect[1] - half, rect[2] + half, rect[3] + half]
+                if _segment_intersects_rect(
+                    (float(track["x1_mm"]), float(track["y1_mm"]), float(track["x2_mm"]), float(track["y2_mm"])),
+                    expanded,
+                ):
+                    conflicts.append({
+                        "type": "track", "net": track.get("net"), "layer": track.get("layer"),
+                        "x1": track["x1_mm"], "y1": track["y1_mm"],
+                        "x2": track["x2_mm"], "y2": track["y2_mm"], "width": track.get("width_mm"),
+                    })
+        if "vias" in forbid:
+            for via in vias:
+                if via.get("net") in exempt_nets:
+                    continue
+                radius = float(via.get("diameter_mm") or via.get("hole_mm") or 0) / 2.0
+                expanded = [rect[0] - radius, rect[1] - radius, rect[2] + radius, rect[3] + radius]
+                if _point_in_rect(float(via["x_mm"]), float(via["y_mm"]), expanded):
+                    conflicts.append({
+                        "type": "via", "net": via.get("net"), "x": via["x_mm"], "y": via["y_mm"],
+                        "diameter": via.get("diameter_mm"), "hole": via.get("hole_mm"),
+                    })
+        if "pours" in forbid:
+            for pour in pours:
+                if not layer_ok(pour.get("layer")):
+                    continue
+                if pour.get("net") in exempt_nets:
+                    continue
+                if any(_polygon_intersects_rect(poly, rect) for poly in (pour.get("polygons") or [])):
+                    conflicts.append({
+                        "type": "pour", "net": pour.get("net"),
+                        "layer": pour.get("layer"), "name": pour.get("name"),
+                    })
+        if "components" in forbid:
+            for designator in sorted(pads_by_designator):
+                if designator in exempt_components:
+                    continue
+                hit_pads = []
+                for pad_num, pad in sorted((pads_by_designator[designator] or {}).items()):
+                    if pad.get("net") in exempt_nets:
+                        continue
+                    if layer_set is not None and pad.get("layer") is not None and pad.get("layer") not in layer_set:
+                        continue
+                    px = float(pad.get("x_mm", 0))
+                    py = float(pad.get("y_mm", 0))
+                    half_w = float(pad.get("width_mm") or 0) / 2.0
+                    half_h = float(pad.get("height_mm") or 0) / 2.0
+                    pad_rect = [px - half_w, py - half_h, px + half_w, py + half_h]
+                    overlap = not (
+                        pad_rect[2] < rect[0] or pad_rect[0] > rect[2]
+                        or pad_rect[3] < rect[1] or pad_rect[1] > rect[3]
+                    )
+                    if overlap:
+                        hit_pads.append({
+                            "pad": pad_num, "net": pad.get("net"), "x": pad.get("x_mm"),
+                            "y": pad.get("y_mm"), "layer": pad.get("layer"),
+                        })
+                if hit_pads:
+                    conflicts.append({"type": "component", "designator": designator, "pads": hit_pads})
+
+        if not conflicts:
+            continue
+        parts = []
+        for conflict in conflicts[:8]:
+            if conflict["type"] == "track":
+                parts.append(
+                    f"走线 {conflict['net']} L{conflict['layer']} "
+                    f"({conflict['x1']},{conflict['y1']})→({conflict['x2']},{conflict['y2']})"
+                )
+            elif conflict["type"] == "via":
+                parts.append(f"过孔 {conflict['net']} ({conflict['x']},{conflict['y']})")
+            elif conflict["type"] == "pour":
+                parts.append(f"覆铜 {conflict['name'] or conflict['net']} L{conflict['layer']}")
+            else:
+                parts.append(f"器件 {conflict['designator']}（{len(conflict['pads'])} 个焊盘）")
+        if len(conflicts) > 8:
+            parts.append(f"…等共 {len(conflicts)} 项")
+        evidence = [_param_evidence(
+            params,
+            f"{where}",
+            (
+                f"{name} 区域 bbox=[{rect[0]:g},{rect[1]:g},{rect[2]:g},{rect[3]:g}]mm margin={margin:g}mm "
+                f"forbid={sorted(forbid)} layers={layers if layers else '全部'} 冲突 {len(conflicts)} 处"
+            ),
+        )]
+        for conflict in conflicts[:10]:
+            if conflict["type"] == "track":
+                evidence.append({
+                    "source": _source(facts),
+                    "locator": (
+                        f"走线 net={conflict['net']} layer={conflict['layer']} "
+                        f"({conflict['x1']},{conflict['y1']})→({conflict['x2']},{conflict['y2']})mm width={conflict['width']}mm"
+                    ),
+                    "excerpt": f"LINE net={conflict['net']} layer={conflict['layer']} width={conflict['width']}mm",
+                })
+            elif conflict["type"] == "via":
+                evidence.append({
+                    "source": _source(facts),
+                    "locator": (
+                        f"过孔 net={conflict['net']} ({conflict['x']},{conflict['y']})mm "
+                        f"diameter={conflict['diameter']}mm"
+                    ),
+                    "excerpt": f"VIA net={conflict['net']} diameter={conflict['diameter']}mm hole={conflict['hole']}mm",
+                })
+            elif conflict["type"] == "pour":
+                evidence.append({
+                    "source": _source(facts),
+                    "locator": f"覆铜 {conflict['name']} net={conflict['net']} layer={conflict['layer']}",
+                    "excerpt": f"POUR net={conflict['net']} layer={conflict['layer']} intersects keepout bbox",
+                })
+            else:
+                pads_txt = "; ".join(
+                    f"pad {p['pad']} net={p['net']} ({p['x']},{p['y']})mm" for p in conflict["pads"][:4]
+                )
+                evidence.append({
+                    "source": _source(facts),
+                    "locator": f"器件 {conflict['designator']} 焊盘与区域相交：{pads_txt}",
+                    "excerpt": f"component {conflict['designator']} pads intersect keepout (axial bbox approximation)",
+                })
+        hits.append({
+            "rule": "R-017", "cls": "FC-G03", "severity": "P1", "channel": "deterministic",
+            "claim": (
+                f"禁布区 {name}（bbox [{rect[0]:g},{rect[1]:g},{rect[2]:g},{rect[3]:g}]mm，外扩 {margin:g}mm）"
+                f"内发现 {len(conflicts)} 处禁止对象：{'；'.join(parts)}（按焊盘/禁布区轴向包围盒与走线中心线近似）"
+            ),
+            "impact": "禁布区内存在走线/过孔/覆铜/其他器件，可能引入寄生耦合、参考面不连续或影响天线/晶振性能。",
+            "verify": "核对该区域走线、过孔、覆铜与器件布局；清除禁止对象或按设计规范调整禁布区定义。",
+            "evidence": evidence,
+            "unknowns": [],
         })
     return hits, unknowns
 

@@ -132,6 +132,12 @@
 - 示例：`examples/constraints.example.json`、`examples/datasheet_facts.example.json`（均为演示数值）。
 - 测试 99 → 153（`tests/test_p1_rules.py` 54 个）；公开案例预期与发布包同步 v0.8.0；P2（R-013/R-017）待做。
 
+## D-023 v0.9.0 P2 工程约束实现（2026-12-17）
+- 新增 R-013 保险丝：params `fuses`；检查输入/输出同网或未跨接（P1）、并联旁路器件（P1）、额定电压低于声明电路电压（P0）、预期短路电流超分断能力（下限超 P0 / 区间跨上限 P1 inferred）、时间-电流曲线点（电流 ≤ 声明短路电流下限取最慢）vs `max_clear_ms`（P1 inferred）；缺电路电压/短路电流/手册事实/覆盖曲线点 → 未知项；物理入口顺序记未知项。
+- 新增 R-017 禁布区净空：params `geometry.keepouts`（`component` 焊盘包围盒或 `bbox_mm`、`margin_mm`、`layers`、`forbid`、`exempt_components`、`exempt_nets`）；检查走线中心线+线宽、过孔外径、覆铜 POUR 边界多边形、其他器件焊盘包围盒相交；缺几何/覆铜边界无法解析/非法参数 → 未知项。
+- `geometry.parse_pour_path` 支持 `["R",x,y,w,h...]` 矩形与 `[x,y,"L",...]` 多边形，遇不支持命令返回 None 以触发未知项；`facts` 的 geometry.json 增加 `pours[].polygons`。
+- 示例 `constraints.example.json` 增加 `fuses` 与 `geometry.keepouts`，`datasheet_facts.example.json` 增加 `fuse.*`；测试 153 → 186（`tests/test_p2_rules.py` 33 个）；公开案例与文档同步 v0.9.0；发布包 `dist/beyond-drc-0.9.0.zip`。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

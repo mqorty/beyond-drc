@@ -10,8 +10,8 @@
     "unknowns": 4
   },
   "coverage": {
-    "rules_total": 15,
-    "rules_executed": 15,
+    "rules_total": 17,
+    "rules_executed": 17,
     "rules_with_findings": 3,
     "rules_with_unknowns": 3,
     "components": 42,
@@ -79,6 +79,11 @@
       "unknowns": 0
     },
     {
+      "rule": "R-013",
+      "findings": 0,
+      "unknowns": 0
+    },
+    {
       "rule": "R-014",
       "findings": 0,
       "unknowns": 0
@@ -90,6 +95,11 @@
     },
     {
       "rule": "R-016",
+      "findings": 0,
+      "unknowns": 0
+    },
+    {
+      "rule": "R-017",
       "findings": 0,
       "unknowns": 0
     }

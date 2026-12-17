@@ -49,7 +49,7 @@ severity 由规则定义，不由模型调整。
 {
   "meta": {
     "skill": "beyond-drc",
-    "skill_version": "0.8.0",
+    "skill_version": "0.9.0",
     "generated_at": "2026-12-16T16:20:00+08:00",
     "command": "python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --out out/review",
     "input": {"path": "tests/fixtures/AD5941-EIS", "hashes": {"pcb/PCB1.epcb2": "<sha256>"}},

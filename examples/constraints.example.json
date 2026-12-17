@@ -2,37 +2,100 @@
   "schema_version": 2,
   "_note": "示例文件：所有数值均为虚构演示，不代表任何真实器件或电路。实际使用时只保留你确认过的字段。",
   "pullups": [
-    {"net": "CS#", "rail": "IOVDD", "min_ohm": 1000, "max_ohm": 10000}
+    {
+      "net": "CS#",
+      "rail": "IOVDD",
+      "min_ohm": 1000,
+      "max_ohm": 10000
+    }
   ],
   "rails": {
-    "3V3": {"voltage_v": [3.135, 3.465]},
-    "1V8": {"voltage_v": [1.71, 1.89]}
+    "3V3": {
+      "voltage_v": [
+        3.135,
+        3.465
+      ]
+    },
+    "1V8": {
+      "voltage_v": [
+        1.71,
+        1.89
+      ]
+    }
   },
   "states": {
-    "startup": {"3V3": "on", "1V8": "off"},
-    "normal": {"3V3": "on", "1V8": "on"}
+    "startup": {
+      "3V3": "on",
+      "1V8": "off"
+    },
+    "normal": {
+      "3V3": "on",
+      "1V8": "on"
+    }
   },
   "signals": {
-    "SIG_3V3": {"high_v": [3.0, 3.465], "active_states": ["normal"]}
+    "SIG_3V3": {
+      "high_v": [
+        3.0,
+        3.465
+      ],
+      "active_states": [
+        "normal"
+      ]
+    }
   },
   "roles": {
-    "U1": {"supply_pin": "8"},
-    "D1": {"role": "diode", "anode": "1", "cathode": "2"},
-    "Q1": {"role": "mos", "channel": "nmos", "source": "2", "drain": "3"},
-    "C1": {"role": "decoupling", "target": "U2.8"},
-    "U9": {"role": "thermal_pad", "pad": "9", "min_vias": 4, "min_hole_mm": 0.3, "net": "GND"}
+    "U1": {
+      "supply_pin": "8"
+    },
+    "D1": {
+      "role": "diode",
+      "anode": "1",
+      "cathode": "2"
+    },
+    "Q1": {
+      "role": "mos",
+      "channel": "nmos",
+      "source": "2",
+      "drain": "3"
+    },
+    "C1": {
+      "role": "decoupling",
+      "target": "U2.8"
+    },
+    "U9": {
+      "role": "thermal_pad",
+      "pad": "9",
+      "min_vias": 4,
+      "min_hole_mm": 0.3,
+      "net": "GND"
+    }
   },
   "injection_checks": [
     {
       "net": "SIG_3V3",
       "victim": "U2.PA1",
-      "off_voltage_v": [0.0, 0.3],
-      "driver_voltage_v": [3.0, 3.465],
-      "total_resistance_ohm": [100, 120]
+      "off_voltage_v": [
+        0.0,
+        0.3
+      ],
+      "driver_voltage_v": [
+        3.0,
+        3.465
+      ],
+      "total_resistance_ohm": [
+        100,
+        120
+      ]
     }
   ],
   "interlocks": [
-    {"pg": "U3.PG", "en": "U4.EN", "pg_active_level": "high", "en_active_level": "high"}
+    {
+      "pg": "U3.PG",
+      "en": "U4.EN",
+      "pg_active_level": "high",
+      "en_active_level": "high"
+    }
   ],
   "rc_models": [
     {
@@ -40,8 +103,14 @@
       "target": "U1.NRST",
       "resistor": "R2",
       "capacitor": "C1",
-      "vstep_v": [3.135, 3.465],
-      "vth_v": [0.5, 1.2],
+      "vstep_v": [
+        3.135,
+        3.465
+      ],
+      "vth_v": [
+        0.5,
+        1.2
+      ],
       "r_tolerance": 0.01,
       "c_tolerance": 0.1,
       "min_release_ms": 1.0
@@ -58,23 +127,77 @@
       "allow_transient_v": 12
     }
   ],
+  "fuses": [
+    {
+      "name": "VBUS 输入保险丝",
+      "device": "F1",
+      "input": "J1.VBUS",
+      "output": "U2.VBUS",
+      "circuit_voltage_v": [
+        4.75,
+        5.25
+      ],
+      "short_circuit_current_a": 10,
+      "max_clear_ms": 5
+    }
+  ],
   "timing": {
-    "3V3.valid_ms": [1, 2],
-    "1V8.valid_ms": [4, 6]
+    "3V3.valid_ms": [
+      1,
+      2
+    ],
+    "1V8.valid_ms": [
+      4,
+      6
+    ]
   },
   "sequence_requirements": [
-    {"first": "3V3", "second": "1V8", "min_delay_ms": 1.5}
+    {
+      "first": "3V3",
+      "second": "1V8",
+      "min_delay_ms": 1.5
+    }
   ],
   "power_budget": {
     "3V3": {
       "source": "U3",
-      "loads_ma": {"U1": [50, 100], "U2": [20, 60]},
+      "loads_ma": {
+        "U1": [
+          50,
+          100
+        ],
+        "U2": [
+          20,
+          60
+        ]
+      },
       "reserve_ratio": 0.2,
       "complete": true
     }
   },
   "geometry": {
     "decap_max_mm": 2.0,
-    "thermal_via_min": 4
+    "thermal_via_min": 4,
+    "keepouts": [
+      {
+        "name": "晶振 X1 禁布区",
+        "component": "X1",
+        "margin_mm": 0.5,
+        "layers": [
+          1,
+          2
+        ],
+        "forbid": [
+          "tracks",
+          "vias",
+          "pours",
+          "components"
+        ],
+        "exempt_components": [
+          "X1"
+        ],
+        "exempt_nets": []
+      }
+    ]
   }
 }
