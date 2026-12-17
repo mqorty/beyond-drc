@@ -138,6 +138,14 @@
 - `geometry.parse_pour_path` 支持 `["R",x,y,w,h...]` 矩形与 `[x,y,"L",...]` 多边形，遇不支持命令返回 None 以触发未知项；`facts` 的 geometry.json 增加 `pours[].polygons`。
 - 示例 `constraints.example.json` 增加 `fuses` 与 `geometry.keepouts`，`datasheet_facts.example.json` 增加 `fuse.*`；测试 153 → 186（`tests/test_p2_rules.py` 33 个）；公开案例与文档同步 v0.9.0；发布包 `dist/beyond-drc-0.9.0.zip`。
 
+## D-024 v0.10.0 铜连通图与 POURED 覆铜布尔增强（2026-12-17）
+- 几何层：`geometry.py` 解析 POURED 填充（按 `["POURED", pourId]` 关联 POUR；坐标单位经实测为 0.01 inch=0.254mm；`L`/`ARC` 命令按 ≤15° 弦采样；`fill:false` 描边片段保留宽度）；焊盘增加 `layers`/`through`/`pin`；修正底面器件坐标变换：经 lceda-pro 4.1.128 对 ADS1220 L4/L5/L6 与 AD5941 C1 实测，焊盘位置为 `component + R(angle)·local`，底面不再额外镜像（修复前 ADS1220 AGND/DGND/PGND 电感焊盘被误判孤立）。
+- 新增 `bdrc.copper`：同网同层焊盘/走线（胶囊）/过孔（圆）/POURED 填充（外环+孔洞奇偶）/描边（带宽度折线）接触建边，通孔焊盘与 NORMAL 过孔跨层，Union-Find 求连通组；代表点最短路用于入口顺序近似；不可解析覆铜、非 NORMAL 过孔、缺焊盘几何使对应网络记未知项而不是误报开路/连通。
+- 新增 R-018（FC-I08）同网络焊盘铜层未连通（P1，仅需工程几何）：AD5941 fixture 检出 DVDD 分成 5 个连通组（FB1.1 等）；ADS1220 上 3 个含无封装 LED 的网络转未知项，其余全部连通（无 false positive）。
+- R-017 改为优先使用 POURED 填充 + 孔洞奇偶判定（孔洞内 keepout 不误报），描边连接条按线宽检查；无 POURED 的旧几何退回边界多边形。
+- R-012/R-013 在有铜几何时检查入口/保护器件/被保护端铜层连通，并用最短路近似判断 TVS 是否位于入口侧/保险丝路径连通；含覆铜或距离接近时仍记未知项。
+- 新增 `tests/test_copper.py`（32 个测试），测试 186 → 218；公开案例预期/报告样例、README/SKILL/references/docs 同步 v0.10.0。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

@@ -14,7 +14,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
 
-## 已实现规则（v0.9.0）
+## 已实现规则（v0.10.0）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -23,7 +23,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 | R-003 | FC-I07 | 信号网络成员仅含连接器位号与 IC 位号、无其他位号；按连接器聚合，不判定器件类型或保护效果 | deterministic | INFO |
 | R-004 | FC-I04 | 声明的上拉网络缺少通向声明电源轨的电阻支路，或并联等效阻值超出声明范围 | deterministic | P1 / P2 |
 
-### 工程约束规则（v0.9 P0 + P1 + P2；需 `--params` 设计意图文件与/或 `--datasheet` 手册事实文件）
+### 工程约束与铜连通规则（v0.10；约束规则需 `--params` 设计意图文件与/或 `--datasheet` 手册事实文件，R-018 仅需工程几何）
 
 | 规则 | 失效类 | 检查内容 | 输入 | 严重度/通道 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -39,11 +39,12 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 | R-014 | FC-P01 | 电源轨负载最大合计超出额定输出或降额后余量 | params `power_budget` + datasheet `regulator.output_current_max` | P0 超额定 / P1 超降额余量 |
 | R-015 | FC-G01 | 去耦电容焊盘中心到目标引脚焊盘中心距超过声明阈值 | params `geometry.decap_max_mm` + `roles` + 离线 geometry facts | P1 deterministic（中心距近似） |
 | R-016 | FC-G02 | 散热焊盘区域（轴向包围盒）内同网络、满足孔径的过孔数少于声明要求 | params `roles` thermal_pad + `geometry.thermal_via_min` + 离线 geometry facts | P1 deterministic（层跨度记为未知项） |
-| R-017 | FC-G03 | 禁布区（源器件焊盘包围盒或 `bbox_mm`，可外扩 `margin_mm`）内存在被禁止的走线/过孔/覆铜/其他器件 | params `geometry.keepouts` + 离线几何（走线/过孔/覆铜多边形/焊盘） | P1 deterministic（轴向包围盒/中心线近似） |
+| R-017 | FC-G03 | 禁布区（源器件焊盘包围盒或 `bbox_mm`，可外扩 `margin_mm`）内存在被禁止的走线/过孔/覆铜/其他器件（覆铜用 POURED 填充多边形 + 孔洞奇偶判定） | params `geometry.keepouts` + 离线几何（走线/过孔/覆铜填充/焊盘） | P1 deterministic（轴向包围盒/中心线近似） |
+| R-018 | FC-I08 | 同一网络的焊盘在铜层连通图中分成多个连通组（开路/断线/仅鼠线连接） | 工程几何（焊盘/走线/过孔/POURED 填充） | P1 deterministic；缺几何/覆铜不可解析记未知项 |
 
 `--datasheet` 读入逐条可溯源的 `datasheet_facts.json`（`id/mpn/pin/property/value/unit/condition/source{file,sha256,revision,page,quote}`）；缺事实、事实冲突、单位不符、参数缺失时一律输出未知项，不做无参数猜测。未提供对应 params 段时，新规则不适用（不产生发现与未知项）。
 
-明确边界：R-008 只按声明的二极管/体二极管方向建模，未建模栅极/内部开关；R-011 为理想阶跃一阶 RC 估算，不是实测波形；R-012 只核对同网络选型约束，未验证入口→TVS→victim 的走线顺序（记未知项）；R-013 只核对网表串联拓扑/并联器件与手册额定，物理入口顺序记未知项；R-015/R-016/R-017 使用焊盘中心距、轴向包围盒与走线中心线近似，未做焊盘旋转轮廓布尔或铜连通；覆铜用 POUR 边界多边形近似，无法解析的覆铜边界记未知项。对已声明电压/时序/预算/手册参数的判定不等于仿真或实测。
+明确边界：R-008 只按声明的二极管/体二极管方向建模，未建模栅极/内部开关；R-011 为理想阶跃一阶 RC 估算，不是实测波形；R-012/R-013 在提供铜几何时用铜连通图检查入口/保护器件/被保护端是否连通，并用代表性点最短路近似判断先后顺序（含覆铜或距离接近时仍记未知项）；R-015/R-016/R-017 使用焊盘中心距/轴向包围盒/走线中心线与 POURED 填充多边形（含孔洞）近似，未做焊盘旋转轮廓布尔或任意曲线覆铜；无法解析的覆铜填充或未知层跨度过孔会让对应网络记为未知项而不下结论。对已声明电压/时序/预算/手册参数的判定不等于仿真或实测。
 
 ## 安装与要求
 
@@ -112,15 +113,16 @@ python scripts/beyond_drc.py review <工程> --params intent.json --datasheet da
 
 ### 在 AD5941-EIS 上的结果
 
-`tests/fixtures/AD5941-EIS` 为 42 元件、36 网络的真实工程。默认 `review` 输出：
+`tests/fixtures/AD5941-EIS` 为 42 元件、36 网络的真实工程。默认 `review` 输出（v0.10）：
 
-- 结论 `review_required`：P1 0 / P2 1 / INFO 2，发现 3 项，未知项 5 项。
-- F-001（P2，R-002，inferred）：`U2.CT`（TPS3808G33DBVR 的延时配置脚）所在焊盘未连接任何网络，需查手册确认悬空默认行为。
-- F-002 / F-003（INFO，R-003）：`J1` 的 3 个引脚（CE/RE/WE）与 `J2` 的 3 个引脚（GPIO0/GPIO1/GPIO2）分别与 `U1` 引脚同网络直连，且这些网络内没有其他器件；`J2.7`（RESET#）因网络上有 R13、C19 不在其列。
+- 结论 `review_required`：P1 1 / P2 1 / INFO 2，发现 4 项，未知项 5 项。
+- F-001（P1，R-018，deterministic）：`DVDD` 网络在铜层分成 5 个连通组（`FB1.1` 孤立、`C6.2/J2.1`、`C7.2/U1.6`、`R3.2/U2.3`、`C1.2/U2.5/U2.6/U3.1`），提示该导出状态下网表同网焊盘未在铜层连成一体。
+- F-002（P2，R-002，inferred）：`U2.CT`（TPS3808G33DBVR 的延时配置脚）所在焊盘未连接任何网络，需查手册确认悬空默认行为。
+- F-003 / F-004（INFO，R-003）：`J1` 的 3 个引脚（CE/RE/WE）与 `J2` 的 3 个引脚（GPIO0/GPIO1/GPIO2）分别与 `U1` 引脚同网络直连，且这些网络内没有其他器件；`J2.7`（RESET#）因网络上有 R13、C19 不在其列。
 - R-001 命中 0：AVDD、DVDD、IOVDD、AVDD_REG、DVDD_REG_1V8 等供电轨均有对地电容；容值是否满足手册要求记为未知项。
 - R-004 无输入：未提供 `pullups` 参数，记一条未知项。
 
-带 `examples/intent.example.json`（声明 CS#、RESET# 需上拉至 IOVDD，1000–10000Ω）时：R-004 两条支路（R12、R13 各 10kΩ）均在范围内，无新增发现，未知项 4 项，结论仍为 `review_required`。若再声明一个网表中没有上拉支路的网络（如 `MISO`→`IOVDD`），R-004 输出一条 P1 发现。
+带 `examples/intent.example.json`（声明 CS#、RESET# 需上拉至 IOVDD，1000–10000Ω）时：R-004 两条支路（R12、R13 各 10kΩ）均在范围内，无新增发现，未知项 4 项，结论仍为 `review_required`。若再声明一个网表中没有上拉支路的网络（如 `MISO`→`IOVDD`），R-004 输出一条 P1 发现（公开案例合计 5 条发现：R-018 DVDD 开路、R-004 MISO 缺上拉、R-002 CT 孤立、R-003×2）。
 
 报告全文由命令复现，`report.json` 内记录输入文件 sha256、版本与执行命令。
 
@@ -133,7 +135,7 @@ python examples/public-case/reproduce.py
 ```
 
 - `examples/agent-walkthrough.md`：Agent 交互实录（用户提问 → 工具调用 → 汇报 / 拒绝越界判断）。
-- `examples/intent.example.json`：最小 `--params` 示例；`examples/constraints.example.json` 与 `examples/datasheet_facts.example.json` 展示 v0.8 全部字段格式（数值均为虚构演示）。
+- `examples/intent.example.json`：最小 `--params` 示例；`examples/constraints.example.json` 与 `examples/datasheet_facts.example.json` 展示 v0.10 全部字段格式（数值均为虚构演示）。
 
 `--drc` 实测（lceda-pro 4.1.128）：该 fixture 的 PCB 有 120 条违规（`Safe Spacing` 等）、原理图 0 error / 5 warn，`all_green=false`；因此它只作解析与规则 fixture，**不作 DRC 全绿基线**。DRC 全绿的板见 `docs/validation-boards.md`（f103c8t6、ADS1220 模块、OPA365 前端）。
 
@@ -157,7 +159,7 @@ python examples/public-case/reproduce.py
 ## 发布包
 
 ```bash
-python tools/build_release.py   # 生成 dist/beyond-drc-0.9.0.zip（确定性压缩，输出 sha256）
+python tools/build_release.py   # 生成 dist/beyond-drc-0.10.0.zip（确定性压缩，输出 sha256）
 ```
 
 发布包采用白名单：只含 `SKILL.md`、`README.md`、`LICENSE`、`scripts/`、`references/`、`examples/`（其中 `examples/public-case/AD5941-EIS` 为随案例打包的公开 fixture，保证解压后可运行 `reproduce.py`）；`tools/`、`tests/`、`docs/`、`out/` 不入包。重复构建字节一致。
@@ -168,7 +170,7 @@ python tools/build_release.py   # 生成 dist/beyond-drc-0.9.0.zip（确定性�
 python -m unittest discover -s tests -v
 ```
 
-186 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、Value 来源与多页冲突、空焊盘号过滤、缺失/非法/孤儿 `PAD_NET` 记账、多非空 PCB 拒绝、`extra_pads` 区分）、拓扑与工程约束规则的正例与负例、电阻/电容值解析与并联等效计算、参数 schema 校验与报错、`--out` 只读目录限制、DRC 完整性判定（缺页/失败/异常结构不能全绿）、报告一致性与确定性、CLI 错误路径、发布包白名单与确定性、R-005/006/009/014/015 正负例与未知项、R-007/008/010/011/012/016 正负例/边界/未知项（钳位注入、有向反灌路径、互锁拓扑、RC 估算、TVS 匹配、散热过孔计数）、CAP 值解析、手册事实加载/冲突/非法、离线几何焊盘抽取；R-013 保险丝（串联/旁路/VR/分断/曲线）与 R-017 禁布区（走线/过孔/覆铜/器件/层过滤/豁免/缺几何）正负例与未知项、覆铜路径解析。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+218 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、Value 来源与多页冲突、空焊盘号过滤、缺失/非法/孤儿 `PAD_NET` 记账、多非空 PCB 拒绝、`extra_pads` 区分）、拓扑与工程约束规则的正例与负例、电阻/电容值解析与并联等效计算、参数 schema 校验与报错、`--out` 只读目录限制、DRC 完整性判定（缺页/失败/异常结构不能全绿）、报告一致性与确定性、CLI 错误路径、发布包白名单与确定性、R-005/006/009/014/015 正负例与未知项、R-007/008/010/011/012/016 正负例/边界/未知项（钳位注入、有向反灌路径、互锁拓扑、RC 估算、TVS 匹配、散热过孔计数）、CAP 值解析、手册事实加载/冲突/非法、离线几何焊盘抽取；R-013 保险丝（串联/旁路/VR/分断/曲线）与 R-017 禁布区（走线/过孔/覆铜/器件/层过滤/豁免/缺几何）正负例与未知项、覆铜/描边路径与 ARC 解析；铜连通图（走线/过孔跨层/通孔焊盘/覆铜填充与孔洞/描边、未知类型与缺几何降级、最短路）与 R-018 开路规则、R-012/R-013 铜层顺序检查、底面器件坐标变换校准。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -196,9 +198,10 @@ beyond-drc/
 │   └── bdrc/
 │       ├── records.py             # .esch2/.epcb2 记录流读取
 │       ├── eprj3.py               # 工程索引与 PCB 事实抽取
-│       ├── rules.py               # 规则 R-001 ~ R-017（拓扑 + P0/P1/P2 工程约束）
+│       ├── rules.py               # 规则 R-001 ~ R-018（拓扑 + 工程约束 + 铜连通）
+│       ├── copper.py              # 铜连通图（Union-Find/最短路）与多边形/孔洞布尔
 │       ├── datasheet.py           # datasheet_facts.json 加载/匹配/冲突
-│       ├── geometry.py            # 离线焊盘/走线/过孔/覆铜几何抽取
+│       ├── geometry.py            # 离线焊盘/走线/过孔/覆铜边界与 POURED 填充（含 ARC 采样）抽取
 │       ├── report.py              # report.json / report.md
 │       └── cli_drc.py             # --drc：lceda-pro 无头 DRC（临时副本）
 ├── tests/
@@ -209,7 +212,8 @@ beyond-drc/
 │   ├── test_engineering_rules.py  # P0 规则与 datasheet/geometry 测试
 │   ├── test_p1_rules.py           # P1 规则测试（反灌/互锁/RC/TVS/散热过孔）
 │   ├── test_p2_rules.py           # P2 规则测试（保险丝/禁布区净空/覆铜路径）
-│   └── test_*.py                  # 其余 unittest 测试（共 186 个）
+│   ├── test_copper.py             # 铜连通/覆铜布尔/坐标变换/顺序检查测试
+│   └── test_*.py                  # 其余 unittest 测试（共 218 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
 │   ├── build_release.py           # 白名单发布包（dist/beyond-drc-<version>.zip）
 │   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）

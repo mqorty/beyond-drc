@@ -1,7 +1,7 @@
 # Agent 交互实录示例
 
 > 目的：展示宿主 Agent 拿到 beyond-drc 后“怎么问、怎么调用、怎么解释、什么时候拒绝判断”的完整链路。
-> 下列命令与摘要取自 v0.9.0 对公开 fixture 的真实运行；报告中的 `generated_at` 会随运行变化。
+> 下列命令与摘要取自 v0.10.0 对公开 fixture 的真实运行；报告中的 `generated_at` 会随运行变化。
 
 ## 场景 1：用户问“DRC 过了能不能打样”
 
@@ -18,14 +18,15 @@
 **命令输出（摘要）**
 
 ```json
-{"ok": true, "out": "out/review", "files": ["report.json", "report.md"], "verdict": "review_required", "findings": 3, "unknowns": 5}
+{"ok": true, "out": "out/review", "files": ["report.json", "report.md"], "verdict": "review_required", "findings": 4, "unknowns": 5}
 ```
 
 **Agent 回答（要点）**
 
-- 结论是 `review_required`（P2 1 / INFO 2，发现 3 项，未知项 5 项），不能据此说“可以打样”。
+- 结论是 `review_required`（P1 1 / P2 1 / INFO 2，发现 4 项，未知项 5 项），不能据此说“可以打样”。
+- `F-001 · P1 · R-018 · deterministic`：`DVDD` 网络 11 个焊盘在铜层被分成 5 个连通组（`FB1.1` 孤立、`C6.2/J2.1`、`C7.2/U1.6`、`R3.2/U2.3`、`C1.2/U2.5/U2.6/U3.1`）；证据给出各焊盘坐标与网络，提示该导出状态下存在未连通铜岛。
 - `F-001 · P2 · R-002 · inferred`：`U2.CT`（TPS3808G33DBVR 延时配置脚）所在焊盘未连接任何网络；这是“待验证”假设，需查手册确认 CT 悬空默认行为，证据 `E-001` 定位到 `位号 U2 / 焊盘 4 / 引脚 CT`。
-- `F-002/F-003 · INFO · R-003`：J1 的 CE/RE/WE 与 J2 的 GPIO0/1/2 与 U1 引脚同网直连，且网络内无其他位号；这是观察项，是否构成风险取决于器件类型与接口外露，报告已记入未知项。
+- `F-003/F-004 · INFO · R-003`：J1 的 CE/RE/WE 与 J2 的 GPIO0/1/2 与 U1 引脚同网直连，且网络内无其他位号；这是观察项，是否构成风险取决于器件类型与接口外露，报告已记入未知项。
 - R-001 命中 0（各供电轨均见跨接电容），但容值是否满足手册是未知项，不是“已确认合格”。
 - 本次未加 `--drc`，报告把 DRC 状态列为未知项；需要的话我可以再运行 `review ... --drc` 在临时副本上取 DRC/ERC 结果。
 
@@ -41,7 +42,7 @@
 
 **Agent**
 
-- v0.9 已有 17 条规则：除 4 条拓扑规则外，耐压（R-005/006）、反灌（R-007/008）、时序/互锁/RC（R-009/010/011）、TVS/保险丝保护（R-012/013）、电源余量（R-014）、去耦距离/散热过孔/禁布区净空（R-015/016/017）都需要**显式设计意图（`--params`）与/或器件手册事实（`--datasheet`）**。
+- v0.10 已有 18 条规则：除 4 条拓扑规则与 R-018 铜层开路（仅需工程几何）外，耐压（R-005/006）、反灌（R-007/008）、时序/互锁/RC（R-009/010/011）、TVS/保险丝保护（R-012/013）、电源余量（R-014）、去耦距离/散热过孔/禁布区净空（R-015/016/017）都需要**显式设计意图（`--params`）与/或器件手册事实（`--datasheet`）**。
 - 没有你提供的工作电压区间、电流预算、引脚方向/手册额定值时，这些规则不会凭空猜测，只会输出未知项；我也不会凭记忆补手册参数或给出“耐压没问题”的结论。请先提供 `intent.json`（格式见 `examples/constraints.example.json`）与 `datasheet_facts.json`（见 `examples/datasheet_facts.example.json`），我再运行 `review --params ... --datasheet ...`。
 
 ## 场景 3：上拉检查缺设计意图时先询问
@@ -68,14 +69,14 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS \
 **命令输出（摘要）**
 
 ```json
-{"ok": true, "out": "out/public-case", "files": ["report.json", "report.md"], "verdict": "review_required", "findings": 4, "unknowns": 4}
+{"ok": true, "out": "out/public-case", "files": ["report.json", "report.md"], "verdict": "review_required", "findings": 5, "unknowns": 4}
 ```
 
 **Agent 回答（要点）**
 
 - 新增一条 `F-001 · P1 · R-004 · deterministic`：已声明的上拉网络 `MISO` 未找到连接至 `IOVDD` 的电阻支路（网络成员：`R11.2(2)`、`U1.MISO(18)`）。证据包含该声明 `pullups[2]` 与参数文件摘要。
 - `CS#`、`RESET#` 的支路 `R12`、`R13` 均为 10kΩ，落在 1k–10kΩ 内，R-004 不报；注意 R-004 的证据里同时给出电阻 `Value` 与来源（`pcb_instance`/`device_default`/`schematic_instance`），便于核对取的是实例值而非库默认值。
-- 其余 3 条为 fixture 基线发现（R-002 1 条、R-003 2 条），未知项 4 项。
+- 其余 4 条为 fixture 基线发现（R-018 DVDD 铜层开路 1 条、R-002 1 条、R-003 2 条），未知项 4 项。
 - 若把 `rail` 写成不存在的网络名，CLI 不会误报 P1：网络/轨道不在网表会进入未知项；若参数 JSON 结构非法（如 `min_ohm > max_ohm`），命令返回 `ok:false`、退出码 2，我不会引用上一次报告冒充本次结果。
 
 ## 场景 4：脚本失败时不编造结论
@@ -92,4 +93,4 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS \
 
 - 只读：产物只写 `--out`（且拒绝指向工程目录内部）；`--drc` 只在临时副本上打开工程。
 - 证据不足：未知项单列为 `U-xxx`，不把“未检查”说成“通过”。
-- 不越界：`SKILL.md` 明确列出 17 条规则、所需数据与仍不支持的能力；Agent 不修改 severity 或把 `inferred` 的“待验证”去掉。
+- 不越界：`SKILL.md` 明确列出 18 条规则、所需数据与仍不支持的能力；Agent 不修改 severity 或把 `inferred` 的“待验证”去掉。

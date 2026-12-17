@@ -48,13 +48,14 @@ class CliTests(unittest.TestCase):
             payload = json.loads(proc.stdout.strip().splitlines()[-1])
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["verdict"], "review_required")
-            self.assertEqual(payload["findings"], 3)
+            self.assertEqual(payload["findings"], 4)
             self.assertEqual(payload["unknowns"], 5)
 
             report = json.loads((Path(tmp) / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["summary"]["counts"]["P1"], 1)
             self.assertEqual(report["summary"]["counts"]["P2"], 1)
             self.assertEqual(report["summary"]["counts"]["INFO"], 2)
-            self.assertEqual(report["summary"]["counts"]["findings"], 3)
+            self.assertEqual(report["summary"]["counts"]["findings"], 4)
 
             evidence_ids = {e["id"] for e in report["evidence"]}
             finding_ids = {f["id"] for f in report["findings"]}
@@ -115,12 +116,12 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(counts, {
             "R-001": 0, "R-002": 1, "R-003": 2, "R-004": 0, "R-005": 0, "R-006": 0,
             "R-007": 0, "R-008": 0, "R-009": 0, "R-010": 0, "R-011": 0, "R-012": 0,
-            "R-013": 0, "R-014": 0, "R-015": 0, "R-016": 0, "R-017": 0,
+            "R-013": 0, "R-014": 0, "R-015": 0, "R-016": 0, "R-017": 0, "R-018": 1,
         })
-        self.assertEqual(report["summary"]["coverage"]["rules_total"], 17)
-        self.assertEqual(report["summary"]["coverage"]["rules_executed"], 17)
+        self.assertEqual(report["summary"]["coverage"]["rules_total"], 18)
+        self.assertEqual(report["summary"]["coverage"]["rules_executed"], 18)
         self.assertIn("rules_with_unknowns", report["summary"]["coverage"])
-        self.assertEqual(report["summary"]["coverage"]["rules_with_findings"], 2)
+        self.assertEqual(report["summary"]["coverage"]["rules_with_findings"], 3)
 
     def test_review_with_params_reports_missing_pullup(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -146,10 +147,10 @@ class ReportTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             payload = json.loads(proc.stdout.strip().splitlines()[-1])
-            self.assertEqual(payload["findings"], 4)
+            self.assertEqual(payload["findings"], 5)
             self.assertEqual(payload["unknowns"], 4)
             report = json.loads((out / "report.json").read_text(encoding="utf-8"))
-            self.assertEqual(report["summary"]["counts"]["P1"], 1)
+            self.assertEqual(report["summary"]["counts"]["P1"], 2)
             r004 = [f for f in report["findings"] if f["rule"] == "R-004"]
             self.assertEqual(len(r004), 1)
             self.assertIn("MISO", r004[0]["claim"])

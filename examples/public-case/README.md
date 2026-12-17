@@ -27,17 +27,17 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS \
   --params examples/public-case/intent.json --out out/public-case
 ```
 
-## 预期结果（v0.9.0）
+## 预期结果（v0.10.0）
 
-- `verdict = review_required`；`P0 0 / P1 1 / P2 1 / INFO 2`，发现 4 项，未知项 4 项。
+- `verdict = review_required`；`P0 0 / P1 2 / P2 1 / INFO 2`，发现 5 项，未知项 4 项。
 - 核心是 **R-004 P1**：声明上拉的 `MISO` 网络（成员 `R11.2(2)`、`U1.MISO(18)`）没有连接至 `IOVDD` 的电阻支路。
   证据除网络成员外，还包含 `pullups[2]` 声明摘要与参数文件 sha256 前缀。
 - `CS#`、`RESET#` 的电阻支路（`R12`、`R13` 均 10kΩ）在声明的 1k–10kΩ 范围内，不产生 R-004 发现。
-- 另外 3 条是 fixture 的基线结果：R-002 P2（`U2.CT` 孤立，inferred，待查手册）与 2 条 R-003 INFO（J1、J2 与 U1 的直连观察）。
+- 另外 4 条是 fixture 的基线结果：R-018 P1（`DVDD` 网络在铜层分成 5 个连通组，`FB1.1` 等孤立）、R-002 P2（`U2.CT` 孤立，inferred，待查手册）与 2 条 R-003 INFO（J1、J2 与 U1 的直连观察）。
 - 未知项：R-001 去耦容值要求、R-002 手册默认行为、R-003 器件类型/绝对最大额定、以及未传 `--drc` 的 DRC 状态。
 
 ## 说明
 
-- 该案例用于演示规则、证据编号、参数声明与未知项处理，不依赖本机 `lceda-pro`；v0.9 新增的参数/手册驱动规则（R-005~R-013、R-014~R-017）在未提供对应 params 段时不适用，故本案例仍为 4 条发现。
+- 该案例用于演示规则、证据编号、参数声明与未知项处理，不依赖本机 `lceda-pro`；v0.10 的参数/手册驱动规则（R-005~R-017）在未提供对应 params 段时不适用；R-018 铜层连通规则仅依赖工程几何，故本案例为 5 条发现。
 - 需要 DRC/ERC 证据时追加 `--drc`；本 fixture 的 PCB DRC 有 120 条违规，只作解析与规则回归样本，不作“DRC 全绿”基线（DRC 全绿变异证据见 `docs/mutations.md` 与 `docs/blind-test.md`）。
 - 参数文件若格式非法（如 `pullups` 非数组、`min_ohm > max_ohm`），CLI 返回 `ok:false` 与退出码 2。

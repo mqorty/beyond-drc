@@ -24,7 +24,7 @@ facts（bdrc facts --out out/facts）
    └── geometry.json     # pads（变换后焊盘中心/尺寸/网络）、tracks、vias（含孔径/类型）、pours
    │  bdrc.rules（纯函数，只读 facts、params 与 datasheet）
    ▼
-hits + rule_unknowns（R-001 ~ R-012、R-014 ~ R-016）  →  bdrc.report
+hits + rule_unknowns（R-001 ~ R-018）  →  bdrc.report
    ▼
 report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 ```
@@ -95,7 +95,7 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - 无属性或无位号的 `COMPONENT` 记录（未放置/占位）被跳过并计入 `ignored_component_records`。
 - `PAD_NET` 焊盘号为空（`["PAD_NET", 元件id, "", 引用]`）视为历史/原始记录，计入 `ignored_padnet_records`（XL6019 工程实测 251 行）。
 - 多 PCB 文件：空 PCB 文件被忽略；**只支持一个非空 PCB 板**，检测到多个非空 PCB 文件时直接报错（`multiple populated boards`），避免不同板同名网络被合并。
-- 网表来自 PCB 侧 `PAD_NET`；原理图页只用于 `Value` 覆盖。`geometry.json` 由 `bdrc.geometry` 抽取：`COMPONENT(x,y,angle,layerId)` + `FOOTPRINT.PAD` 局部坐标经旋转/底面镜像变换到板坐标（单位 mm，仅焊盘中心/轴向尺寸近似，未做轮廓布尔）；`LINE`/`VIA`/`POUR` 直接解析记录属性。`VIA` 记录无起始/结束层字段，层跨度记为未知项。
+- 网表来自 PCB 侧 `PAD_NET`；原理图页只用于 `Value` 覆盖。`geometry.json` 由 `bdrc.geometry` 抽取：`COMPONENT(x,y,angle,layerId)` + `FOOTPRINT.PAD` 局部坐标按 `center + R(angle)·local` 变换到板坐标（单位 mm；经 lceda-pro 4.1.128 对 ADS1220 底面 L4/L5/L6 与 AD5941 C1 校准，底面不额外镜像；焊盘为轴向包围盒近似）；`LINE`/`VIA`/`POUR` 解析记录属性；`POURED` 填充按 `["POURED", pourId]` 关联到 `POUR`，坐标单位为 0.01 inch（×0.254mm），`L`/`ARC` 命令解析为多边形环（ARC 以 ≤15° 弦采样），`fill:false` 描边片段保留为带宽度连接条；`VIA` 无起始/结束层字段，非 NORMAL 过孔类型使对应网络连通性记未知项。
 - 多页原理图在 `project.json.sheets` 记录页清单与哈希，并抽取各页实例属性用于 `Value` 覆盖（冲突见上）。
 - 实际解析过的工程：公开 fixture AD5941-EIS（42 元件 / 36 网络）、6 块 OSHWHub 外部验证板（25–101 元件，见 `docs/validation-boards.md`）以及本机 PromptBadge-32x8（四页，338 元件 / 112 网络，仅本地冒烟）；上述工程 `unresolved_pins` 均为 0。
 
@@ -135,9 +135,10 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 | `scripts/beyond_drc.py` | CLI：`facts` / `review`（含 `--params` / `--datasheet` / `--drc`），只读输出目录校验、参数校验、JSON 输出、错误码 |
 | `scripts/bdrc/records.py` | 记录流解码、`DOCHEAD` 分段 |
 | `scripts/bdrc/eprj3.py` | 工程索引解析、PCB 事实抽取、Value 来源/冲突、facts 写盘 |
-| `scripts/bdrc/rules.py` | 规则规格 `RuleSpec`、`validate_params`、R-001 ~ R-012 / R-014 ~ R-016、阻容值解析、规则级未知项 |
+| `scripts/bdrc/rules.py` | 规则规格 `RuleSpec`、`validate_params`、R-001 ~ R-018、阻容值解析、规则级未知项 |
 | `scripts/bdrc/datasheet.py` | `datasheet_facts.json` 加载与逐条来源校验、`lookup`/`lookup_all` 匹配与冲突检测 |
-| `scripts/bdrc/geometry.py` | 离线焊盘坐标变换、走线/过孔/覆铜抽取 |
+| `scripts/bdrc/geometry.py` | 离线焊盘坐标变换、走线/过孔/覆铜边界与 POURED 填充（ARC 采样、描边）抽取 |
+| `scripts/bdrc/copper.py` | 铜连通图（同网同层接触建边、通孔/过孔跨层、Union-Find）、焊盘/覆铜多边形布尔与孔洞奇偶、代表点最短路 |
 | `scripts/bdrc/report.py` | 编号分配、证据/未知项去重、DRC 状态段、JSON 与 Markdown 渲染 |
 | `scripts/bdrc/cli_drc.py` | `--drc`：临时副本 + 无头会话逐文档执行 DRC/ERC；`summarize_drc` 完整性判定 |
 

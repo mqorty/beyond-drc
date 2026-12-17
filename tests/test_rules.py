@@ -229,12 +229,12 @@ class ConnectorDirectTests(unittest.TestCase):
         runs, hits, _ = run_rules(facts_data)
         self.assertEqual(
             [r["rule"] for r in runs],
-            ["R-001", "R-002", "R-003", "R-004", "R-005", "R-006", "R-007", "R-008", "R-009", "R-010", "R-011", "R-012", "R-013", "R-014", "R-015", "R-016", "R-017"],
+            ["R-001", "R-002", "R-003", "R-004", "R-005", "R-006", "R-007", "R-008", "R-009", "R-010", "R-011", "R-012", "R-013", "R-014", "R-015", "R-016", "R-017", "R-018"],
         )
         by_rule = {}
         for hit in hits:
             by_rule[hit["rule"]] = by_rule.get(hit["rule"], 0) + 1
-        self.assertEqual(by_rule, {"R-002": 1, "R-003": 2})
+        self.assertEqual(by_rule, {"R-002": 1, "R-003": 2, "R-018": 1})
 
 
 class PullupRuleTests(unittest.TestCase):

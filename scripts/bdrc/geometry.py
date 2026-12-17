@@ -6,6 +6,7 @@ pad-outline boolean geometry is intentionally left for a later phase.
 """
 from __future__ import annotations
 
+import json
 import math
 from collections import defaultdict
 
@@ -42,6 +43,8 @@ def _footprint_pads(docs):
                     "shape": default.get("padType"),
                     "width": default.get("width"),
                     "height": default.get("height"),
+                    "hole": attrs.get("hole"),
+                    "plated": attrs.get("plated"),
                 }
             )
         table[doc.uuid] = pads
@@ -101,6 +104,121 @@ def parse_pour_path(path):
     return polygons
 
 
+POURED_UNIT_MM = 0.254  # POURED paths store 0.01 inch units (10 mil); other records use mil
+
+
+def _poured_mm(value):
+    return round(float(value) * POURED_UNIT_MM, 4)
+
+
+def _arc_points(x0, y0, x1, y1, sweep_deg):
+    """Sample a circular arc from (x0,y0) to (x1,y1) with signed sweep (CCW positive)."""
+    dx, dy = x1 - x0, y1 - y0
+    chord = math.hypot(dx, dy)
+    sweep = float(sweep_deg)
+    if chord <= 1e-9 or abs(sweep) <= 1e-9:
+        return [(x1, y1)]
+    half = math.radians(abs(sweep)) / 2.0
+    sin_half = math.sin(half)
+    if sin_half <= 1e-9:
+        return [(x1, y1)]
+    radius = chord / (2.0 * sin_half)
+    mx, my = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    nx, ny = -dy / chord, dx / chord  # left normal of chord
+    dist = chord / (2.0 * math.tan(half)) if math.tan(half) != 0 else 0.0
+    sign = 1.0 if sweep > 0 else -1.0
+    cx = mx + sign * nx * dist
+    cy = my + sign * ny * dist
+    start_angle = math.atan2(y0 - cy, x0 - cx)
+    total = math.radians(sweep)
+    steps = max(2, int(math.ceil(abs(sweep) / 15.0)))
+    points = []
+    for step in range(1, steps + 1):
+        angle = start_angle + total * step / steps
+        points.append((
+            round(cx + radius * math.cos(angle), 4),
+            round(cy + radius * math.sin(angle), 4),
+        ))
+    return points
+
+
+def parse_poured_ring(path):
+    """Parse one POURED fill ring with 'L' and 'ARC' commands into mm points.
+
+    Grammar observed in .epcb2: [x, y, "L", x, y, ..., "ARC", sweep_deg, x, y, ...].
+    ARCs are sampled to polylines (<=15 deg per chord, error bounded by sagitta).
+    Returns None when the ring uses unsupported commands or is malformed.
+    """
+    if not isinstance(path, list) or len(path) < 4:
+        return None
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in path[:2]):
+        return None
+    cx, cy = float(path[0]), float(path[1])
+    points = [(_poured_mm(cx), _poured_mm(cy))]
+    index = 2
+    count = len(path)
+    while index < count:
+        token = path[index]
+        if token == "L":
+            index += 1
+            moved = False
+            while index + 1 < count and isinstance(path[index], (int, float)) and isinstance(path[index + 1], (int, float)):
+                if isinstance(path[index], bool) or isinstance(path[index + 1], bool):
+                    return None
+                nx, ny = float(path[index]), float(path[index + 1])
+                points.append((_poured_mm(nx), _poured_mm(ny)))
+                cx, cy = nx, ny
+                index += 2
+                moved = True
+            if not moved:
+                return None
+        elif token == "ARC":
+            index += 1
+            if index + 2 >= count:
+                return None
+            sweep = path[index]
+            ex, ey = path[index + 1], path[index + 2]
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (sweep, ex, ey)):
+                return None
+            for px, py in _arc_points(cx, cy, float(ex), float(ey), float(sweep)):
+                points.append((_poured_mm(px), _poured_mm(py)))
+            cx, cy = float(ex), float(ey)
+            index += 3
+        else:
+            return None
+    if len(points) < 2:
+        return None
+    return points
+
+
+def parse_poured_fills(pour_fill):
+    """Parse POURED.pourFill -> list of regions, each {'polygons': [outer, holes...]}."""
+    if not isinstance(pour_fill, list) or not pour_fill:
+        return None
+    fills = []
+    for fill in pour_fill:
+        if not isinstance(fill, dict):
+            return None
+        rings_in = fill.get("path")
+        if not isinstance(rings_in, list) or not rings_in:
+            return None
+        rings = []
+        for ring in rings_in:
+            parsed = parse_poured_ring(ring)
+            if parsed is None:
+                return None
+            rings.append(parsed)
+        is_fill = bool(fill.get("fill", True))
+        width_mm = round(max(float(fill.get("strokeWidth") or 0), 0.0) * POURED_UNIT_MM, 4)
+        if is_fill:
+            if any(len(ring) < 3 for ring in rings):
+                return None
+            fills.append({"fill": True, "polygons": rings, "strokes": [], "width_mm": width_mm})
+        else:
+            fills.append({"fill": False, "polygons": [], "strokes": rings, "width_mm": width_mm})
+    return fills
+
+
 def extract_geometry(paths, components, nets):
     """Return geometry dict for the PCB files.
 
@@ -113,6 +231,11 @@ def extract_geometry(paths, components, nets):
         for pin in pins:
             pad_net[pin["designator"]][str(pin["pad"])] = net
     placement = {c["designator"]: c.get("placement") or {} for c in components or []}
+    pin_names = {}
+    for comp in components or []:
+        for pin in comp.get("pins", []):
+            if pin.get("pad") is not None:
+                pin_names[(comp["designator"], str(pin["pad"]))] = pin.get("pin")
     pad_by_designator = defaultdict(dict)
     tracks, vias, pours = [], [], []
     errors = []
@@ -124,6 +247,22 @@ def extract_geometry(paths, components, nets):
                 continue
             attrs = defaultdict(dict)
             comps = {}
+            poured_map = {}
+            for item in doc.items:
+                if item.record.get("type") == "POURED":
+                    raw_id = item.record.get("id")
+                    pour_id = None
+                    if isinstance(raw_id, str) and raw_id.startswith("["):
+                        try:
+                            parsed_id = json.loads(raw_id)
+                        except json.JSONDecodeError:
+                            parsed_id = None
+                        if isinstance(parsed_id, list) and len(parsed_id) >= 2 and parsed_id[0] == "POURED":
+                            pour_id = parsed_id[1]
+                    elif isinstance(raw_id, str):
+                        pour_id = raw_id
+                    if pour_id:
+                        poured_map[pour_id] = item
             for item in doc.items:
                 rtype = item.record.get("type")
                 if rtype == "ATTR" and item.attrs.get("parentId"):
@@ -159,11 +298,20 @@ def extract_geometry(paths, components, nets):
                     polygons = parse_pour_path(a.get("path"))
                     if polygons is None:
                         errors.append(f"POUR {a.get('name') or item.record.get('id')}: 边界路径无法解析")
+                    fill_source = poured_map.get(item.record.get("id"))
+                    fills = None
+                    if fill_source is not None:
+                        fills = parse_poured_fills(fill_source.attrs.get("pourFill"))
+                        if fills is None:
+                            errors.append(
+                                f"POUR {a.get('name') or item.record.get('id')}: POURED 填充路径无法解析"
+                            )
                     pours.append({
                         "net": a.get("netName"),
                         "layer": a.get("layerId"),
                         "name": a.get("name"),
                         "polygons": polygons,
+                        "fills": fills,
                     })
             for cid, a in comps.items():
                 designator = attrs.get(cid, {}).get("Designator")
@@ -177,27 +325,33 @@ def extract_geometry(paths, components, nets):
                 cy = float(a.get("y", place.get("y") or 0))
                 angle = float(a.get("angle", place.get("angle") or 0))
                 layer_id = a.get("layerId", 1)
-                mirror = layer_id == 2
                 for pad in footprints.get(fp_uuid, []):
-                    lx, ly = pad["x"], pad["y"]
-                    if mirror:
-                        lx = -lx
-                    rx, ry = _rotate(lx, ly, angle)
+                    # Calibrated against lceda-pro 4.1.128 (ADS1220 L4/L5/L6 and
+                    # AD5941 C1): pad board position = component + R(angle)*local
+                    # for both top and bottom layers (bottom footprints are
+                    # already stored in the orientation used by the editor).
+                    rx, ry = _rotate(pad["x"], pad["y"], angle)
+                    through = bool(pad.get("hole"))
                     pad_by_designator[designator][pad["num"]] = {
                         "x_mm": round((cx + rx) * MIL_TO_MM, 4),
                         "y_mm": round((cy + ry) * MIL_TO_MM, 4),
                         "net": pad_net.get(designator, {}).get(pad["num"]),
+                        "pin": pin_names.get((designator, pad["num"])),
                         "shape": pad["shape"],
                         "width_mm": round(float(pad["width"] or 0) * MIL_TO_MM, 4),
                         "height_mm": round(float(pad["height"] or 0) * MIL_TO_MM, 4),
                         "layer": layer_id,
+                        "layers": [1, 2] if through else [layer_id],
+                        "through": through,
+                        "plated": pad.get("plated"),
                     }
     return {
         "units": "mm",
-        "transform": "center + rot(angle) * local, bottom mirrored on x; pad centre distance only",
+        "transform": "center + rot(angle) * local (calibrated with lceda-pro 4.1.128, top/bottom); pad rects are axial approximations",
         "pads": {k: dict(sorted(v.items())) for k, v in sorted(pad_by_designator.items())},
         "tracks": tracks,
         "vias": vias,
         "pours": pours,
+        "poured_unit_mm": POURED_UNIT_MM,
         "errors": errors,
     }

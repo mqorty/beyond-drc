@@ -352,7 +352,7 @@ class KeepoutClearanceTests(unittest.TestCase):
         geo["pours"].append({"net": "BAD", "layer": 1, "name": "BAD", "polygons": None})
         hits, unknowns = rule_keepout_clearance(self._facts(geo), self._params(forbid=["pours"]))
         self.assertEqual(hits, [])
-        self.assertIn("缺少可解析边界几何", unknowns[0]["missing"])
+        self.assertIn("缺少可解析的填充/边界几何", unknowns[0]["missing"])
 
     def test_invalid_margin_is_unknown(self):
         hits, unknowns = rule_keepout_clearance(self._facts(), self._params(margin_mm=-1))

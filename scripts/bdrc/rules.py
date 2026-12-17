@@ -45,6 +45,7 @@ RULES = (
     RuleSpec("R-015", "FC-G01", "去耦电容焊盘到目标引脚距离超出声明阈值", "rule_decap_distance"),
     RuleSpec("R-016", "FC-G02", "散热焊盘区域内同网络过孔数少于声明要求", "rule_thermal_vias"),
     RuleSpec("R-017", "FC-G03", "禁布区内存在被禁止的走线/过孔/覆铜/器件", "rule_keepout_clearance"),
+    RuleSpec("R-018", "FC-I08", "同一网络焊盘在铜层上未连通（开路/断开铜岛）", "rule_copper_open"),
 )
 
 RULE_UNKNOWNS = {
@@ -71,6 +72,7 @@ RULE_UNKNOWNS = {
     "R-015": [],
     "R-016": [],
     "R-017": [],
+    "R-018": [],
 }
 
 
@@ -1809,6 +1811,7 @@ def rule_tvs_protection(facts, params=None):
                 "how_to_get": "提供 TVS/ESD 器件位号",
             })
             continue
+        spec_hit_start = len(hits)
         device_nets = {p.get("net") for p in device.get("pins", []) if p.get("net")}
         if net not in device_nets:
             hits.append({
@@ -2011,13 +2014,99 @@ def rule_tvs_protection(facts, params=None):
                                     "evidence": ev,
                                     "unknowns": [],
                                 })
-        unknowns.append({
-            "missing": (
-                f"{where}: TVS {device['designator']} 位于接口 {spec.get('entry')} 入口的走线顺序未验证"
-                "（当前仅核对同网络成员；同网不代表位于入口）"
-            ),
-            "how_to_get": "结合 PCB 走线连通图/布局核对 入口→TVS→victim 的顺序",
-        })
+        geometry_present = bool((facts.get("geometry") or {}).get("pads"))
+        if not geometry_present:
+            unknowns.append({
+                "missing": (
+                    f"{where}: TVS {device['designator']} 位于接口 {spec.get('entry')} 入口的走线顺序未验证"
+                    "（缺少铜几何；同网不代表位于入口）"
+                ),
+                "how_to_get": "结合 PCB 走线连通图/布局核对 入口→TVS→victim 的顺序",
+            })
+        else:
+            from .copper import get_copper_graph
+
+            graph = get_copper_graph(facts)
+            reasons = graph.net_unknown_reasons(net)
+            entry_node = graph.pad_node(entry_comp["designator"], entry_pin.get("pad"))
+            victim_node = graph.pad_node(victim_comp["designator"], victim_pin.get("pad"))
+            tvs_nodes = [
+                graph.pad_node(device["designator"], p.get("pad"))
+                for p in device.get("pins", [])
+                if p.get("net") == net
+                and graph.pad_node(device["designator"], p.get("pad")) is not None
+            ]
+            if reasons:
+                unknowns.append({
+                    "missing": (
+                        f"{where}: 网络 {net} 铜连通数据不完整（{'；'.join(reasons)}），"
+                        "入口→TVS→victim 走线顺序未验证"
+                    ),
+                    "how_to_get": "补齐覆铜/过孔层跨度/焊盘几何后重跑",
+                })
+            elif entry_node is None or victim_node is None or not tvs_nodes:
+                unknowns.append({
+                    "missing": f"{where}: 缺少入口 {spec.get('entry')} / 被保护端 {victim_ref} / TVS 焊盘几何，走线顺序未验证",
+                    "how_to_get": "确认这些元件位于 PCB 且焊盘几何可解析",
+                })
+            elif not all(graph.connected(entry_node, n) for n in [victim_node] + tvs_nodes):
+                hits.append({
+                    "rule": "R-012", "cls": "FC-P04", "severity": "P1", "channel": "deterministic",
+                    "claim": (
+                        f"接口入口 {spec.get('entry')}、保护器件 {device['designator']} 与被保护端 {victim_ref} "
+                        f"在网络 {net} 的铜层未全部连通"
+                    ),
+                    "impact": "按网表声明它们同属一个网络，但铜层连通图显示存在未连通的焊盘/铜岛，保护与信号路径可能实际开路。",
+                    "verify": "核对该网络的走线/过孔/覆铜是否完整连通（或查看 `review --drc` 的未布线/开路项）。",
+                    "evidence": ev_common,
+                    "unknowns": [],
+                })
+            else:
+                distances = graph.shortest_distances(net, entry_node) or {}
+                d_victim = distances.get(victim_node)
+                d_tvs = min((distances.get(n) for n in tvs_nodes if distances.get(n) is not None), default=None)
+                if d_victim is None or d_tvs is None or graph.net_has_pour(net):
+                    unknowns.append({
+                        "missing": (
+                            f"{where}: 网络 {net} 含覆铜或路径不可计算，入口→TVS→victim 的物理先后顺序"
+                            "无法仅由连通图确定（走线顺序未验证）"
+                        ),
+                        "how_to_get": "结合 PCB 布局核对 入口→TVS→victim 的物理顺序",
+                    })
+                elif d_tvs <= d_victim - 0.5:
+                    note = (
+                        f"铜层连通已验证；最短路估算 入口→TVS {d_tvs:.2f}mm、入口→victim {d_victim:.2f}mm（近似，非走线长度精算）"
+                    )
+                    for hit in hits[spec_hit_start:]:
+                        hit["evidence"].append({
+                            "source": _source(facts),
+                            "locator": f"铜连通：{spec.get('entry')} → {device['designator']} → {victim_ref}（net={net}）",
+                            "excerpt": note,
+                        })
+                elif d_tvs <= d_victim + 0.5:
+                    unknowns.append({
+                        "missing": (
+                            f"{where}: TVS {device['designator']} 与被保护端 {victim_ref} 到入口 {spec.get('entry')} 的铜层最短路距离接近"
+                            f"（{d_tvs:.2f}mm vs {d_victim:.2f}mm），走线先后顺序未验证"
+                        ),
+                        "how_to_get": "结合 PCB 布局确认 TVS 是否位于接口入口侧",
+                    })
+                else:
+                    hits.append({
+                        "rule": "R-012", "cls": "FC-P04", "severity": "P1", "channel": "inferred",
+                        "claim": (
+                            f"待验证：保护器件 {device['designator']} 到接口入口 {spec.get('entry')} 的铜层最短路（近似 {d_tvs:.2f}mm）"
+                            f"大于被保护端 {victim_ref}（{d_victim:.2f}mm），可能未位于入口侧"
+                        ),
+                        "impact": "若 TVS 位于被保护端之后，接口浪涌会先经过被保护端引脚再到达保护点。",
+                        "verify": "结合 PCB 布局核对 入口→TVS→victim 的物理顺序；必要时将 TVS 移近接口入口。",
+                        "evidence": ev_common + [{
+                            "source": _source(facts),
+                            "locator": f"铜连通最短路估算：{spec.get('entry')} → {device['designator']} {d_tvs:.2f}mm；→ {victim_ref} {d_victim:.2f}mm",
+                            "excerpt": "基于铜连通图代表点最短路（近似，非走线长度精算）",
+                        }],
+                        "unknowns": [],
+                    })
     return hits, unknowns
 
 
@@ -2190,6 +2279,7 @@ def rule_fuse_protection(facts, params=None):
                 "how_to_get": '按 {"device":"F1","input":"J1.VBUS","output":"U2.VBUS"} 填写',
             })
             continue
+        spec_hit_start = len(hits)
         device_des = spec.get("device")
         device = index.get(device_des) if isinstance(device_des, str) else None
         if device is None:
@@ -2440,13 +2530,85 @@ def rule_fuse_protection(facts, params=None):
                             "unknowns": [],
                         })
 
-        unknowns.append({
-            "missing": (
-                f"{where}: 保险丝 {device['designator']} 是否位于接口入口的物理走线顺序未验证"
-                "（当前仅核对网表串联拓扑与并联器件）"
-            ),
-            "how_to_get": "结合 PCB 布局/走线核对 入口→保险丝→负载 的物理顺序",
-        })
+        geometry_present = bool((facts.get("geometry") or {}).get("pads"))
+        if not geometry_present:
+            unknowns.append({
+                "missing": (
+                    f"{where}: 保险丝 {device['designator']} 是否位于接口入口的物理走线顺序未验证"
+                    "（缺少铜几何；当前仅核对网表串联拓扑与并联器件）"
+                ),
+                "how_to_get": "结合 PCB 布局/走线核对 入口→保险丝→负载 的物理顺序",
+            })
+        else:
+            from .copper import get_copper_graph
+
+            graph = get_copper_graph(facts)
+            reasons = sorted(set(graph.net_unknown_reasons(in_net) + graph.net_unknown_reasons(out_net)))
+            in_node = graph.pad_node(in_comp["designator"], in_pin.get("pad"))
+            out_node = graph.pad_node(out_comp["designator"], out_pin.get("pad"))
+            fuse_in_nodes = [
+                graph.pad_node(device["designator"], p.get("pad"))
+                for p in device.get("pins", [])
+                if p.get("net") == in_net
+                and graph.pad_node(device["designator"], p.get("pad")) is not None
+            ]
+            fuse_out_nodes = [
+                graph.pad_node(device["designator"], p.get("pad"))
+                for p in device.get("pins", [])
+                if p.get("net") == out_net
+                and graph.pad_node(device["designator"], p.get("pad")) is not None
+            ]
+            if reasons:
+                unknowns.append({
+                    "missing": (
+                        f"{where}: 网络 {in_net}/{out_net} 铜连通数据不完整（{'；'.join(reasons)}），"
+                        "入口→保险丝→负载 铜层顺序未验证"
+                    ),
+                    "how_to_get": "补齐覆铜/过孔层跨度/焊盘几何后重跑",
+                })
+            elif in_node is None or out_node is None or not fuse_in_nodes or not fuse_out_nodes:
+                unknowns.append({
+                    "missing": f"{where}: 缺少入口 {spec.get('input')} / 负载 {spec.get('output')} / 保险丝焊盘几何，入口→保险丝→负载 铜层顺序未验证",
+                    "how_to_get": "确认这些元件位于 PCB 且焊盘几何可解析",
+                })
+            elif not (
+                any(graph.connected(in_node, fn) for fn in fuse_in_nodes)
+                and any(graph.connected(out_node, fn) for fn in fuse_out_nodes)
+            ):
+                hits.append({
+                    "rule": "R-013", "cls": "FC-P04", "severity": "P1", "channel": "deterministic",
+                    "claim": (
+                        f"声明的保险丝路径在铜层未连通：{spec.get('input')}（网络 {in_net}）与 "
+                        f"{device['designator']} 未连通，或 {device['designator']} 与 {spec.get('output')}（网络 {out_net}）未连通"
+                    ),
+                    "impact": "网表声明保险丝串联在入口与负载之间，但铜层连通图显示路径断开，实际无法供电或保护失效。",
+                    "verify": "核对该电源路径的走线/过孔/覆铜连通性（或查看 `review --drc` 的未布线/开路项）。",
+                    "evidence": ev_common,
+                    "unknowns": [],
+                })
+            else:
+                d_in = graph.shortest_distances(in_net, in_node) or {}
+                d_out = graph.shortest_distances(out_net, out_node) or {}
+                dist_in = min((d_in.get(n) for n in fuse_in_nodes if d_in.get(n) is not None), default=None)
+                dist_out = min((d_out.get(n) for n in fuse_out_nodes if d_out.get(n) is not None), default=None)
+                if dist_in is None or dist_out is None or graph.net_has_pour(in_net) or graph.net_has_pour(out_net):
+                    unknowns.append({
+                        "missing": (
+                            f"{where}: 网络 {in_net}/{out_net} 含覆铜或路径不可计算，"
+                            "入口→保险丝→负载的物理顺序无法仅由连通图确定（走线顺序未验证）"
+                        ),
+                        "how_to_get": "结合 PCB 布局/走线核对 入口→保险丝→负载 的物理顺序",
+                    })
+                else:
+                    for hit in hits[spec_hit_start:]:
+                        hit["evidence"].append({
+                            "source": _source(facts),
+                            "locator": f"铜连通：{spec.get('input')} → {device['designator']} → {spec.get('output')}",
+                            "excerpt": (
+                                f"铜层连通已验证；最短路估算 入口→保险丝 {dist_in:.2f}mm、"
+                                f"保险丝→负载 {dist_out:.2f}mm（近似，非走线长度精算）"
+                            ),
+                        })
     return hits, unknowns
 
 
@@ -2657,11 +2819,17 @@ def rule_keepout_clearance(facts, params=None):
             })
             continue
         if "pours" in forbid:
-            unparsed = [p for p in pours if not p.get("polygons")]
+            unparsed = []
+            for pour in pours:
+                if "fills" in pour:
+                    if pour.get("fills") is None:
+                        unparsed.append(pour)
+                elif not pour.get("polygons"):
+                    unparsed.append(pour)
             if unparsed:
                 unknowns.append({
-                    "missing": f"{where}: 有 {len(unparsed)} 条覆铜记录缺少可解析边界几何，净空核对不完整",
-                    "how_to_get": "核对这些 POUR 记录的路径格式，或人工检查其与禁布区关系",
+                    "missing": f"{where}: 有 {len(unparsed)} 条覆铜记录缺少可解析的填充/边界几何，净空核对不完整",
+                    "how_to_get": "核对这些 POUR/POURED 记录的路径格式，或人工检查其与禁布区关系",
                 })
                 continue
 
@@ -2699,16 +2867,49 @@ def rule_keepout_clearance(facts, params=None):
                         "diameter": via.get("diameter_mm"), "hole": via.get("hole_mm"),
                     })
         if "pours" in forbid:
+            from .copper import region_intersects_rect
+
             for pour in pours:
                 if not layer_ok(pour.get("layer")):
                     continue
                 if pour.get("net") in exempt_nets:
                     continue
-                if any(_polygon_intersects_rect(poly, rect) for poly in (pour.get("polygons") or [])):
-                    conflicts.append({
-                        "type": "pour", "net": pour.get("net"),
-                        "layer": pour.get("layer"), "name": pour.get("name"),
-                    })
+                if "fills" in pour:
+                    for fill in pour.get("fills") or []:
+                        if fill.get("fill"):
+                            rings = fill.get("polygons") or []
+                            if rings and region_intersects_rect(rings, rect):
+                                conflicts.append({
+                                    "type": "pour", "net": pour.get("net"),
+                                    "layer": pour.get("layer"), "name": pour.get("name"),
+                                })
+                                break
+                        else:
+                            width = float(fill.get("width_mm") or 0)
+                            hit_stroke = False
+                            expanded = [rect[0] - width / 2.0, rect[1] - width / 2.0,
+                                        rect[2] + width / 2.0, rect[3] + width / 2.0]
+                            for polyline in fill.get("strokes") or []:
+                                for i in range(len(polyline) - 1):
+                                    seg = (polyline[i][0], polyline[i][1],
+                                           polyline[i + 1][0], polyline[i + 1][1])
+                                    if _segment_intersects_rect(seg, expanded):
+                                        hit_stroke = True
+                                        break
+                                if hit_stroke:
+                                    break
+                            if hit_stroke:
+                                conflicts.append({
+                                    "type": "pour_stroke", "net": pour.get("net"),
+                                    "layer": pour.get("layer"), "name": pour.get("name"),
+                                })
+                                break
+                else:
+                    if any(_polygon_intersects_rect(poly, rect) for poly in (pour.get("polygons") or [])):
+                        conflicts.append({
+                            "type": "pour", "net": pour.get("net"),
+                            "layer": pour.get("layer"), "name": pour.get("name"),
+                        })
         if "components" in forbid:
             for designator in sorted(pads_by_designator):
                 if designator in exempt_components:
@@ -2749,6 +2950,8 @@ def rule_keepout_clearance(facts, params=None):
                 parts.append(f"过孔 {conflict['net']} ({conflict['x']},{conflict['y']})")
             elif conflict["type"] == "pour":
                 parts.append(f"覆铜 {conflict['name'] or conflict['net']} L{conflict['layer']}")
+            elif conflict["type"] == "pour_stroke":
+                parts.append(f"覆铜描边/连接条 {conflict['name'] or conflict['net']} L{conflict['layer']}")
             else:
                 parts.append(f"器件 {conflict['designator']}（{len(conflict['pads'])} 个焊盘）")
         if len(conflicts) > 8:
@@ -2784,7 +2987,13 @@ def rule_keepout_clearance(facts, params=None):
                 evidence.append({
                     "source": _source(facts),
                     "locator": f"覆铜 {conflict['name']} net={conflict['net']} layer={conflict['layer']}",
-                    "excerpt": f"POUR net={conflict['net']} layer={conflict['layer']} intersects keepout bbox",
+                    "excerpt": f"POURED fill net={conflict['net']} layer={conflict['layer']} intersects keepout bbox (even-odd holes)",
+                })
+            elif conflict["type"] == "pour_stroke":
+                evidence.append({
+                    "source": _source(facts),
+                    "locator": f"覆铜描边/连接条 {conflict['name']} net={conflict['net']} layer={conflict['layer']}",
+                    "excerpt": f"POURED stroke net={conflict['net']} layer={conflict['layer']} intersects keepout bbox (width included)",
                 })
             else:
                 pads_txt = "; ".join(
@@ -2804,6 +3013,61 @@ def rule_keepout_clearance(facts, params=None):
             "impact": "禁布区内存在走线/过孔/覆铜/其他器件，可能引入寄生耦合、参考面不连续或影响天线/晶振性能。",
             "verify": "核对该区域走线、过孔、覆铜与器件布局；清除禁止对象或按设计规范调整禁布区定义。",
             "evidence": evidence,
+            "unknowns": [],
+        })
+    return hits, unknowns
+
+
+def rule_copper_open(facts, params=None):
+    """R-018: copper connectivity on each net vs pads declared by the netlist."""
+    geometry = facts.get("geometry") or {}
+    if not geometry.get("pads"):
+        return [], []
+    from .copper import get_copper_graph
+
+    graph = get_copper_graph(facts)
+    nets = facts.get("nets") or {}
+    hits, unknowns = [], []
+    for net in sorted(nets):
+        expected = nets.get(net) or []
+        if len(expected) < 2:
+            continue
+        summary = graph.net_summary(net, expected_pads=expected)
+        if summary["unknown"]:
+            unknowns.append({
+                "missing": (
+                    f"网络 {net} 的铜连通性未完全判定：{'；'.join(summary['unknown'])}"
+                ),
+                "how_to_get": "补齐缺失的焊盘/覆铜/过孔层跨度几何后重跑，或人工核对该网络连通性",
+            })
+            continue
+        if summary["connected_groups"] <= 1 and not summary["open_pads"]:
+            continue
+        groups_text = " | ".join(
+            f"组{i + 1}: {', '.join(group)}" for i, group in enumerate(summary["groups"])
+        )
+        evidence = []
+        for group in summary["groups"]:
+            for member in group:
+                designator = member.split(".", 1)[0]
+                pad_num = member.split(".", 1)[1].split(" ", 1)[0] if "." in member else "?"
+                pad_geo = (geometry.get("pads") or {}).get(designator, {}).get(pad_num)
+                if pad_geo:
+                    evidence.append({
+                        "source": _source(facts),
+                        "locator": f"焊盘 {designator}.{pad_num} ({pad_geo.get('x_mm')},{pad_geo.get('y_mm')})mm net={net}",
+                        "excerpt": f"pad {designator}.{pad_num} net={net} layers={pad_geo.get('layers') or pad_geo.get('layer')}",
+                    })
+        hits.append({
+            "rule": "R-018", "cls": "FC-I08", "severity": "P1", "channel": "deterministic",
+            "claim": (
+                f"网络 {net} 在铜层未连通：网表声明 {summary['pad_count']} 个焊盘，"
+                f"铜层连通图得到 {summary['connected_groups']} 个连通组（{groups_text}）"
+                "（焊盘轴向包围盒/走线中心线/覆铜填充多边形近似）"
+            ),
+            "impact": "网表上属于同一网络的焊盘在 PCB 铜层未全部连通，可能存在未布线、断线或仅靠鼠线连接的开路。",
+            "verify": "核对该网络的走线、过孔与覆铜连通性（含覆铜填充/热焊盘连接）；补线或修复覆铜后复检。",
+            "evidence": evidence[:16],
             "unknowns": [],
         })
     return hits, unknowns

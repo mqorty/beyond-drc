@@ -3,16 +3,16 @@
   "verdict": "review_required",
   "counts": {
     "P0": 0,
-    "P1": 1,
+    "P1": 2,
     "P2": 1,
     "INFO": 2,
-    "findings": 4,
+    "findings": 5,
     "unknowns": 4
   },
   "coverage": {
-    "rules_total": 17,
-    "rules_executed": 17,
-    "rules_with_findings": 3,
+    "rules_total": 18,
+    "rules_executed": 18,
+    "rules_with_findings": 4,
     "rules_with_unknowns": 3,
     "components": 42,
     "nets": 36
@@ -102,6 +102,11 @@
       "rule": "R-017",
       "findings": 0,
       "unknowns": 0
+    },
+    {
+      "rule": "R-018",
+      "findings": 1,
+      "unknowns": 0
     }
   ],
   "findings": [
@@ -110,6 +115,12 @@
       "severity": "P1",
       "channel": "deterministic",
       "claim": "已声明的上拉网络 MISO 未找到连接至 IOVDD 的电阻支路（按声明的设计意图；网络成员：R11.2(2), U1.MISO(18)）"
+    },
+    {
+      "rule": "R-018",
+      "severity": "P1",
+      "channel": "deterministic",
+      "claim": "网络 DVDD 在铜层未连通：网表声明 11 个焊盘，铜层连通图得到 5 个连通组（组1: C1.2 (2), U2.5 (SENSE), U2.6 (VDD), U3.1 (VIN) | 组2: C6.2 (2), J2.1 (1) | 组3: C7.2 (2), U1.6 (DVDD) | 组4: R3.2 (2), U2.3 (MR#) | 组5: FB1.1 (1)）（焊盘轴向包围盒/走线中心线/覆铜填充多边形近似）"
     },
     {
       "rule": "R-002",

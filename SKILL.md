@@ -1,9 +1,9 @@
 ---
 name: beyond-drc
-description: 面向嘉立创EDA专业版 .eprj3 工程的只读复核（DRC 之后、打板之前）。离线解析元件/网表/焊盘几何，运行 17 条规则：供电去耦存在性、控制类命名引脚孤立、连接器-IC 位号直连、声明上拉支路与阻值；并在提供 --params 设计意图与 --datasheet 手册事实时核对耐压/相对供电偏移、断电钳位注入与二极管/MOS 反灌路径、上电顺序、PG→EN 互锁、RC 复位释放、TVS/保险丝选型匹配、电源负载余量、去耦距离、散热过孔与禁布区净空。输出带证据编号的 JSON/Markdown 报告与未知项；可选 --drc 无头调用 lceda-pro 取 PCB DRC 与逐页 ERC。当用户问“这块板 DRC 过了能不能打样”“帮我看看 .eprj3 的耐压/反灌/时序/保护/电源余量/布局”“读一下这个 .eprj3 工程”时使用。缺参数或手册事实时只给未知项，不做仿真或实测。
+description: 面向嘉立创EDA专业版 .eprj3 工程的只读复核（DRC 之后、打板之前）。离线解析元件/网表/焊盘几何，运行 18 条规则：供电去耦存在性、控制类命名引脚孤立、连接器-IC 位号直连、声明上拉支路与阻值；并在提供 --params 设计意图与 --datasheet 手册事实时核对耐压/相对供电偏移、断电钳位注入与二极管/MOS 反灌路径、上电顺序、PG→EN 互锁、RC 复位释放、TVS/保险丝选型匹配、电源负载余量、去耦距离、散热过孔、禁布区净空与同网络铜层连通性（开路检查）。输出带证据编号的 JSON/Markdown 报告与未知项；可选 --drc 无头调用 lceda-pro 取 PCB DRC 与逐页 ERC。当用户问“这块板 DRC 过了能不能打样”“帮我看看 .eprj3 的耐压/反灌/时序/保护/电源余量/布局”“读一下这个 .eprj3 工程”时使用。缺参数或手册事实时只给未知项，不做仿真或实测。
 license: Apache-2.0
 metadata:
-  version: 0.9.0
+  version: 0.10.0
 ---
 
 # beyond-drc
@@ -20,9 +20,9 @@ metadata:
   4. **时序**：声明上电顺序间隔（R-009）；PG→EN 硬件互锁（R-010）；RC 复位释放估算（R-011）。
   5. **保护**：TVS 的 VRWM 与指定脉冲下 Vc 匹配（R-012）；保险丝串联路径、额定电压、分断能力与切断时间（R-013）。
   6. **电源余量**：声明负载预算 vs 源器件额定/降额输出（R-014）。
-  7. **布局**：去耦电容到目标引脚焊盘中心距（R-015）；散热焊盘区域过孔计数（R-016）；禁布区内被禁止的走线/过孔/覆铜/器件（R-017）。
+  7. **布局与铜连通**：去耦电容到目标引脚焊盘中心距（R-015）；散热焊盘区域过孔计数（R-016）；禁布区内被禁止的走线/过孔/覆铜/器件（R-017）；同网络焊盘在铜层分成多个连通组（R-018，仅需工程几何）。
 
-不适用/不能判断：器件内部结构建模与任意模拟电路求解、栅极动态与完整上电波形仿真、保护链/保险丝物理入口顺序（未做走线连通图）、完整覆铜布尔与回流/EMC/热分析、电平兼容、自动改板、`.epro2`/`.epru` 旧格式、只有截图没有工程文件。遇到这些需求，说明超出范围，不要把未知项说成通过。
+不适用/不能判断：器件内部结构建模与任意模拟电路求解、栅极动态与完整上电波形仿真、完整三维覆铜布尔、回流/EMC/热分析、焊盘旋转轮廓精算、电平兼容、自动改板、`.epro2`/`.epru` 旧格式、只有截图没有工程文件。遇到这些需求，说明超出范围，不要把未知项说成通过。
 
 ## 运行
 
@@ -37,7 +37,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 ```
 
 - `--out` 不能位于工程目录内，否则返回 `ok:false`（退出码 2）。
-- `--params` 支持 `pullups` 与 v0.9 的 `rails/states/signals/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（`geometry.keepouts` 定义禁布区）；格式见 `examples/constraints.example.json`。`pullups` 结构/类型/范围非法直接返回 `ok:false`（退出码 2）；其他段缺失/字段不全/引用错位在对应规则里转为未知项。未提供某段时，对应规则不适用（不产生发现与未知项）。
+- `--params` 支持 `pullups` 与 v0.10 的 `rails/states/signals/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（`geometry.keepouts` 定义禁布区）；格式见 `examples/constraints.example.json`。`pullups` 结构/类型/范围非法直接返回 `ok:false`（退出码 2）；其他段缺失/字段不全/引用错位在对应规则里转为未知项。未提供某段时，对应规则不适用（不产生发现与未知项）。
 - `--datasheet` 读入 `datasheet_facts.json`，每条事实必须带 `source{file,sha256,revision,page,quote}`；缺事实、事实冲突、单位不符、条件不匹配一律记未知项，不猜测。
 - `--drc` 在工程临时副本上启动 `lceda-pro` 无头会话（实测 4.1.128），逐个 PCB 与逐页原理图取 DRC/ERC。只有全部预期文档都成功返回有效结果、PCB 0 违规且原理图 0 error/fatalError 时 `all_green=true`；任何缺页、打开失败、结果格式异常都会使 `complete=false`、`all_green=false`，并新增一条未知项。本机没有 `lceda-pro` 或调用失败返回 `ok:false`（退出码 2）。
 - 缺少工程文件或脚本不存在：直接说明，不得编造带 `E-` 编号的结论，也不得引用旧报告。
@@ -60,7 +60,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 4. 单列未知项 `U-xxx`：缺什么、怎么补；最后给验证清单与证据索引。
 5. 覆盖表必须如实：`rules_executed` 表示规则被调用，不代表每条都有输入；未配置的参数类别在边界说明中写明“未检查”。
 
-## 规则表（v0.9）
+## 规则表（v0.10）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 | 输入 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -80,7 +80,8 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 | R-014 | FC-P01 | 负载预算超出源器件额定/降额能力 | deterministic | P0 / P1 | facts + params + datasheet |
 | R-015 | FC-G01 | 去耦电容焊盘中心距超过声明阈值 | deterministic | P1 | facts + params + geometry |
 | R-016 | FC-G02 | 散热焊盘区域同网络过孔数少于声明要求 | deterministic | P1 | facts + params + geometry |
-| R-017 | FC-G03 | 禁布区内存在被禁止的走线/过孔/覆铜/器件 | deterministic | P1 | facts + params + geometry |
+| R-017 | FC-G03 | 禁布区内存在被禁止的走线/过孔/覆铜/器件（POURED 填充+孔洞奇偶） | deterministic | P1 | facts + params + geometry |
+| R-018 | FC-I08 | 同网络焊盘在铜层未连通（分成多个连通组） | deterministic | P1 | facts + geometry |
 
 ## 边界
 
