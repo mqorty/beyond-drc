@@ -18,7 +18,7 @@ beyond-drc 是面向嘉立创 EDA 专业版 `.eprj3` 工程的只读 Agent Skill
 - 公开 fixture AD5941-EIS：42 元件、36 网络，默认输出 P1 1（R-018 检出 DVDD 网络铜层分成 5 个连通组）+ P2 1 + INFO 2；`examples/public-case` 提供参数、预期输出与一键复现脚本。
 - 6 块 OSHWHub 外部板仅本地验证（协议原因不入库），`unresolved_pins` 全为 0。
 - 变异基准：6 个目标变异在 PCB DRC 0 违规、ERC 0 error 的副本上执行并产生预期输出（5 个 verdict 翻转、1 个仅新增 INFO）；6 个合理反例未新增待处理项；3 块原板基线与 ADS1220 冻结规则准盲测（原板 1 INFO、0 误报、3 弃判；隐藏样本 2/2 缺陷检出、2/2 反例不误报）均已记录并披露局限。
-- 270 个 unittest、30 个 benchmark_v2 合成样本与 13 个工程级 CLI 基准案例全部通过；决策、失败边界、参数校验规则与评审修复对照记录在 `docs/` 和 `references/`。
+- 272 个 unittest、30 个 benchmark_v2 合成样本、13 个工程级 CLI 基准案例与 15 项 CAL-A/CAL-B 独立标定全部通过；决策、失败边界、参数校验规则与评审修复对照记录在 `docs/` 和 `references/`。
 
 ## 局限与边界
 

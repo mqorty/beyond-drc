@@ -2,7 +2,7 @@
 
 - 结论：`review_required` — 发现需处理或核对的事项，详见下文。（P0 0 / P1 2 / P2 1 / INFO 2，发现 5 项，未知项 4 项）
 - 输入：`tests/fixtures/AD5941-EIS`（元件 42 个，网络 36 个）
-- 生成：2026-12-17T15:24:59+08:00；beyond-drc 0.11.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/v012-case`
+- 生成：2026-12-17T15:40:08+08:00；beyond-drc 0.12.1；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/v0121-case`
 - 输入哈希：`AD5941-EIS.eprj3` sha256 `ea0e435db6b4…`
 - 输入哈希：`pcb/PCB1.epcb2` sha256 `59f05642cf68…`
 - 输入哈希：`sch/Schematic1/AD5941 Front End.esch2` sha256 `3a1e90a584d0…`
@@ -62,7 +62,7 @@
 
 ### F-002 · P1 · R-018 · FC-I08 · inferred
 
-待验证：网络 DVDD 在铜层疑似未连通：连通图得到 5 个连通组（网表声明 11 个焊盘）：组1: C1.2 (2), U2.5 (SENSE), U2.6 (VDD), U3.1 (VIN) | 组2: C6.2 (2), J2.1 (1) | 组3: C7.2 (2), U1.6 (DVDD) | 组4: R3.2 (2), U2.3 (MR#) | 组5: FB1.1 (1)（焊盘轴向包围盒/走线中心线/覆铜填充多边形近似，需结合 DRC 开路/未布线项复核）
+待验证：网络 DVDD 在铜层疑似未连通：连通图得到 5 个连通组（网表声明 11 个焊盘）：组1: C1.2 (2), U2.5 (SENSE), U2.6 (VDD), U3.1 (VIN) | 组2: C6.2 (2), J2.1 (1) | 组3: C7.2 (2), U1.6 (DVDD) | 组4: R3.2 (2), U2.3 (MR#) | 组5: FB1.1 (1)（含过孔/覆铜或非轴对齐焊盘的近似几何推断，需结合 DRC 开路/未布线项复核）
 
 - 证据 `E-004`：pcb/PCB1.epcb2 — 焊盘 C1.2 (17.145,-20.89)mm net=DVDD
 - 证据 `E-005`：pcb/PCB1.epcb2 — 焊盘 U2.5 (15.4939,-21.811)mm net=DVDD

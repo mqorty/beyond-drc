@@ -163,6 +163,12 @@
 - 工具/基准：`scripts/template_facts.py`；`tools/benchmark_project.py` + `benchmark/project_manifest_v1.json`（公开 fixture 13 个 CLI 案例，5 违规/4 反例/4 缺事实，原工程哈希不变）；`docs/calibration-plan.md` 定义 CAL-A/CAL-B，但本轮未执行无头标定副本，R-018/铜顺序保持 inferred。
 - 测试 245 → 270 全部通过；benchmark_v2 30/30；project benchmark 13/13；版本 0.12.0。
 
+## D-027 v0.12.1 CAL-A/CAL-B 独立标定与 DRC 取证完整性修正（2026-12-17）
+- 新增 `tools/calibration.py`：在公开 fixture 副本上通过 lceda-pro 4.1.128 无头会话执行 CAL-A（编辑器线段/过孔坐标回读、104 过孔计数、手算去耦距离 1.651mm、圆角近失 0.1414mm>0.127mm 不误报、覆盖走线冲突）与 CAL-B（删 HOST_MISO 长线段→R-018 命中 2 连通组、DRC 120→122；恢复线段→R-018 清除、DRC 回 120），15/15 通过；原始 fixture 哈希不变。
+- R-018 按标定分级：无过孔/无覆铜/仅轴对齐矩形焊盘+走线的简单路径给 P1 deterministic（claim 标注 CAL-B）；含过孔/覆铜/非轴对齐焊盘仍 P1 inferred；`copper.net_summary` 增加 has_pour/has_via/exact_simple。
+- 修复 `cli_drc.summarize_drc`：PCB `passed=false` 且存在有效 result 时视为取证完整（`complete=true, all_green=false`），不再把真实违规误记为取证不完整。
+- 新增 `docs/calibration-result.md`；测试 270→272；benchmark_v2 30/30（CU-01 更新为 deterministic）；project benchmark 13/13；版本 0.12.1。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

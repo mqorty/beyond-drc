@@ -8,14 +8,14 @@ python -m unittest discover -s tests -v
 
 仅使用标准库 `unittest`，离线、无 GUI、无网络。
 
-## 测试清单（270 个）
+## 测试清单（272 个）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
 | `tests/test_records.py` | 6 | 记录流：`\|\|\|` 无属性行、带属性行、空行、非法 JSON 行号、尾部脏数据、`DOCHEAD` 分段 |
 | `tests/test_facts.py` | 17 | fixture 事实：42 元件 / 36 网络 / 128 已连 / 20 未连 / 0 未解析引脚 / 23 占位记录；U1 49 引脚名映射；AVDD、IOVDD、RESET# 网络成员；确定性；缺失工程报错；自然序；供电/地/电容识别（含 `VDDA`、`VDD_1`、`VCCIO`、`VBUS`、`V+`，`VREF*` 不算）；空焊盘号 `PAD_NET` 跳过与 `extra_pads` / `unresolved_pins` 区分；PCB 实例属性 Value 与原理图 Value 覆盖；缺失/非法/孤儿 `PAD_NET` 记账；多非空 PCB 拒绝与空 PCB 忽略；多页原理图 Value 冲突记录 |
 | `tests/test_rules.py` | 29 | 电阻值解析 2；R-001 正负例 5；R-002 正负例 7（含状态输出 `PG/PGOOD/POK` 不报、单引脚网络、`net_known=false` 跳过）；R-003 正负例与聚合 6（含 fixture 命中计数 `{R-002: 1, R-003: 2}`）；R-004 正负例与未知项 11（含错轨道名、0Ω 无范围、非法范围、Value/参数证据） |
-| `tests/test_report.py` | 25 | CLI `facts` / `review` 端到端、报告引用完整性、Markdown 版式、错误输入与非法参数（含 `pullups` schema 6 组）返回 `ok:false` + 退出码 2、`--out` 位于工程目录内被拒绝、`--params` 触发 R-004、报告确定性、INFO-only verdict、空 facts verdict、`rule_runs` 与 findings 一致、DRC 结果注入与 `summarize_drc` 完整性（缺页/未就绪/计数异常/页数不一致均不能全绿、不完整 DRC 加未知项且 `review_required`）、报告文案一致性（有 DRC 不再写“未执行 DRC/ERC”、无 finding 但有未知项不写“无待验证项”）、规则未知项 `about` 归因 |
+| `tests/test_report.py` | 26 | CLI `facts` / `review` 端到端、报告引用完整性、Markdown 版式、错误输入与非法参数（含 `pullups` schema 6 组）返回 `ok:false` + 退出码 2、`--out` 位于工程目录内被拒绝、`--params` 触发 R-004、报告确定性、INFO-only verdict、空 facts verdict、`rule_runs` 与 findings 一致、DRC 结果注入与 `summarize_drc` 完整性（缺页/未就绪/计数异常/页数不一致均不能全绿、不完整 DRC 加未知项且 `review_required`）、报告文案一致性（有 DRC 不再写“未执行 DRC/ERC”、无 finding 但有未知项不写“无待验证项”）、规则未知项 `about` 归因 |
 
 | `tests/test_engineering_rules.py` | 19 | R-005/006 耐压与相对供电偏移正负例/跨界/未知；R-009 时序违反/边界/缺数据；R-014 余量超额/降额/单位/不完整；R-015 几何距离/阈值/缺坐标；datasheet 加载冲突/非法；fixture 离线焊盘抽取 |
 | `tests/test_p1_rules.py` | 54 | R-007 钳位注入（P0 下限超限/P1 区间跨界/掉电耐受/缺模型/缺断电电压/无钳位）；R-008 有向反灌路径（二极管/NMOS/PMOS 体二极管/背靠背阻断/缺模型）；R-010 PG→EN 互锁（固定电平/上拉固定/直连/桥接电阻/断连/反相电平/未建模器件）；R-011 RC 释放估算（电容解析/过快/跨界/过慢/容差/缺阈值/额外负载/缺要求/接地错误）；R-012 TVS 匹配（Vc 超声明值 P0/超 abs max inferred/正常/VRWM 不足/峰值未覆盖/脉冲不匹配/未接网络/入口不一致）；R-016 散热过孔（不足/达标/全局阈值/缺几何/属性缺失/缺阈值） |

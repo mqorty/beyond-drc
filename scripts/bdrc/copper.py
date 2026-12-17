@@ -341,6 +341,11 @@ class CopperGraph:
         for nid in node_ids:
             group_sizes[self.uf.find(nid)] += 1
         pads_out = []
+        node_types = {self.nodes[nid]["type"] for nid in node_ids}
+        has_pour = bool(node_types & {"pour", "pour_stroke"})
+        has_via = "via" in node_types
+        approx_pad = any(self.nodes[nid].get("approx_pad") for nid in pad_ids)
+        exact_simple = not has_pour and not has_via and not approx_pad
         for nid in pad_ids:
             node = self.nodes[nid]
             pads_out.append({
@@ -368,6 +373,9 @@ class CopperGraph:
             ],
             "unknown": sorted(set(unknown)),
             "node_count": len(node_ids),
+            "has_pour": has_pour,
+            "has_via": has_via,
+            "exact_simple": exact_simple,
         }
 
     # -- weighted shortest paths (order checks) ------------------------------ #
@@ -596,6 +604,12 @@ def build_copper_graph(geometry):
             layers = pad.get("layers")
             if layers is None:
                 layers = [1, 2] if pad.get("through") else [pad.get("layer", 1)]
+            rotation = pad.get("rotation_deg")
+            shape = pad.get("shape")
+            approx_pad = (
+                (rotation is not None and abs(float(rotation) % 90.0) > 1e-6)
+                or (shape is not None and str(shape).upper() not in ("RECT",))
+            )
             node = {
                 "type": "pad", "net": net, "designator": designator, "pad": str(pad_num),
                 "pin": pad.get("pin"),
@@ -603,6 +617,7 @@ def build_copper_graph(geometry):
                 "hw": float(pad.get("width_mm") or 0) / 2.0,
                 "hh": float(pad.get("height_mm") or 0) / 2.0,
                 "layers": set(layers),
+                "approx_pad": approx_pad,
             }
             nid = add_node(node, (node["cx"], node["cy"]))
             graph.pad_nodes[(designator, str(pad_num))] = nid

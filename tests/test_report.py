@@ -359,6 +359,20 @@ class DrcIntegrityTests(unittest.TestCase):
         self.assertTrue(summary["complete"])
         self.assertEqual(summary["issues"], [])
 
+    def test_valid_failed_pcb_is_complete_but_not_green(self):
+        value = self._value()
+        value["pcb"][0]["passed"] = False
+        value["pcb"][0]["result"] = {
+            "state": "failed", "totalCount": 2, "failedItems": 2,
+            "violations": [{"errorType": "Netlist Error"}, {"errorType": "Safe Spacing"}],
+        }
+        summary = summarize_drc(value)
+        self.assertTrue(summary["complete"])
+        self.assertFalse(summary["all_green"])
+        self.assertFalse(summary["pcb_passed"])
+        self.assertEqual(summary["pcb_violations"], 2)
+        self.assertEqual(summary["issues"], [])
+
     def test_missing_sch_result_is_not_green(self):
         value = self._value(sch=[])
         summary = summarize_drc(value)

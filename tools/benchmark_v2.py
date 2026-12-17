@@ -266,7 +266,7 @@ def build_cases():
     f_cu = facts([comp("A", [(1, "1", "N")]), comp("B", [(1, "1", "N")])], nets_cu,
                  geo={"pads": {"A": {"1": pad(0, 0)}, "B": {"1": pad(5, 0)}},
                       "tracks": [track(0, 0, 3, 0)], "vias": [], "pours": []})
-    add("CU-01", "copper_open", "violation", {"finding": True, "rule": "R-018", "severity": "P1", "channel": "inferred"},
+    add("CU-01", "copper_open", "violation", {"finding": True, "rule": "R-018", "severity": "P1", "channel": "deterministic"},
         rule_copper_open, f_cu, {})
     f_cu_ok = facts([comp("A", [(1, "1", "N")]), comp("B", [(1, "1", "N")])], nets_cu,
                     geo={"pads": {"A": {"1": pad(0, 0)}, "B": {"1": pad(5, 0)}},

@@ -362,9 +362,21 @@ class CopperOpenRuleTests(unittest.TestCase):
         hits, unknowns = rule_copper_open(self._facts(geo))
         self.assertEqual(unknowns, [])
         self.assertEqual(len(hits), 1)
-        self.assertEqual((hits[0]["rule"], hits[0]["severity"], hits[0]["channel"]), ("R-018", "P1", "inferred"))
+        self.assertEqual((hits[0]["rule"], hits[0]["severity"], hits[0]["channel"]), ("R-018", "P1", "deterministic"))
         self.assertIn("未连通", hits[0]["claim"])
         self.assertIn("2 个连通组", hits[0]["claim"])
+        self.assertIn("CAL-B", hits[0]["claim"])
+
+    def test_open_net_with_via_stays_inferred(self):
+        geo = geometry(
+            {"A": {"1": pad("A", 1, 0, 0)}, "B": {"1": pad("B", 1, 5, 0)}},
+            tracks=[track("N", 1, 0, 0, 3, 0)],
+            vias=[via("N", 3, 0)],
+        )
+        hits, unknowns = rule_copper_open(self._facts(geo))
+        self.assertEqual(unknowns, [])
+        self.assertEqual((hits[0]["severity"], hits[0]["channel"]), ("P1", "inferred"))
+        self.assertTrue(hits[0]["claim"].startswith("待验证"))
 
     def test_connected_net_passes(self):
         geo = geometry(

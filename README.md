@@ -14,7 +14,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
 
-## 已实现规则（v0.12.0）
+## 已实现规则（v0.12.1）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -30,7 +30,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 - **报告与 Agent 契约**：`schema_version="1.0"`；finding 增加稳定结构指纹 `fingerprint`（rule + 去路径后的证据定位）与只读建议 `suggestion{action,requires_confirmation=true,note}`；未配置规则**不再执行也不产生未知项**；`rule_runs.status` 区分 `evaluated_with_unknowns` 残留弃判与 `abstained`；固定规则级未知项纳入状态统计。
 - **DRC 联合门控**：`cli_drc.py` 统计所有 `Netlist Error`；`review --drc` 先跑 DRC 再跑规则，发现 Netlist Error 时把所有 deterministic finding 降级为 `P2 inferred` 并追加 `about=project` 未知项，要求重新同步原理图与 PCB 网表。
 - **模板与工程基准**：新增 `scripts/template_facts.py`（从工程 facts 生成**未确认**的 params/手册模板，数值与来源全部留空）；新增 `tools/benchmark_project.py` 与 `benchmark/project_manifest_v1.json`，通过完整 CLI 在公开 fixture 上执行 13 个预登记工程案例（5 违规 / 4 反例 / 4 缺事实），校验原工程 SHA256 不变并有独立手算表。
-- **诚实披露**：独立几何标定副本 CAL-A/CAL-B 的生成与 lceda-pro 回读尚未执行（见 `docs/calibration-plan.md`）；R-018 与铜层顺序保持 inferred；手册事实类别仍需用户确认的真实数据表。
+- **独立标定（v0.12.1）**：`tools/calibration.py` 已在公开 fixture 副本上执行 CAL-A/CAL-B **15/15**（编辑器坐标回读 vs 离线几何、104 过孔计数、手算去耦距离 1.651mm、圆角近失不误报；删 HOST_MISO 线段后 R-018 命中、DRC 120→122，恢复后 R-018 清除、DRC 回到 120）。据此 R-018 分级：无过孔/无覆铜/轴对齐焊盘+走线的简单路径给 **P1 deterministic**，含过孔/覆铜/非轴对齐焊盘仍为 inferred；`cli_drc.summarize_drc` 修复真实违规 `passed=false` 被误判为取证不完整的问题（`complete=true, all_green=false`）。结果见 `docs/calibration-result.md`。
 
 ### v0.11.0 判定可信度加固（Trust & Soundness）
 
@@ -58,7 +58,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 | R-015 | FC-G01 | 去耦电容焊盘中心到目标引脚焊盘中心距超过声明阈值 | params `geometry.decap_max_mm` + `roles` + 离线 geometry facts | P1 deterministic（中心距近似） |
 | R-016 | FC-G02 | 散热焊盘区域（轴向包围盒）内同网络、满足孔径的过孔数少于声明要求 | params `roles` thermal_pad + `geometry.thermal_via_min` + 离线 geometry facts | P1 deterministic（层跨度记为未知项） |
 | R-017 | FC-G03 | 禁布区（源器件焊盘包围盒或 `bbox_mm`，可外扩 `margin_mm`）内存在被禁止的走线/过孔/覆铜/其他器件（覆铜用 POURED 填充多边形 + 孔洞奇偶判定） | params `geometry.keepouts` + 离线几何（走线/过孔/覆铜填充/焊盘） | P1 deterministic（轴向包围盒/中心线近似） |
-| R-018 | FC-I08 | 同一网络的焊盘在铜层连通图中疑似分成多个连通组（近似几何推断） | 工程几何（焊盘/走线/过孔/POURED 填充） | P1 inferred；缺几何/覆铜不可解析记未知项 |
+| R-018 | FC-I08 | 同一网络的焊盘在铜层分成多个连通组：无过孔/覆铜的轴对齐简单路径已通过 CAL-B 标定 → P1 deterministic；含过孔/覆铜/非轴对齐焊盘 → P1 inferred | 工程几何（焊盘/走线/过孔/POURED 填充） | P1 deterministic/inferred；缺几何/覆铜不可解析记未知项 |
 
 `--datasheet` 读入逐条可溯源的 `datasheet_facts.json`（`id/mpn/pin/property/value/unit/condition/kind/source{file,sha256,revision,page,quote}`；schema_version 1/2，示例使用 2）；缺事实、事实冲突、单位不符、参数缺失时一律输出未知项；`kind="typical"` 不能支撑 P0。未提供对应 params 段时规则标记 `not_configured`（不产生发现与未知项），`report.json` 的 `missing_inputs` 会告诉你还缺什么。
 
@@ -178,7 +178,7 @@ python examples/public-case/reproduce.py
 ## 发布包
 
 ```bash
-python tools/build_release.py   # 生成 dist/beyond-drc-0.12.0.zip（确定性压缩，输出 sha256）
+python tools/build_release.py   # 生成 dist/beyond-drc-0.12.1.zip（确定性压缩，输出 sha256）
 ```
 
 发布包采用白名单：只含 `SKILL.md`、`README.md`、`LICENSE`、`scripts/`、`references/`、`examples/`（其中 `examples/public-case/AD5941-EIS` 为随案例打包的公开 fixture，保证解压后可运行 `reproduce.py`）；`tools/`、`tests/`、`docs/`、`out/` 不入包。重复构建字节一致。
@@ -189,7 +189,7 @@ python tools/build_release.py   # 生成 dist/beyond-drc-0.12.0.zip（确定性�
 python -m unittest discover -s tests -v
 ```
 
-270 个测试，覆盖记录流解析、fixture 事实抽取、拓扑与 14 条工程约束规则的正负例/未知项、严格参数 schema、统一区间语义与 P0 降级、手册事实 v2、铜图与几何修正、报告状态/指纹/只读建议与 missing_inputs、DRC Netlist 门控、模板生成、工程基准清单、公开案例复现与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+272 个测试，覆盖记录流解析、fixture 事实抽取、拓扑与 14 条工程约束规则的正负例/未知项、严格参数 schema、统一区间语义与 P0 降级、手册事实 v2、铜图与几何修正、报告状态/指纹/只读建议与 missing_inputs、DRC Netlist 门控、模板生成、工程基准清单、公开案例复现与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -237,13 +237,14 @@ beyond-drc/
 │   ├── test_copper.py             # 铜连通/覆铜布尔/坐标变换/顺序检查测试
 │   ├── test_v011_trust.py         # v0.11 schema/区间/手册 v2/报告契约测试
 │   ├── test_v012_evidence.py      # v0.12 事实适用性/几何/指纹/DRC 门控/模板测试
-│   └── test_*.py                  # 其余 unittest 测试（共 270 个）
+│   └── test_*.py                  # 其余 unittest 测试（共 272 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
 │   ├── build_release.py           # 白名单发布包（dist/beyond-drc-<version>.zip）
 │   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）
 │   ├── mutate_sch_value.py        # 早期 Value 单点变异工具
 │   ├── benchmark_v2.py            # 30 个合成规则矩阵（违规/反例/缺事实）基准
 │   ├── benchmark_project.py       # 工程级 CLI 基准运行器（13 个公开 fixture 案例）
+│   ├── calibration.py             # CAL-A/CAL-B：编辑器回读/手算/DRC 差分独立标定
 │   └── apply_import_changes.py    # 无头 importChanges 同步原理图→PCB
 ├── docs/
 │   ├── decisions.md               # 决策记录
@@ -253,6 +254,8 @@ beyond-drc/
 │   ├── mutations.md               # 变异基准记录（6 目标变异 + 6 反例 + 3 原板）
 │   ├── blind-test.md              # ADS1220 冻结规则准盲测（检出/误报/弃判）
 │   ├── benchmark-v2.md            # v0.11 合成基准与 v0.10 评审缺陷修复对照
+│   ├── calibration-plan.md        # CAL-A/CAL-B 标定方案与边界
+│   ├── calibration-result.md      # CAL-A/CAL-B 实际结果（15/15）
 │   └── submission-2000.md         # 2000 字作品简述
 └── LICENSE                        # Apache-2.0
 ```

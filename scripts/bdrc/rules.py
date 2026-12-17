@@ -3675,17 +3675,30 @@ def rule_copper_open(facts, params=None):
                         "locator": f"焊盘 {designator}.{pad_num} ({pad_geo.get('x_mm')},{pad_geo.get('y_mm')})mm net={net}",
                         "excerpt": f"pad {designator}.{pad_num} net={net} layers={pad_geo.get('layers') or pad_geo.get('layer')}",
                     })
-        hits.append({
-            "rule": "R-018", "cls": "FC-I08", "severity": "P1", "channel": "inferred",
-            "claim": (
-                f"待验证：网络 {net} 在铜层疑似未连通：连通图得到 {summary['connected_groups']} 个连通组（网表声明 {summary['pad_count']} 个焊盘）："
-                f"{groups_text}（焊盘轴向包围盒/走线中心线/覆铜填充多边形近似，需结合 DRC 开路/未布线项复核）"
-            ),
-            "impact": "网表上属于同一网络的焊盘在 PCB 铜层可能未全部连通，可能存在未布线、断线或仅靠鼠线连接的开路。",
-            "verify": "核对该网络的走线、过孔与覆铜连通性（含覆铜填充/热焊盘连接），或查看 review --drc 的开路/未布线项；补线或修复覆铜后复检。",
-            "evidence": evidence[:32],
-            "unknowns": [],
-        })
+        if summary.get("exact_simple"):
+            hits.append({
+                "rule": "R-018", "cls": "FC-I08", "severity": "P1", "channel": "deterministic",
+                "claim": (
+                    f"网络 {net} 在铜层未连通：连通图得到 {summary['connected_groups']} 个连通组（网表声明 {summary['pad_count']} 个焊盘）："
+                    f"{groups_text}（仅轴对齐矩形焊盘与走线、无过孔/覆铜的简单路径；已通过 CAL-B 删线/恢复标定，仍为轴向包围盒近似）"
+                ),
+                "impact": "网表上属于同一网络的焊盘在 PCB 铜层未全部连通，可能存在未布线、断线或仅靠鼠线连接的开路。",
+                "verify": "核对该网络的走线连通性，或查看 review --drc 的开路/未布线项；补线后复检。",
+                "evidence": evidence[:32],
+                "unknowns": [],
+            })
+        else:
+            hits.append({
+                "rule": "R-018", "cls": "FC-I08", "severity": "P1", "channel": "inferred",
+                "claim": (
+                    f"待验证：网络 {net} 在铜层疑似未连通：连通图得到 {summary['connected_groups']} 个连通组（网表声明 {summary['pad_count']} 个焊盘）："
+                    f"{groups_text}（含过孔/覆铜或非轴对齐焊盘的近似几何推断，需结合 DRC 开路/未布线项复核）"
+                ),
+                "impact": "网表上属于同一网络的焊盘在 PCB 铜层可能未全部连通，可能存在未布线、断线或仅靠鼠线连接的开路。",
+                "verify": "核对该网络的走线、过孔与覆铜连通性（含覆铜填充/热焊盘连接），或查看 review --drc 的开路/未布线项；补线或修复覆铜后复检。",
+                "evidence": evidence[:32],
+                "unknowns": [],
+            })
     return hits, unknowns
 
 

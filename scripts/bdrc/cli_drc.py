@@ -177,8 +177,9 @@ def summarize_drc(value) -> dict:
         name = item.get("name") or "(未命名)"
         if item.get("error"):
             issues.append(f"PCB {name}: {item['error']}")
-        if item.get("passed") is not True:
-            issues.append(f"PCB {name}: DRC 未返回 passed=true")
+        passed = item.get("passed")
+        if passed is not True and passed is not False:
+            issues.append(f"PCB {name}: DRC 未返回 passed=true/false 有效结果")
         res = item.get("result")
         if not isinstance(res, dict) or not _is_int(res.get("totalCount")):
             issues.append(f"PCB {name}: 缺少有效的 DRC 违规计数")
@@ -192,8 +193,10 @@ def summarize_drc(value) -> dict:
                     1 for v in (res.get("violations") or [])
                     if isinstance(v, dict) and "netlist" in str(v.get("errorType") or "").lower()
                 )
-            if res.get("state") != "passed" and item.get("passed") is True:
+            if res.get("state") != "passed" and passed is True:
                 issues.append(f"PCB {name}: state={res.get('state')} 与 passed=true 不一致")
+            if res.get("state") == "passed" and res["totalCount"] > 0 and passed is not False:
+                issues.append(f"PCB {name}: state=passed 但违规计数为 {res['totalCount']}")
 
     sch = value.get("sch")
     if not isinstance(sch, list):

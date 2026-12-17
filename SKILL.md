@@ -3,7 +3,7 @@ name: beyond-drc
 description: 面向嘉立创EDA专业版 .eprj3 工程的只读复核（DRC 之后、打板之前）。离线解析元件/网表/焊盘几何，运行 18 条规则：供电去耦存在性、控制类命名引脚孤立、连接器-IC 位号直连、声明上拉支路与阻值；并在提供 --params 设计意图与 --datasheet 手册事实时核对耐压/相对供电偏移、断电钳位注入与二极管/MOS 反灌路径、上电顺序、PG→EN 互锁、RC 复位释放、TVS/保险丝选型匹配、电源负载余量、去耦距离、散热过孔、禁布区净空与同网络铜层连通性（开路检查）。输出带证据编号的 JSON/Markdown 报告与未知项；可选 --drc 无头调用 lceda-pro 取 PCB DRC 与逐页 ERC。当用户问“这块板 DRC 过了能不能打样”“帮我看看 .eprj3 的耐压/反灌/时序/保护/电源余量/布局”“读一下这个 .eprj3 工程”时使用。缺参数或手册事实时只给未知项，不做仿真或实测。
 license: Apache-2.0
 metadata:
-  version: 0.12.0
+  version: 0.12.1
 ---
 
 # beyond-drc
@@ -83,7 +83,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 | R-015 | FC-G01 | 去耦电容焊盘中心距超过声明阈值 | deterministic | P1 | facts + params + geometry |
 | R-016 | FC-G02 | 散热焊盘区域同网络过孔数少于声明要求 | deterministic | P1 | facts + params + geometry |
 | R-017 | FC-G03 | 禁布区内存在被禁止的走线/过孔/覆铜/器件（POURED 填充+孔洞奇偶） | deterministic | P1 | facts + params + geometry |
-| R-018 | FC-I08 | 同网络焊盘在铜层疑似未连通（分成多个连通组；按近似几何给出 P1 inferred，需结合 DRC 开路/未布线项复核） | inferred | P1 | facts + geometry |
+| R-018 | FC-I08 | 同网络焊盘在铜层未连通/疑似未连通（分成多个连通组）：无过孔、无覆铜、仅轴对齐矩形焊盘与走线的简单路径已通过 CAL-B 标定，可给 P1 deterministic；含过孔/覆铜/非轴对齐焊盘仍为 P1 inferred | deterministic/inferred | P1 | facts + geometry |
 
 ## 边界
 
@@ -93,6 +93,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 - 规则按失效类别组织，不绑定具体位号或芯片型号；设计意图来自 `--params`，手册事实来自 `--datasheet`。
 - 数值一律区间化：仅当区间下限确定越界时才 deterministic P0；区间跨阈值记 inferred（P1/P2），不使用经验默认值（如“去耦必须 <2mm”）。
 - 手册事实分保证值/典型值：`kind="typical"` 不得支撑 P0；同条件/引脚/单位/条件冲突一律弃判。
+- 独立标定：`tools/calibration.py` 在公开 fixture 副本上通过 lceda-pro 读回坐标、手算距离与 DRC 差分验证 CAL-A/CAL-B（15/15，见 `docs/calibration-result.md`）；R-018 仅对简单路径给 deterministic，含过孔/覆铜仍为 inferred。
 - 几何能力限定为已标定的双层正片板（层 1/2）：焊盘用旋转后的轴向包围盒，POURED 填充按外环+孔洞奇偶拆分独立铜岛、描边按折线拆分，ARC 按误差 ≤0.01mm 自适应采样；多层/负片内电层/盲埋孔（层跨度未知）、重复焊盘号、非金属化孔带网络、不可解析覆铜均记未知项，不硬下结论。R-018 铜层开路为近似几何结论（P1 inferred）。
 - 结论限定在本版本规则与已读取数据范围内；单工程只支持一个有效（非空）PCB 板，多个非空 PCB 板直接报错。
 
