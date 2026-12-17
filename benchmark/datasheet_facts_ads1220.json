@@ -1,0 +1,133 @@
+{
+  "schema_version": 2,
+  "_note": "Real datasheet facts for ADS1220IPWR and TPS7A2033PDBVR (TI official PDFs, downloaded 2026-12-17). Clamp model uses the datasheet Eq.3 rail-relative 0.3 V turn-on boundary (not a measured forward drop).",
+  "facts": [
+    {
+      "id": "DS-ADS-001",
+      "mpn": "ADS1220IPWR",
+      "pin": "12",
+      "property": "pin.abs_max_voltage",
+      "value": 7.0,
+      "unit": "V",
+      "source": {
+        "file": "ads1220.pdf",
+        "sha256": "04750dca978c823b35872989a1d54cab2111eb0165a7b17cbf2e696ed5b18604",
+        "revision": "SBAS501D (MAY 2013, revised MAY 2026)",
+        "page": 5,
+        "quote": "Power-supply voltage AVDD to AVSS –0.3 7 V",
+        "url": "https://www.ti.com/lit/ds/symlink/ads1220.pdf"
+      }
+    },
+    {
+      "id": "DS-ADS-002",
+      "mpn": "ADS1220IPWR",
+      "pin": "13",
+      "property": "pin.abs_max_voltage",
+      "value": 7.0,
+      "unit": "V",
+      "source": {
+        "file": "ads1220.pdf",
+        "sha256": "04750dca978c823b35872989a1d54cab2111eb0165a7b17cbf2e696ed5b18604",
+        "revision": "SBAS501D (MAY 2013, revised MAY 2026)",
+        "page": 5,
+        "quote": "Power-supply voltage DVDD to DGND –0.3 7 V",
+        "url": "https://www.ti.com/lit/ds/symlink/ads1220.pdf"
+      }
+    },
+    {
+      "id": "DS-ADS-003",
+      "mpn": "ADS1220IPWR",
+      "pin": "11",
+      "property": "pin.max_offset_from_supply",
+      "value": 0.3,
+      "unit": "V",
+      "source": {
+        "file": "ads1220.pdf",
+        "sha256": "04750dca978c823b35872989a1d54cab2111eb0165a7b17cbf2e696ed5b18604",
+        "revision": "SBAS501D (MAY 2013, revised MAY 2026)",
+        "page": 5,
+        "quote": "Analog input voltage AIN0/REFP1, AIN1, AIN2, AIN3/REFN1, REFP0, REFN0 AVSS – 0.3 AVDD + 0.3 V",
+        "url": "https://www.ti.com/lit/ds/symlink/ads1220.pdf"
+      },
+      "condition": {
+        "direction": "positive"
+      }
+    },
+    {
+      "id": "DS-ADS-004",
+      "mpn": "ADS1220IPWR",
+      "pin": "11",
+      "property": "pin.clamp_model",
+      "value": {
+        "type": "diode_to_vdd_and_gnd",
+        "vf_v": 0.3
+      },
+      "unit": null,
+      "source": {
+        "file": "ads1220.pdf",
+        "sha256": "04750dca978c823b35872989a1d54cab2111eb0165a7b17cbf2e696ed5b18604",
+        "revision": "SBAS501D (MAY 2013, revised MAY 2026)",
+        "page": 21,
+        "quote": "Electrostatic discharge (ESD) diodes to AVDD and AVSS protect the inputs. To prevent the ESD diodes from turning on, the absolute voltage on any input must stay within the range provided by Equation 3: AVSS – 0.3V < V(AINx) < AVDD + 0.3V",
+        "url": "https://www.ti.com/lit/ds/symlink/ads1220.pdf"
+      },
+      "condition": {
+        "model_note": "0.3 V rail-relative turn-on boundary from datasheet Eq.3; not a measured forward drop"
+      }
+    },
+    {
+      "id": "DS-ADS-005",
+      "mpn": "ADS1220IPWR",
+      "pin": "11",
+      "property": "pin.injection_current_max",
+      "value": 10,
+      "unit": "mA",
+      "source": {
+        "file": "ads1220.pdf",
+        "sha256": "04750dca978c823b35872989a1d54cab2111eb0165a7b17cbf2e696ed5b18604",
+        "revision": "SBAS501D (MAY 2013, revised MAY 2026)",
+        "page": 5,
+        "quote": "Input current Continuous, any pin except power supply pins –10 10 mA",
+        "url": "https://www.ti.com/lit/ds/symlink/ads1220.pdf"
+      }
+    },
+    {
+      "id": "DS-ADS-006",
+      "mpn": "ADS1220IPWR",
+      "pin": "2",
+      "property": "pin.max_offset_from_supply",
+      "value": 0.3,
+      "unit": "V",
+      "source": {
+        "file": "ads1220.pdf",
+        "sha256": "04750dca978c823b35872989a1d54cab2111eb0165a7b17cbf2e696ed5b18604",
+        "revision": "SBAS501D (MAY 2013, revised MAY 2026)",
+        "page": 5,
+        "quote": "Digital input voltage CS, SCLK, DIN, DOUT/ DRDY, DRDY, CLK DGND – 0.3 DVDD + 0.3 V",
+        "url": "https://www.ti.com/lit/ds/symlink/ads1220.pdf"
+      },
+      "condition": {
+        "direction": "positive"
+      }
+    },
+    {
+      "id": "DS-ADS-007",
+      "mpn": "TPS7A2033PDBVR",
+      "pin": null,
+      "property": "regulator.output_current_max",
+      "value": 300,
+      "unit": "mA",
+      "source": {
+        "file": "tps7a20.pdf",
+        "sha256": "05954c8f40c65207cf170890c4371d5c98864d7ed1c6d476dbde0c85ff3d1361",
+        "revision": "SBVS338H (MARCH 2020, revised JULY 2024)",
+        "page": 5,
+        "quote": "IOUT Output current 0 300 mA",
+        "url": "https://www.ti.com/lit/ds/symlink/tps7a20.pdf"
+      },
+      "condition": {
+        "table": "Recommended Operating Conditions"
+      }
+    }
+  ]
+}

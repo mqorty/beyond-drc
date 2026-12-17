@@ -3,7 +3,7 @@ name: beyond-drc
 description: 面向嘉立创EDA专业版 .eprj3 工程的只读复核（DRC 之后、打板之前）。离线解析元件/网表/焊盘几何，运行 18 条规则：供电去耦存在性、控制类命名引脚孤立、连接器-IC 位号直连、声明上拉支路与阻值；并在提供 --params 设计意图与 --datasheet 手册事实时核对耐压/相对供电偏移、断电钳位注入与二极管/MOS 反灌路径、上电顺序、PG→EN 互锁、RC 复位释放、TVS/保险丝选型匹配、电源负载余量、去耦距离、散热过孔、禁布区净空与同网络铜层连通性（开路检查）。输出带证据编号的 JSON/Markdown 报告与未知项；可选 --drc 无头调用 lceda-pro 取 PCB DRC 与逐页 ERC。当用户问“这块板 DRC 过了能不能打样”“帮我看看 .eprj3 的耐压/反灌/时序/保护/电源余量/布局”“读一下这个 .eprj3 工程”时使用。缺参数或手册事实时只给未知项，不做仿真或实测。
 license: Apache-2.0
 metadata:
-  version: 0.12.1
+  version: 0.13.0
 ---
 
 # beyond-drc
@@ -40,6 +40,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 - `--params` 支持 `pullups` 与 v0.11 的 `rails/states/signals/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（`geometry.keepouts` 定义禁布区）；格式见 `examples/constraints.example.json`。**所有参数段都在启动时做严格 schema 校验**（未知顶层字段、类型错误、逆序/非有限区间、非法枚举、缺失必填字段均返回 `ok:false`、退出码 2，不会崩溃或静默跳过）；语义层面的位号/引脚/网络名不在工程中则在对应规则里转为未知项。未提供某段时，对应规则在 `rule_runs` 中标记 `not_configured`（不产生发现与未知项）。
 - `--datasheet` 读入 `datasheet_facts.json`（schema_version 1/2），每条事实必须带 `source{file,sha256(64位十六进制),revision,page,quote}`；`id` 唯一、`pin` 精确匹配（带引脚的事实不会匹配其他引脚或元件级查询）；事实的 value/unit/condition/kind 任一不同即按冲突记未知项。`kind="typical"` 的典型值/估算值**不得支撑 P0**，命中时自动降级为 `P2 inferred` 并在 claim 标注“典型值”；缺事实、冲突、单位不符、条件不匹配一律记未知项，不猜测。
 - `scripts/template_facts.py <工程> --out out/templates` 可从工程 facts 生成**未确认**的 `params.template.json` 与 `datasheet_facts.template.json`：只列候选位号/MPN/引脚/网络，所有电气数值与手册来源留空。Agent 必须先向用户逐项确认，不得把模板当作有效事实或已确认参数填入 review。
+- `--drc-all-violations`（配合 `--drc`）：把每个 PCB 的完整违规列表写入 `meta.external.drc.pcb[].result.violations`（默认只保留前 20 条），供标定/差分工作流使用。
 - `--drc` 在工程临时副本上启动 `lceda-pro` 无头会话（实测 4.1.128），逐个 PCB 与逐页原理图取 DRC/ERC。只有全部预期文档都成功返回有效结果、PCB 0 违规且原理图 0 error/fatalError 时 `all_green=true`；任何缺页、打开失败、结果格式异常都会使 `complete=false`、`all_green=false`，并新增一条未知项。本机没有 `lceda-pro` 或调用失败返回 `ok:false`（退出码 2）。**DRC 联合门控**：`--drc` 先于规则运行；若 DRC 报 `Netlist Error`（原理图与 PCB 网表不一致），所有依赖网表/元件属性的 deterministic finding 统一降级为 `P2 inferred` 并加“待验证（DRC 报 Netlist Error…）”，同时新增一条 `about=project` 未知项要求重新同步网表。
 - 缺少工程文件或脚本不存在：直接说明，不得编造带 `E-` 编号的结论，也不得引用旧报告。
 
@@ -93,7 +94,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 - 规则按失效类别组织，不绑定具体位号或芯片型号；设计意图来自 `--params`，手册事实来自 `--datasheet`。
 - 数值一律区间化：仅当区间下限确定越界时才 deterministic P0；区间跨阈值记 inferred（P1/P2），不使用经验默认值（如“去耦必须 <2mm”）。
 - 手册事实分保证值/典型值：`kind="typical"` 不得支撑 P0；同条件/引脚/单位/条件冲突一律弃判。
-- 独立标定：`tools/calibration.py` 在公开 fixture 副本上通过 lceda-pro 读回坐标、手算距离与 DRC 差分验证 CAL-A/CAL-B（15/15，见 `docs/calibration-result.md`）；R-018 仅对简单路径给 deterministic，含过孔/覆铜仍为 inferred。
+- 独立标定：`tools/calibration.py` 在公开 fixture 副本上通过 lceda-pro 读回坐标、手算距离与 DRC 差分验证 CAL-A/B/C/D（24/24，见 `docs/calibration-result.md`）；R-018 仅对简单路径给 deterministic，含过孔/覆铜仍为 inferred；R-012/R-013 入口顺序遇覆铜或额外 T 分支焊盘按未知项弃判。
 - 几何能力限定为已标定的双层正片板（层 1/2）：焊盘用旋转后的轴向包围盒，POURED 填充按外环+孔洞奇偶拆分独立铜岛、描边按折线拆分，ARC 按误差 ≤0.01mm 自适应采样；多层/负片内电层/盲埋孔（层跨度未知）、重复焊盘号、非金属化孔带网络、不可解析覆铜均记未知项，不硬下结论。R-018 铜层开路为近似几何结论（P1 inferred）。
 - 结论限定在本版本规则与已读取数据范围内；单工程只支持一个有效（非空）PCB 板，多个非空 PCB 板直接报错。
 

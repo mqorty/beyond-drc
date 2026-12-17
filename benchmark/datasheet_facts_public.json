@@ -1,0 +1,198 @@
+{
+  "schema_version": 2,
+  "_note": "Real datasheet facts extracted from official PDFs on 2026-12-17 for public fixture parts AD5941BCPZ and TPS3808G33DBVR. Values are maximum/limit ratings unless stated; typical values are marked kind=typical.",
+  "facts": [
+    {
+      "id": "DS-PUB-001",
+      "mpn": "AD5941BCPZ",
+      "pin": "6",
+      "property": "pin.abs_max_voltage",
+      "value": 3.9,
+      "unit": "V",
+      "source": {
+        "file": "ad5940.pdf",
+        "sha256": "b4842afc9c3558cd86e9d87cbe9b8cb713fbc525611ae5e551df243dedf36830",
+        "revision": "Rev. G",
+        "page": 18,
+        "quote": "DVDD to DGND −0.3 V to +3.9 V",
+        "url": "https://www.analog.com/media/en/technical-documentation/data-sheets/AD5940.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-002",
+      "mpn": "AD5941BCPZ",
+      "pin": "26",
+      "property": "pin.abs_max_voltage",
+      "value": 3.9,
+      "unit": "V",
+      "source": {
+        "file": "ad5940.pdf",
+        "sha256": "b4842afc9c3558cd86e9d87cbe9b8cb713fbc525611ae5e551df243dedf36830",
+        "revision": "Rev. G",
+        "page": 18,
+        "quote": "IOVDD to DGND −0.3 V to +3.9 V",
+        "url": "https://www.analog.com/media/en/technical-documentation/data-sheets/AD5940.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-003",
+      "mpn": "AD5941BCPZ",
+      "pin": "30",
+      "property": "pin.abs_max_voltage",
+      "value": 3.9,
+      "unit": "V",
+      "source": {
+        "file": "ad5940.pdf",
+        "sha256": "b4842afc9c3558cd86e9d87cbe9b8cb713fbc525611ae5e551df243dedf36830",
+        "revision": "Rev. G",
+        "page": 18,
+        "quote": "AVDD to AGND −0.3 V to +3.9 V",
+        "url": "https://www.analog.com/media/en/technical-documentation/data-sheets/AD5940.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-004",
+      "mpn": "AD5941BCPZ",
+      "pin": "41",
+      "property": "pin.abs_max_voltage",
+      "value": 3.9,
+      "unit": "V",
+      "source": {
+        "file": "ad5940.pdf",
+        "sha256": "b4842afc9c3558cd86e9d87cbe9b8cb713fbc525611ae5e551df243dedf36830",
+        "revision": "Rev. G",
+        "page": 18,
+        "quote": "AVDD to AGND −0.3 V to +3.9 V",
+        "url": "https://www.analog.com/media/en/technical-documentation/data-sheets/AD5940.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-005",
+      "mpn": "TPS3808G33DBVR",
+      "pin": "6",
+      "property": "pin.abs_max_voltage",
+      "value": 7.0,
+      "unit": "V",
+      "source": {
+        "file": "tps3808.pdf",
+        "sha256": "b25476cfb25be6ec75733b5a468123cc01a57996e4d75981cef11523876b0c83",
+        "revision": "SBVS050N (MAY 2004, revised AUGUST 2026)",
+        "page": 5,
+        "quote": "VDD –0.3 7 V",
+        "url": "https://www.ti.com/lit/ds/symlink/tps3808.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-006",
+      "mpn": "TPS3808G33DBVR",
+      "pin": "1",
+      "property": "pin.abs_max_voltage",
+      "value": 7.0,
+      "unit": "V",
+      "source": {
+        "file": "tps3808.pdf",
+        "sha256": "b25476cfb25be6ec75733b5a468123cc01a57996e4d75981cef11523876b0c83",
+        "revision": "SBVS050N (MAY 2004, revised AUGUST 2026)",
+        "page": 5,
+        "quote": "VRESET, VMR, VSENSE –0.3 7 V",
+        "url": "https://www.ti.com/lit/ds/symlink/tps3808.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-007",
+      "mpn": "TPS3808G33DBVR",
+      "pin": "3",
+      "property": "pin.abs_max_voltage",
+      "value": 7.0,
+      "unit": "V",
+      "source": {
+        "file": "tps3808.pdf",
+        "sha256": "b25476cfb25be6ec75733b5a468123cc01a57996e4d75981cef11523876b0c83",
+        "revision": "SBVS050N (MAY 2004, revised AUGUST 2026)",
+        "page": 5,
+        "quote": "VRESET, VMR, VSENSE –0.3 7 V",
+        "url": "https://www.ti.com/lit/ds/symlink/tps3808.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-008",
+      "mpn": "TPS3808G33DBVR",
+      "pin": "5",
+      "property": "pin.abs_max_voltage",
+      "value": 7.0,
+      "unit": "V",
+      "source": {
+        "file": "tps3808.pdf",
+        "sha256": "b25476cfb25be6ec75733b5a468123cc01a57996e4d75981cef11523876b0c83",
+        "revision": "SBVS050N (MAY 2004, revised AUGUST 2026)",
+        "page": 5,
+        "quote": "VRESET, VMR, VSENSE –0.3 7 V",
+        "url": "https://www.ti.com/lit/ds/symlink/tps3808.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-009",
+      "mpn": "TPS3808G33DBVR",
+      "pin": "4",
+      "property": "pin.max_offset_from_supply",
+      "value": 0.3,
+      "unit": "V",
+      "source": {
+        "file": "tps3808.pdf",
+        "sha256": "b25476cfb25be6ec75733b5a468123cc01a57996e4d75981cef11523876b0c83",
+        "revision": "SBVS050N (MAY 2004, revised AUGUST 2026)",
+        "page": 5,
+        "quote": "VCT –0.3 VDD + 0.3 V",
+        "url": "https://www.ti.com/lit/ds/symlink/tps3808.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-010",
+      "mpn": "TPS22918DBVR",
+      "pin": "1",
+      "property": "pin.abs_max_voltage",
+      "value": 6.0,
+      "unit": "V",
+      "source": {
+        "file": "tps22918.pdf",
+        "sha256": "766d8364c068a616f89506ab8bc777162d8716edc8a6a5d939ebdf4ed2aeb046",
+        "revision": "SLVSD76C (FEBRUARY 2016, revised JULY 2017)",
+        "page": 4,
+        "quote": "VIN Input voltage –0.3 6 V",
+        "url": "https://www.ti.com/lit/ds/symlink/tps22918.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-011",
+      "mpn": "TPS22918DBVR",
+      "pin": "6",
+      "property": "pin.abs_max_voltage",
+      "value": 6.0,
+      "unit": "V",
+      "source": {
+        "file": "tps22918.pdf",
+        "sha256": "766d8364c068a616f89506ab8bc777162d8716edc8a6a5d939ebdf4ed2aeb046",
+        "revision": "SLVSD76C (FEBRUARY 2016, revised JULY 2017)",
+        "page": 4,
+        "quote": "VOUT Output voltage –0.3 6 V",
+        "url": "https://www.ti.com/lit/ds/symlink/tps22918.pdf"
+      }
+    },
+    {
+      "id": "DS-PUB-012",
+      "mpn": "TPS22918DBVR",
+      "pin": "3",
+      "property": "pin.abs_max_voltage",
+      "value": 6.0,
+      "unit": "V",
+      "source": {
+        "file": "tps22918.pdf",
+        "sha256": "766d8364c068a616f89506ab8bc777162d8716edc8a6a5d939ebdf4ed2aeb046",
+        "revision": "SLVSD76C (FEBRUARY 2016, revised JULY 2017)",
+        "page": 4,
+        "quote": "VON ON voltage –0.3 6 V",
+        "url": "https://www.ti.com/lit/ds/symlink/tps22918.pdf"
+      }
+    }
+  ]
+}

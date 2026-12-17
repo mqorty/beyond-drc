@@ -323,6 +323,125 @@ def run_cal_b(out_dir: Path) -> dict:
     }
 
 
+_DELETE_VIA_JS = r"""
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const ops=__OPS__;
+const out={deleted:false,remainingBefore:0,remainingAfter:0};
+for(let i=0;i<80;i++){ if(await eda.dmt_Project.waitForReady().catch(()=>false)) break; await sleep(250);}
+const pcbs=await eda.dmt_Pcb.getAllPcbsInfo();
+const tab=await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
+await eda.dmt_EditorControl.waitForDocumentReady(tab);
+await sleep(600);
+const before=(await eda.pcb_PrimitiveVia.getAll()).filter(v=>v.net===ops.net);
+out.remainingBefore=before.length;
+out.deleted=await eda.pcb_PrimitiveVia.delete(ops.ids);
+await sleep(500);
+out.remainingAfter=(await eda.pcb_PrimitiveVia.getAll()).filter(v=>v.net===ops.net).length;
+out.saved=await eda.pcb_Document.save();
+await sleep(800);
+return out;
+"""
+
+
+def run_cal_c(out_dir: Path) -> dict:
+    """Delete the bridge via on RESET# and compare R-018 plus DRC delta."""
+    project = copy_fixture(out_dir / "CAL-C")
+    editor = invoke(project, _READ_JS)
+    vias = [
+        v for v in editor.get("vias") or []
+        if v.get("net") == "RESET#" and abs(v["x"] * MIL_TO_MM - 17.145) <= 0.1 and abs(v["y"] * MIL_TO_MM + 12.8579) <= 0.1
+    ]
+    if not vias:
+        return {"ok": False, "error": "RESET# bridge via not found in editor"}
+    via = vias[0]
+    baseline = run_drc(project)
+    baseline_total = baseline["summary"]["pcb_violations"]
+    ops = {"net": "RESET#", "ids": [via["id"]]}
+    deleted = invoke(project, _DELETE_VIA_JS.replace("__OPS__", json.dumps(ops)))
+    readback = invoke(project, _READ_JS)
+    remaining_ids = [v["id"] for v in readback.get("vias") or [] if v.get("net") == "RESET#"]
+    facts_open = build_facts(project)
+    hits_open, _ = rule_copper_open(facts_open)
+    target_claim = next((h["claim"] for h in hits_open if "RESET#" in h["claim"]), None)
+    drc_open = run_drc(project)
+    open_total = drc_open["summary"]["pcb_violations"]
+    checks = [
+        {"id": "CAL-C-01", "check": "editor_deleted_via_saved", "pass": deleted.get("deleted") is True and deleted.get("saved") is True,
+         "remaining_after": deleted.get("remainingAfter")},
+        {"id": "CAL-C-02", "check": "readback_confirms_via_absent", "pass": via["id"] not in remaining_ids,
+         "via_id": via["id"], "remaining_ids": remaining_ids},
+        {"id": "CAL-C-03", "check": "rule_r018_flags_open_after_via_delete",
+         "pass": target_claim is not None and "2 个连通组" in (target_claim or ""), "claim": target_claim},
+        {"id": "CAL-C-04", "check": "drc_violations_increase_after_via_delete", "pass": open_total > baseline_total,
+         "baseline_total": baseline_total, "open_total": open_total, "delta": open_total - baseline_total},
+        {"id": "CAL-C-05", "check": "r018_remains_inferred_with_via_present",
+         "pass": target_claim is not None and "待验证" in (target_claim or "")},
+    ]
+    truth_path = out_dir / "CAL-C_truth.csv"
+    with truth_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["item", "value"])
+        writer.writerow(["target_net", "RESET#"])
+        writer.writerow(["deleted_via_id", via["id"]])
+        writer.writerow(["via_coords_mm", f"{via['x'] * MIL_TO_MM:.4f},{via['y'] * MIL_TO_MM:.4f}"])
+        writer.writerow(["drc_baseline_total", baseline_total])
+        writer.writerow(["drc_open_total", open_total])
+        writer.writerow(["r018_claim", target_claim or ""])
+    return {"ok": all(c["pass"] for c in checks), "checks": checks, "truth_csv": truth_path.as_posix()}
+
+
+_REBUILD_POUR_JS = r"""
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const out={rebuilt:false,saved:false};
+for(let i=0;i<80;i++){ if(await eda.dmt_Project.waitForReady().catch(()=>false)) break; await sleep(250);}
+const pcbs=await eda.dmt_Pcb.getAllPcbsInfo();
+const tab=await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
+await eda.dmt_EditorControl.waitForDocumentReady(tab);
+await sleep(600);
+await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
+await sleep(2500);
+out.rebuilt=true;
+out.saved=await eda.pcb_Document.save();
+await sleep(800);
+return out;
+"""
+
+
+def run_cal_d(out_dir: Path) -> dict:
+    """Rebuild copper pours in editor and confirm parsed islands/pad connectivity are preserved."""
+    from bdrc.copper import get_copper_graph
+    project = copy_fixture(out_dir / "CAL-D")
+    before_facts = build_facts(project)
+    before_summary = get_copper_graph(before_facts).net_summary("GND")
+    result = invoke(project, _REBUILD_POUR_JS)
+    after_facts = build_facts(project)
+    after_summary = get_copper_graph(after_facts).net_summary("GND")
+    pours = after_facts.get("geometry", {}).get("pours") or []
+    parsed_fills = sum(len(p.get("fills") or []) for p in pours if p.get("fills"))
+    checks = [
+        {"id": "CAL-D-01", "check": "editor_rebuilt_pours_and_saved",
+         "pass": result.get("rebuilt") is True and result.get("saved") is True},
+        {"id": "CAL-D-02", "check": "gnd_pad_count_preserved",
+         "pass": before_summary["pad_count"] == after_summary["pad_count"],
+         "before": before_summary["pad_count"], "after": after_summary["pad_count"]},
+        {"id": "CAL-D-03", "check": "gnd_connected_group_count_preserved",
+         "pass": before_summary["connected_groups"] == after_summary["connected_groups"],
+         "before": before_summary["connected_groups"], "after": after_summary["connected_groups"]},
+        {"id": "CAL-D-04", "check": "poured_fills_still_parsed",
+         "pass": parsed_fills > 0, "parsed_fills": parsed_fills,
+         "pour_records": len(pours)},
+    ]
+    truth_path = out_dir / "CAL-D_truth.csv"
+    with truth_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["item", "before", "after"])
+        writer.writerow(["gnd_pad_count", before_summary["pad_count"], after_summary["pad_count"]])
+        writer.writerow(["gnd_connected_groups", before_summary["connected_groups"], after_summary["connected_groups"]])
+        writer.writerow(["gnd_unknown", len(before_summary["unknown"]), len(after_summary["unknown"])])
+        writer.writerow(["poured_fills_parsed", "", parsed_fills])
+    return {"ok": all(c["pass"] for c in checks), "checks": checks, "truth_csv": truth_path.as_posix()}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default="out/calibration")
@@ -334,17 +453,22 @@ def main(argv=None) -> int:
     try:
         cal_a = run_cal_a(out_dir)
         cal_b = run_cal_b(out_dir)
+        cal_c = run_cal_c(out_dir)
+        cal_d = run_cal_d(out_dir)
     except Exception as exc:  # noqa: BLE001 - report calibration failure as JSON
         payload = {"ok": False, "error": str(exc)}
         (out_dir / "results.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(payload, ensure_ascii=False))
         return 2
-    payload = {"ok": bool(cal_a.get("ok") and cal_b.get("ok")), "CAL-A": cal_a, "CAL-B": cal_b}
+    payload = {"ok": bool(cal_a.get("ok") and cal_b.get("ok") and cal_c.get("ok") and cal_d.get("ok")),
+               "CAL-A": cal_a, "CAL-B": cal_b, "CAL-C": cal_c, "CAL-D": cal_d}
     (out_dir / "results.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps({
         "ok": payload["ok"],
         "CAL-A": {"ok": cal_a.get("ok"), "checks": len(cal_a.get("checks", []))},
         "CAL-B": {"ok": cal_b.get("ok"), "checks": len(cal_b.get("checks", []))},
+        "CAL-C": {"ok": cal_c.get("ok"), "checks": len(cal_c.get("checks", []))},
+        "CAL-D": {"ok": cal_d.get("ok"), "checks": len(cal_d.get("checks", []))},
         "out": out_dir.as_posix(),
     }, ensure_ascii=False))
     if not payload["ok"]:

@@ -502,6 +502,30 @@ class CopperOrderCheckTests(unittest.TestCase):
         self.assertEqual(len(order_hits), 1)
         self.assertEqual((order_hits[0]["severity"], order_hits[0]["channel"]), ("P1", "inferred"))
 
+    def test_t_branch_extra_pad_abstains_order_check(self):
+        pads = {"J1": {"1": pad("J1", 1, 0, 0, net="SIG")},
+                "D1": {"1": pad("D1", 1, 2, 0, net="SIG"), "2": pad("D1", 2, 2, -2, net="GND")},
+                "U2": {"1": pad("U2", 1, 10, 0, net="SIG")},
+                "C1": {"1": pad("C1", 1, 5, 3, net="SIG")}}
+        tracks = [track("SIG", 1, 0, 0, 10, 0), track("SIG", 1, 5, 0, 5, 3)]
+        facts = self._tvs_facts(pads, tracks, self._ds())
+        hits, unknowns = rule_tvs_protection(facts, self._tvs_params())
+        self.assertEqual(hits, [])
+        self.assertTrue(any("T 分支" in u["missing"] or "走线顺序未验证" in u["missing"] for u in unknowns))
+
+    def test_pour_on_protected_net_abstains_order_check(self):
+        pads = {"J1": {"1": pad("J1", 1, 0, 0, net="SIG")},
+                "D1": {"1": pad("D1", 1, 2, 0, net="SIG"), "2": pad("D1", 2, 2, -2, net="GND")},
+                "U2": {"1": pad("U2", 1, 10, 0, net="SIG")}}
+        tracks = [track("SIG", 1, 0, 0, 10, 0)]
+        facts = self._tvs_facts(pads, tracks, self._ds())
+        poly = [(0.0, -0.2), (10.0, -0.2), (10.0, 0.2), (0.0, 0.2)]
+        facts["geometry"]["pours"] = [{"net": "SIG", "layer": 1, "name": "P1", "polygons": [poly],
+                                       "fills": [{"fill": True, "polygons": [poly], "strokes": [], "width_mm": 0.0}]}]
+        hits, unknowns = rule_tvs_protection(facts, self._tvs_params())
+        self.assertEqual(hits, [])
+        self.assertTrue(any("覆铜" in u["missing"] for u in unknowns))
+
     def test_copper_disconnected_is_deterministic_finding(self):
         pads = {"J1": {"1": pad("J1", 1, 0, 0, net="SIG")}, "D1": {"1": pad("D1", 1, 10, 5, net="SIG"), "2": pad("D1", 2, 10, 3, net="GND")},
                 "U2": {"1": pad("U2", 1, 2, 0, net="SIG")}}

@@ -131,7 +131,8 @@ def cmd_review(args) -> int:
             raise ProjectError(str(exc))
         datasheet_display = f" --datasheet {_quote(_display_path(ds_path))}"
         facts["_datasheet"] = datasheet
-    drc = run_drc(args.project) if getattr(args, "drc", False) else None
+    all_violations = bool(getattr(args, "drc_all_violations", False))
+    drc = run_drc(args.project, all_violations=all_violations) if getattr(args, "drc", False) else None
     runs, hits, loose_unknowns = run_rules(facts, params)
     apply_netlist_gate(hits, loose_unknowns, drc)
     out = Path(args.out) if args.out else Path("out") / "review"
@@ -144,6 +145,8 @@ def cmd_review(args) -> int:
     )
     if drc is not None:
         command += " --drc"
+        if all_violations:
+            command += " --drc-all-violations"
     report = build_report(
         facts, runs, hits, loose_unknowns, input_display, command, drc=drc
     )
@@ -184,6 +187,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--drc",
         action="store_true",
         help="also run lceda-pro headless PCB/SCH DRC on a temp copy and record the result",
+    )
+    p_review.add_argument(
+        "--drc-all-violations",
+        action="store_true",
+        help="with --drc, export the complete PCB violation list instead of the first 20 items",
     )
     p_review.set_defaults(func=cmd_review)
     return parser

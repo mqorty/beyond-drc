@@ -410,6 +410,19 @@ class CopperGraph:
     def net_has_pour(self, net):
         return any(self.nodes[nid]["type"] in ("pour", "pour_stroke") for nid in self.net_nodes.get(net, []))
 
+    def net_is_branching(self, net):
+        """True when the copper graph for net has a junction (degree > 2).
+
+        A simple series path (pads + track segments + vias) has max degree 2;
+        a T-branch/junction has a node with three or more neighbours, so
+        shortest-path entry ordering is not a valid model.
+        """
+        degree = defaultdict(int)
+        for a, b in self.edges.get(net, []):
+            degree[a] += 1
+            degree[b] += 1
+        return any(value > 2 for value in degree.values())
+
 
 def _bbox(node):
     kind = node["type"]

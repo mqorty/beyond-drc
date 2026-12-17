@@ -352,5 +352,36 @@ class ToolingV012Tests(unittest.TestCase):
                 validate_params(case["params"])
 
 
+    def test_cli_accepts_drc_all_violations_flag(self):
+        from beyond_drc import build_parser
+        args = build_parser().parse_args(["review", "x", "--drc", "--drc-all-violations"])
+        self.assertTrue(args.drc)
+        self.assertTrue(args.drc_all_violations)
+
+
+class RealDatasheetBenchmarkTests(unittest.TestCase):
+    def test_real_datasheet_files_load_with_provenance(self):
+        from bdrc.datasheet import load_datasheet
+        for name in ("public", "ads1220", "stm32rct6"):
+            ds = load_datasheet(ROOT / "benchmark" / f"datasheet_facts_{name}.json")
+            self.assertGreaterEqual(len(ds["facts"]), 5, name)
+            for fact in ds["facts"]:
+                self.assertEqual(len(fact["source"]["sha256"]), 64)
+                self.assertTrue(fact["source"].get("url", "").startswith("https://"))
+                self.assertTrue(fact["source"]["quote"])
+            self.assertEqual(ds["schema_version"], 2)
+
+    def test_real_datasheet_manifest_valid(self):
+        manifest = json.loads((ROOT / "benchmark" / "real_datasheet_manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(manifest["cases"]), 18)
+        for case in manifest["cases"]:
+            self.assertIn(case["kind"], ("violation", "counterexample", "unknown"))
+            validate_params(case["params"])
+            self.assertTrue((ROOT / case["datasheet"]).is_file())
+        caps = {c["capability"] for c in manifest["cases"]}
+        self.assertEqual(caps, {"abs_max", "relative_supply", "backfeed_injection",
+                                "power_budget", "protection_tvs", "protection_fuse"})
+
+
 if __name__ == "__main__":
     unittest.main()

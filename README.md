@@ -14,7 +14,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
 
-## 已实现规则（v0.12.1）
+## 已实现规则（v0.13.0）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -178,7 +178,7 @@ python examples/public-case/reproduce.py
 ## 发布包
 
 ```bash
-python tools/build_release.py   # 生成 dist/beyond-drc-0.12.1.zip（确定性压缩，输出 sha256）
+python tools/build_release.py   # 生成 dist/beyond-drc-0.13.0.zip（确定性压缩，输出 sha256）
 ```
 
 发布包采用白名单：只含 `SKILL.md`、`README.md`、`LICENSE`、`scripts/`、`references/`、`examples/`（其中 `examples/public-case/AD5941-EIS` 为随案例打包的公开 fixture，保证解压后可运行 `reproduce.py`）；`tools/`、`tests/`、`docs/`、`out/` 不入包。重复构建字节一致。
@@ -189,7 +189,7 @@ python tools/build_release.py   # 生成 dist/beyond-drc-0.12.1.zip（确定性�
 python -m unittest discover -s tests -v
 ```
 
-272 个测试，覆盖记录流解析、fixture 事实抽取、拓扑与 14 条工程约束规则的正负例/未知项、严格参数 schema、统一区间语义与 P0 降级、手册事实 v2、铜图与几何修正、报告状态/指纹/只读建议与 missing_inputs、DRC Netlist 门控、模板生成、工程基准清单、公开案例复现与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+277 个测试，覆盖记录流解析、fixture 事实抽取、拓扑与 14 条工程约束规则的正负例/未知项、严格参数 schema、统一区间语义与 P0 降级、手册事实 v2、铜图与几何修正、报告状态/指纹/只读建议与 missing_inputs、DRC Netlist 门控、模板生成、工程基准清单、公开案例复现与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -236,15 +236,16 @@ beyond-drc/
 │   ├── test_p2_rules.py           # P2 规则测试（保险丝/禁布区净空/覆铜路径）
 │   ├── test_copper.py             # 铜连通/覆铜布尔/坐标变换/顺序检查测试
 │   ├── test_v011_trust.py         # v0.11 schema/区间/手册 v2/报告契约测试
-│   ├── test_v012_evidence.py      # v0.12 事实适用性/几何/指纹/DRC 门控/模板测试
-│   └── test_*.py                  # 其余 unittest 测试（共 272 个）
+│   ├── test_v012_evidence.py      # v0.12 事实适用性/几何/指纹/DRC 门控/模板/真实手册清单测试
+│   └── test_*.py                  # 其余 unittest 测试（共 276 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
 │   ├── build_release.py           # 白名单发布包（dist/beyond-drc-<version>.zip）
 │   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）
 │   ├── mutate_sch_value.py        # 早期 Value 单点变异工具
 │   ├── benchmark_v2.py            # 30 个合成规则矩阵（违规/反例/缺事实）基准
 │   ├── benchmark_project.py       # 工程级 CLI 基准运行器（13 个公开 fixture 案例）
-│   ├── calibration.py             # CAL-A/CAL-B：编辑器回读/手算/DRC 差分独立标定
+│   ├── calibration.py             # CAL-A/B/C/D：编辑器回读/手算/DRC 差分独立标定
+│   ├── prepare_bench_project.py   # 本地派生 stm32 保护链走线（真实手册 TVS/保险丝基准）
 │   └── apply_import_changes.py    # 无头 importChanges 同步原理图→PCB
 ├── docs/
 │   ├── decisions.md               # 决策记录
@@ -255,7 +256,8 @@ beyond-drc/
 │   ├── blind-test.md              # ADS1220 冻结规则准盲测（检出/误报/弃判）
 │   ├── benchmark-v2.md            # v0.11 合成基准与 v0.10 评审缺陷修复对照
 │   ├── calibration-plan.md        # CAL-A/CAL-B 标定方案与边界
-│   ├── calibration-result.md      # CAL-A/CAL-B 实际结果（15/15）
+│   ├── calibration-result.md      # CAL-A/B/C/D 实际结果（24/24）
+│   ├── real-datasheet-benchmark.md # 7 份官方手册来源与 18/18 真实手册基准
 │   └── submission-2000.md         # 2000 字作品简述
 └── LICENSE                        # Apache-2.0
 ```

@@ -169,6 +169,13 @@
 - 修复 `cli_drc.summarize_drc`：PCB `passed=false` 且存在有效 result 时视为取证完整（`complete=true, all_green=false`），不再把真实违规误记为取证不完整。
 - 新增 `docs/calibration-result.md`；测试 270→272；benchmark_v2 30/30（CU-01 更新为 deterministic）；project benchmark 13/13；版本 0.12.1。
 
+## D-028 v0.13.0 真实官方手册基准与扩展标定（2026-12-17）
+- 下载/读取 7 份官方手册（TI ADS1220/TPS7A20/TPS3808/TPS22918、ADI AD5940/AD5941、Bourns SMAJ5.0CA/MF-USMF005-2），抽取真实最大/限制额定与原文、页码、URL、sha256，生成 `benchmark/datasheet_facts_{public,ads1220,stm32rct6}.json`（PDF 不入库，可凭 URL+sha256 复核）。
+- `benchmark/real_datasheet_manifest.json` 用完整 CLI 覆盖耐压 R-005、相对供电 R-006、反灌注入 R-007、余量 R-014、TVS R-012、保险丝 R-013 的违规/反例/弃判共 18 例，实际运行 18/18 通过；本地工程缺失时自动 skipped；stm32 保护链本地派生副本由 `tools/prepare_bench_project.py` 补 3 条走线并保留原始工程不变。
+- 标定扩展：`tools/calibration.py` 新增 CAL-C（删 RESET# 桥接过孔：R-018 命中 2 连通组、DRC 120→122、保持 inferred）与 CAL-D（覆铜重建往返：GND 33 焊盘/1 连通组/54 fill 保持）；四套 24/24 通过。新增 `--drc-all-violations` 导出完整违规列表。
+- R-012/R-013 入口顺序遇覆铜或额外 T 分支焊盘按未知项弃判；R-018 仅对无过孔/无覆铜轴对齐简单路径给 deterministic。
+- 测试 272→277；benchmark_v2 30/30；project benchmark 13/13；real-datasheet benchmark 18/18；calibration 24/24；版本 0.13.0。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

@@ -21,6 +21,7 @@ from .eprj3 import ProjectError, load_project
 
 _JS = r"""
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const includeAllViolations = __INCLUDE_ALL__;
 const out = { version: null, pcb: [], sch: [], expected: { pcb: 0, sch_pages: 0 } };
 try { out.version = eda.sys_Environment.getEditorCurrentVersion(); } catch (e) { out.versionError = String(e); }
 
@@ -57,7 +58,7 @@ for (const p of pcbList) {
         totalCount: r.totalCount,
         failedItems: r.failedItems,
         netlistErrors: netlistErrors,
-        violations: allViolations.slice(0, 20)
+        violations: includeAllViolations ? allViolations : allViolations.slice(0, 20)
       };
     }
   } catch (e) { item.error = String(e); }
@@ -260,8 +261,13 @@ def _run(cmd, timeout):
         raise ProjectError(f"lceda-pro timed out after {timeout}s: {' '.join(cmd[:2])}") from exc
 
 
-def run_drc(project_path, timeout: int = 300) -> dict:
-    """Return lceda-pro DRC/ERC result for a temp copy of the project."""
+def run_drc(project_path, timeout: int = 300, all_violations: bool = False) -> dict:
+    """Return lceda-pro DRC/ERC result for a temp copy of the project.
+
+    By default each PCB keeps the first 20 violations to bound report size;
+    ``all_violations=True`` exports the complete violation list (used for
+    calibration/diff workflows).
+    """
     exe = find_cli()
     if not exe:
         raise ProjectError("lceda-pro not found on PATH; cannot run --drc")
@@ -283,7 +289,7 @@ def run_drc(project_path, timeout: int = 300) -> dict:
             raise ProjectError("lceda-pro open returned no sessionId")
 
         js_path = Path(tmp) / "drc.js"
-        js_path.write_text(_JS, encoding="utf-8")
+        js_path.write_text(_JS.replace("__INCLUDE_ALL__", "true" if all_violations else "false"), encoding="utf-8")
         try:
             res = _run(
                 [

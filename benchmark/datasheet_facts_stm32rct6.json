@@ -1,0 +1,100 @@
+{
+  "schema_version": 2,
+  "_note": "Real datasheet facts for SMAJ5.0CA (Bourns SMAJ series) and MF-USMF005-2 (Bourns MF-USMF series), downloaded 2026-12-17.",
+  "facts": [
+    {
+      "id": "DS-STM-001",
+      "mpn": "SMAJ5.0CA",
+      "pin": null,
+      "property": "tvs.vrwm",
+      "value": 5.0,
+      "unit": "V",
+      "source": {
+        "file": "smaj_bourns.pdf",
+        "sha256": "39fd714538fc4ff8f6f43bdae9f11b5278a0e80fe32bfec07b2391d7df069195",
+        "revision": "Bourns SMAJ series datasheet (downloaded 2026-12-17)",
+        "page": 2,
+        "quote": "SMAJ5.0A HE SMAJ5.0CA TE 6.40 7.00 10 5.0 800 9.2 43.5 12.0 217.5",
+        "url": "https://www.bourns.com/docs/Product-Datasheets/SMAJ.pdf"
+      }
+    },
+    {
+      "id": "DS-STM-002",
+      "mpn": "SMAJ5.0CA",
+      "pin": null,
+      "property": "tvs.clamping_voltage",
+      "value": 9.2,
+      "unit": "V",
+      "source": {
+        "file": "smaj_bourns.pdf",
+        "sha256": "39fd714538fc4ff8f6f43bdae9f11b5278a0e80fe32bfec07b2391d7df069195",
+        "revision": "Bourns SMAJ series datasheet (downloaded 2026-12-17)",
+        "page": 2,
+        "quote": "SMAJ5.0A HE SMAJ5.0CA TE 6.40 7.00 10 5.0 800 9.2 43.5 12.0 217.5",
+        "url": "https://www.bourns.com/docs/Product-Datasheets/SMAJ.pdf"
+      },
+      "condition": {
+        "pulse": "10/1000us",
+        "current_a": 43.5
+      }
+    },
+    {
+      "id": "DS-STM-003",
+      "mpn": "SMAJ5.0CA",
+      "pin": null,
+      "property": "tvs.clamping_voltage",
+      "value": 12.0,
+      "unit": "V",
+      "source": {
+        "file": "smaj_bourns.pdf",
+        "sha256": "39fd714538fc4ff8f6f43bdae9f11b5278a0e80fe32bfec07b2391d7df069195",
+        "revision": "Bourns SMAJ series datasheet (downloaded 2026-12-17)",
+        "page": 2,
+        "quote": "SMAJ5.0A HE SMAJ5.0CA TE 6.40 7.00 10 5.0 800 9.2 43.5 12.0 217.5",
+        "url": "https://www.bourns.com/docs/Product-Datasheets/SMAJ.pdf"
+      },
+      "condition": {
+        "pulse": "8/20us",
+        "current_a": 217.5
+      }
+    },
+    {
+      "id": "DS-STM-004",
+      "mpn": "MF-USMF005-2",
+      "pin": null,
+      "property": "fuse.rated_voltage",
+      "value": 30,
+      "unit": "V",
+      "source": {
+        "file": "mf_usmf.pdf",
+        "sha256": "6d2c2eeff73645a07860acdfdca08bff367f42bf82ea9c7fb5454efad5769731",
+        "revision": "K2540 08/26R",
+        "page": 1,
+        "quote": "MF-USMF005 30 10 0.05 0.15 2.80 50.00 0.25 1.50 0.6 3 3 3",
+        "url": "https://www.bourns.com/docs/Product-Datasheets/MF-USMF.pdf"
+      },
+      "condition": {
+        "parameter": "Vmax"
+      }
+    },
+    {
+      "id": "DS-STM-005",
+      "mpn": "MF-USMF005-2",
+      "pin": null,
+      "property": "fuse.breaking_capacity",
+      "value": 10,
+      "unit": "A",
+      "source": {
+        "file": "mf_usmf.pdf",
+        "sha256": "6d2c2eeff73645a07860acdfdca08bff367f42bf82ea9c7fb5454efad5769731",
+        "revision": "K2540 08/26R",
+        "page": 1,
+        "quote": "MF-USMF005 30 10 0.05 0.15 2.80 50.00 0.25 1.50 0.6 3 3 3",
+        "url": "https://www.bourns.com/docs/Product-Datasheets/MF-USMF.pdf"
+      },
+      "condition": {
+        "parameter": "Imax"
+      }
+    }
+  ]
+}

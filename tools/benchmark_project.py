@@ -36,7 +36,23 @@ def _project_hashes(project: Path) -> dict:
     }
 
 
-def run_case(case: dict, project: Path, out_root: Path) -> dict:
+def resolve_project(value: str, local_projects_root: Path | None) -> Path:
+    if value.startswith("local:"):
+        if local_projects_root is None:
+            return Path("")
+        return local_projects_root / value[len("local:"):]
+    path = Path(value)
+    return path if path.is_absolute() else ROOT / path
+
+
+def run_case(case: dict, default_project: str, out_root: Path, local_projects_root: Path | None) -> dict:
+    project_value = case.get("project") or default_project
+    project = resolve_project(project_value, local_projects_root)
+    if not project.exists():
+        return {
+            "id": case["id"], "capability": case["capability"], "kind": case["kind"],
+            "skipped": True, "pass": True, "skip_reason": f"project not found: {project_value}",
+        }
     work = out_root / case["id"]
     work.mkdir(parents=True, exist_ok=True)
     params_display = None
@@ -47,6 +63,11 @@ def run_case(case: dict, project: Path, out_root: Path) -> dict:
     cmd = [sys.executable, str(CLI), "review", project.as_posix()]
     if params_display:
         cmd += ["--params", params_display]
+    if case.get("datasheet"):
+        ds_path = Path(case["datasheet"])
+        if not ds_path.is_absolute():
+            ds_path = ROOT / ds_path
+        cmd += ["--datasheet", ds_path.as_posix()]
     cmd += ["--out", (work / "review").as_posix()]
     proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8")
     if proc.returncode != 0:
@@ -93,31 +114,48 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", default="benchmark/project_manifest_v1.json")
     parser.add_argument("--out", default="out/benchmark_project")
+    parser.add_argument("--local-projects-root", default=None,
+                        help="root folder for local: projects (default: env BDCR_LOCAL_PROJECTS or ~/Documents/LCEDA-Pro/projects)")
     args = parser.parse_args(argv)
+    import os
+    local_root = args.local_projects_root or os.environ.get("BDCR_LOCAL_PROJECTS") or (Path.home() / "Documents" / "LCEDA-Pro" / "projects")
+    local_root = Path(local_root)
+    if not local_root.exists():
+        local_root = None
     manifest_path = Path(args.manifest)
     if not manifest_path.is_absolute():
         manifest_path = ROOT / manifest_path
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    project = Path(manifest["project"])
-    if not project.is_absolute():
-        project = ROOT / project
+    default_project = manifest.get("project", "tests/fixtures/AD5941-EIS")
     out_root = Path(args.out)
     if not out_root.is_absolute():
         out_root = ROOT / out_root
     out_root.mkdir(parents=True, exist_ok=True)
-    before = _project_hashes(project)
-    results = [run_case(case, project, out_root) for case in manifest["cases"]]
-    after = _project_hashes(project)
-    passed = sum(1 for r in results if r["pass"])
+    project_paths = {}
+    for case in manifest["cases"]:
+        value = case.get("project") or default_project
+        path = resolve_project(value, local_root)
+        if path.exists():
+            project_paths[str(path.resolve())] = path
+    before = {key: _project_hashes(path) for key, path in project_paths.items()}
+    results = [run_case(case, default_project, out_root, local_root) for case in manifest["cases"]]
+    after = {key: _project_hashes(path) for key, path in project_paths.items()}
+    passed = sum(1 for r in results if r["pass"] and not r.get("skipped"))
+    skipped = sum(1 for r in results if r.get("skipped"))
     by_kind = {}
     for kind in ("violation", "counterexample", "unknown"):
         subset = [r for r in results if r["kind"] == kind]
-        by_kind[kind] = {"total": len(subset), "passed": sum(1 for r in subset if r["pass"])}
+        by_kind[kind] = {
+            "total": len(subset),
+            "passed": sum(1 for r in subset if r["pass"] and not r.get("skipped")),
+            "skipped": sum(1 for r in subset if r.get("skipped")),
+        }
     summary = {
         "suite": manifest.get("name"),
         "cases": len(results),
         "passed": passed,
-        "failed": len(results) - passed,
+        "failed": sum(1 for r in results if not r["pass"] and not r.get("skipped")),
+        "skipped": skipped,
         "by_kind": by_kind,
         "manifest_sha256": _sha(manifest_path),
         "project_hashes_unchanged": before == after,
@@ -130,7 +168,7 @@ def main(argv=None) -> int:
     for r in results:
         if not r["pass"]:
             print("FAILED:", json.dumps(r, ensure_ascii=False), file=sys.stderr)
-    return 0 if passed == len(results) and before == after else 1
+    return 0 if passed == len(results) - skipped and before == after else 1
 
 
 if __name__ == "__main__":

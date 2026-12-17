@@ -2584,10 +2584,13 @@ def rule_tvs_protection(facts, params=None):
                 distances = graph.shortest_distances(net, entry_node) or {}
                 d_victim = distances.get(victim_node)
                 d_tvs = min((distances.get(n) for n in tvs_nodes if distances.get(n) is not None), default=None)
-                if d_victim is None or d_tvs is None or graph.net_has_pour(net):
+                target_pads = {entry_node, victim_node} | set(tvs_nodes)
+                extra_pads = graph.net_summary(net)["pad_count"] > len(target_pads)
+                if d_victim is None or d_tvs is None or graph.net_has_pour(net) or extra_pads:
+                    reason = "含覆铜/其他分支焊盘（T 分支）" if (graph.net_has_pour(net) or extra_pads) else "路径不可计算"
                     unknowns.append({
                         "missing": (
-                            f"{where}: 网络 {net} 含覆铜或路径不可计算，入口→TVS→victim 的物理先后顺序"
+                            f"{where}: 网络 {net} {reason}，入口→TVS→victim 的物理先后顺序"
                             "无法仅由连通图确定（走线顺序未验证）"
                         ),
                         "how_to_get": "结合 PCB 布局核对 入口→TVS→victim 的物理顺序",
@@ -3174,10 +3177,16 @@ def rule_fuse_protection(facts, params=None):
                 d_out = graph.shortest_distances(out_net, out_node) or {}
                 dist_in = min((d_in.get(n) for n in fuse_in_nodes if d_in.get(n) is not None), default=None)
                 dist_out = min((d_out.get(n) for n in fuse_out_nodes if d_out.get(n) is not None), default=None)
-                if dist_in is None or dist_out is None or graph.net_has_pour(in_net) or graph.net_has_pour(out_net):
+                in_extra = graph.net_summary(in_net)["pad_count"] > (1 + len(fuse_in_nodes))
+                out_extra = graph.net_summary(out_net)["pad_count"] > (1 + len(fuse_out_nodes))
+                if (dist_in is None or dist_out is None or graph.net_has_pour(in_net) or graph.net_has_pour(out_net)
+                        or in_extra or out_extra):
+                    reason = "含覆铜/其他分支焊盘（T 分支）" if (
+                        graph.net_has_pour(in_net) or graph.net_has_pour(out_net) or in_extra or out_extra
+                    ) else "路径不可计算"
                     unknowns.append({
                         "missing": (
-                            f"{where}: 网络 {in_net}/{out_net} 含覆铜或路径不可计算，"
+                            f"{where}: 网络 {in_net}/{out_net} {reason}，"
                             "入口→保险丝→负载的物理顺序无法仅由连通图确定（走线顺序未验证）"
                         ),
                         "how_to_get": "结合 PCB 布局/走线核对 入口→保险丝→负载 的物理顺序",
