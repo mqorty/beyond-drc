@@ -109,6 +109,12 @@
 - 文档：SKILL/README/references 同步到 v0.6.0；`scope.md` 改为四类实际覆盖与明确非目标；`output-contract.md` 删除不可达的 `cannot_review`；修正 ADS1220 警告类型描述。
 - 测试 54 → 77，全部通过。
 
+## D-019 公开复现案例、Agent 实录、发布包与 2000 字简述（2026-12-17）
+- 公开案例：`examples/public-case/` 基于自有公开 fixture + `intent.json`（CS#/RESET# 上拉到 IOVDD 1k–10kΩ，MISO 上拉缺支路）+ `expected.json` + `reproduce.py` + 报告样例；运行得到 `review_required`（P1 R-004 MISO、P2 R-002 CT、INFO R-003×2）。
+- Agent 实录：`examples/agent-walkthrough.md` 展示提问→决策→命令→汇报、缺参数先询问、越界判断拒绝、脚本失败不引用旧报告。
+- 发布包：`tools/build_release.py` 白名单打包（`SKILL.md/README/LICENSE/scripts/references/examples`，排除 `tools/tests/docs/out/.git`），ZIP 时间戳固定可复现，生成到 `dist/`（不入库）；新增 3 个发布包测试（总计 80）。
+- 2000 字简述：`docs/submission-2000.md`（约 1500 字符）；视频留待 W5/W6。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

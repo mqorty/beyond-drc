@@ -14,16 +14,18 @@
 | 设计意图参数 | 完成 | `review --params`；`pullups` 声明；`examples/intent.example.json` |
 | DRC / ERC 自动取证 | 完成 | `review --drc`：lceda-pro 4.1.128 无头会话在临时副本上跑 PCB + 逐页原理图 DRC；结果入 `meta.external.drc` 与「DRC 状态」段 |
 | 外部验证集 | 6 块板已跑通 | `docs/validation-boards.md`：电源 2、MCU 接口 2、模拟 2；六板 `unresolved_pins=0`；DRC 全绿 3 块（f103c8t6 0 违规 0 警告、ADS1220、OPA365 前端），3 块有 1 条 `Netlist Error` |
-| 可运行测试 | 77 个通过 | `python -m unittest discover -s tests -v` |
+| 可运行测试 | 80 个通过 | `python -m unittest discover -s tests -v` |
 | 真实工程结果（公开 fixture） | 已复现 | `review tests/fixtures/AD5941-EIS`：`review_required`，P2 1 + INFO 2，未知 5；`--drc` 显示 PCB 120 违规 / 原理图 0 error 5 warn（不作 DRC 全绿基线） |
 | 六块外部板的规则表现 | 已复现 | #1 P2×2（`U1.EN`、`U2.EN` 悬空待查）；#2 0；#3 INFO×3（GPIO/SWD 排针直连）；#4 P2×1（`USB` 网络无跨接电容）；#5 INFO×1（CN1.5→DOUT）；#6 0 |
 | 模型评审 | 已执行 | `gpt-6.3-astra` 红队评审（D-010~D-012）与仓库评审（D-018，修复 DRC 假绿/报告矛盾/参数校验/解析边界并统一文档） |
 | 变异基准 | 完成（6 目标变异 + 6 反例 + 3 原板） | `docs/mutations.md`：6 个目标变异均 DRC 全绿且产生预期输出（5 个 verdict 翻转、1 个仅新增 INFO）；6 个合理反例未新增待处理项；3 块原板基线 0 待处理项 |
 | 盲测 | 完成（ADS1220 冻结规则准盲测） | `docs/blind-test.md`：原板 1 INFO/0 误报/3 弃判；4 个预登记隐藏样本中 2 缺陷均检出（B-002 需参数）、2 合理反例 0 误报；如实披露准盲测局限，不宣称统计泛化 |
-| 演示视频 | 待开始 | W5 |
-| 2000 字简述 | 素材即本文件 | 截稿前压缩 |
+| 公开复现案例 | 完成 | `examples/public-case/`（参数 + 预期 + `reproduce.py` + 报告样例）；`examples/agent-walkthrough.md` |
+| 发布包 | 完成 | `tools/build_release.py` 生成白名单 ZIP（排除 `tools/tests/docs/out`，确定性压缩） |
+| 2000 字简述 | 完成初稿 | `docs/submission-2000.md`（约 1500 字符，截稿前可再压缩） |
+| 演示视频 | 待开始 | W5/W6 |
 
-**当前一句话**：`beyond-drc` v0.6.0 离线解析真实 `.eprj3` 工程，`--drc` 无头取得 DRC/ERC 并校验取证完整性；4 条规则在 6 个目标变异上产生预期输出、在 6 个合理反例上未新增待处理项；ADS1220 冻结规则准盲测完成；77 个测试通过。
+**当前一句话**：`beyond-drc` v0.6.0 离线解析真实 `.eprj3` 工程，`--drc` 无头取得 DRC/ERC 并校验取证完整性；4 条规则在 6 个目标变异上产生预期输出、在 6 个合理反例上未新增待处理项；ADS1220 冻结规则准盲测完成；80 个测试通过。
 
 ## 证据索引
 

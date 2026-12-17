@@ -1,0 +1,116 @@
+# beyond-drc 复核报告：AD5941-EIS
+
+- 结论：`review_required` — 发现需处理或核对的事项，详见下文。（P0 0 / P1 1 / P2 1 / INFO 2，发现 4 项，未知项 4 项）
+- 输入：`tests/fixtures/AD5941-EIS`（元件 42 个，网络 36 个）
+- 生成：2026-12-17T09:13:28+08:00；beyond-drc 0.6.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/public-case`
+- 输入哈希：`AD5941-EIS.eprj3` sha256 `ea0e435db6b4…`
+- 输入哈希：`pcb/PCB1.epcb2` sha256 `59f05642cf68…`
+- 输入哈希：`sch/Schematic1/AD5941 Front End.esch2` sha256 `3a1e90a584d0…`
+- 输入哈希：`sch/Schematic1/Schematic1.ecfg` sha256 `75f60b3d9b04…`
+
+## 覆盖与未知项
+
+| 规则 | 失效类 | 检查内容 | 发现 | 未知 |
+| :--- | :--- | :--- | ---: | ---: |
+| R-001 | FC-P05 | 供电网络上没有跨接至地的电容 | 0 | 1 |
+| R-002 | FC-P03 | 控制类命名候选引脚孤立（空网络或单引脚网络） | 1 | 1 |
+| R-003 | FC-I07 | 连接器位号与 IC 位号同网且无其他位号 | 2 | 1 |
+| R-004 | FC-I04 | 声明的上拉网络缺少电阻支路或等效阻值越界 | 1 | 0 |
+
+规则执行：4/4 条已执行（3 条有发现，3 条含未知项）；未知项 4 项（见文末清单）。
+
+## 发现
+
+### F-001 · P1 · R-004 · FC-I04 · deterministic
+
+已声明的上拉网络 MISO 未找到连接至 IOVDD 的电阻支路（按声明的设计意图；网络成员：R11.2(2), U1.MISO(18)）
+
+- 证据 `E-001`：pcb/PCB1.epcb2 — 位号 R11 / 焊盘 2 / 引脚 2 / 网络 MISO
+- 证据 `E-002`：pcb/PCB1.epcb2 — 位号 U1 / 焊盘 18 / 引脚 MISO / 网络 MISO
+- 证据 `E-003`：examples/public-case/intent.json — pullups[2]（net=MISO, rail=IOVDD）
+- 影响：按声明的外部上拉要求，该网络缺少至目标轨的电阻支路；是否必需取决于设计意图与器件内部上拉。
+- 验证：确认 MISO 是否需要外部上拉至 IOVDD；若需要，补接上拉电阻并复检。
+
+### F-002 · P2 · R-002 · FC-P03 · inferred
+
+待验证：控制类名称候选引脚 U2.CT（焊盘 4）所在焊盘未连接任何网络（引脚方向未判定），是否允许悬空需查手册
+
+- 证据 `E-004`：pcb/PCB1.epcb2 — 位号 U2 / 焊盘 4 / 引脚 CT / 网络 (未连接)
+- 影响：若器件要求该引脚经电容/电阻配置或固定电平，悬空会使延时、软启动或使能状态不确定。
+- 验证：查阅 U2（TPS3808G33DBVR）手册中 CT 引脚说明：确认悬空对应的默认行为；若手册要求外接元件，补接后复检。
+- 关联未知：U-003
+
+### F-003 · INFO · R-003 · FC-I07 · deterministic
+
+连接器 J1 的 3 个引脚与 IC 位号引脚同处一个网络，且网络成员仅含连接器/IC 位号（未判定器件类型）：1→U1.CE0（CE）; 3→U1.RE0（RE）; 2→U1.SE0（WE）
+
+- 证据 `E-005`：pcb/PCB1.epcb2 — 位号 J1 / 焊盘 1 / 引脚 1 / 网络 CE
+- 证据 `E-006`：pcb/PCB1.epcb2 — 位号 U1 / 焊盘 47 / 引脚 CE0 / 网络 CE
+- 证据 `E-007`：pcb/PCB1.epcb2 — 位号 J1 / 焊盘 3 / 引脚 3 / 网络 RE
+- 证据 `E-008`：pcb/PCB1.epcb2 — 位号 U1 / 焊盘 48 / 引脚 RE0 / 网络 RE
+- 证据 `E-009`：pcb/PCB1.epcb2 — 位号 J1 / 焊盘 2 / 引脚 2 / 网络 WE
+- 证据 `E-010`：pcb/PCB1.epcb2 — 位号 U1 / 焊盘 45 / 引脚 SE0 / 网络 WE
+- 影响：按位号前缀归类，所列位号可能是功能 IC 或保护器件；若为功能 IC 直连，外露接口的瞬态与边沿会直接作用于其引脚（需核对绝对最大额定）。
+- 验证：确认所列器件类型（保护器件或功能 IC）与接口外露程度：若为功能 IC 直连，评估串联电阻或 ESD 方案，并核对其引脚绝对最大额定值。
+- 关联未知：U-004
+
+### F-004 · INFO · R-003 · FC-I07 · deterministic
+
+连接器 J2 的 3 个引脚与 IC 位号引脚同处一个网络，且网络成员仅含连接器/IC 位号（未判定器件类型）：8→U1.GPIO0（GPIO0_INT0）; 9→U1.GPIO1（GPIO1）; 10→U1.GPIO2（GPIO2）
+
+- 证据 `E-011`：pcb/PCB1.epcb2 — 位号 J2 / 焊盘 8 / 引脚 8 / 网络 GPIO0_INT0
+- 证据 `E-012`：pcb/PCB1.epcb2 — 位号 U1 / 焊盘 19 / 引脚 GPIO0 / 网络 GPIO0_INT0
+- 证据 `E-013`：pcb/PCB1.epcb2 — 位号 J2 / 焊盘 9 / 引脚 9 / 网络 GPIO1
+- 证据 `E-014`：pcb/PCB1.epcb2 — 位号 U1 / 焊盘 20 / 引脚 GPIO1 / 网络 GPIO1
+- 证据 `E-015`：pcb/PCB1.epcb2 — 位号 J2 / 焊盘 10 / 引脚 10 / 网络 GPIO2
+- 证据 `E-016`：pcb/PCB1.epcb2 — 位号 U1 / 焊盘 21 / 引脚 GPIO2 / 网络 GPIO2
+- 影响：按位号前缀归类，所列位号可能是功能 IC 或保护器件；若为功能 IC 直连，外露接口的瞬态与边沿会直接作用于其引脚（需核对绝对最大额定）。
+- 验证：确认所列器件类型（保护器件或功能 IC）与接口外露程度：若为功能 IC 直连，评估串联电阻或 ESD 方案，并核对其引脚绝对最大额定值。
+- 关联未知：U-004
+
+## 未知项
+
+| 编号 | 关联 | 缺失信息 | 获取方式 |
+| :--- | :--- | :--- | :--- |
+| U-001 | R-001 | 各供电轨的器件手册去耦容值/数量要求（当前仅核对跨接电容存在性） | 查阅器件手册推荐去耦网络与容值，核对对应 C 位号取值 |
+| U-002 | project | lceda-pro DRC/ERC 结果未提供，本报告不复核 DRC 状态 | 在 lceda-pro 中运行 DRC/ERC，或用 review --drc 在临时副本上执行 |
+| U-003 | R-002 | U2（TPS3808G33DBVR）手册中 CT 引脚悬空时的行为定义 | 器件手册引脚功能表与应用信息 |
+| U-004 | R-003 | 所列器件类型（是否 ESD/保护器件）、接口外露程度与引脚绝对最大额定值 | 器件手册应用信息 + 接口规格说明 |
+
+## 验证清单
+
+- F-001（R-004）：确认 MISO 是否需要外部上拉至 IOVDD；若需要，补接上拉电阻并复检。
+- F-002（R-002）：查阅 U2（TPS3808G33DBVR）手册中 CT 引脚说明：确认悬空对应的默认行为；若手册要求外接元件，补接后复检。
+- F-003（R-003）：确认所列器件类型（保护器件或功能 IC）与接口外露程度：若为功能 IC 直连，评估串联电阻或 ESD 方案，并核对其引脚绝对最大额定值。
+- F-004（R-003）：确认所列器件类型（保护器件或功能 IC）与接口外露程度：若为功能 IC 直连，评估串联电阻或 ESD 方案，并核对其引脚绝对最大额定值。
+- U-001（R-001）：查阅器件手册推荐去耦网络与容值，核对对应 C 位号取值
+- U-002（project）：在 lceda-pro 中运行 DRC/ERC，或用 review --drc 在临时副本上执行
+- U-003（R-002）：器件手册引脚功能表与应用信息
+- U-004（R-003）：器件手册应用信息 + 接口规格说明
+
+## 证据索引
+
+| 编号 | 来源 | 定位 | 摘录 |
+| :--- | :--- | :--- | :--- |
+| E-001 | pcb/PCB1.epcb2 | 位号 R11 / 焊盘 2 / 引脚 2 / 网络 MISO | `PAD_NET designator=R11 pad=2 pin=2 net=MISO` |
+| E-002 | pcb/PCB1.epcb2 | 位号 U1 / 焊盘 18 / 引脚 MISO / 网络 MISO | `PAD_NET designator=U1 pad=18 pin=MISO net=MISO` |
+| E-003 | examples/public-case/intent.json | pullups[2]（net=MISO, rail=IOVDD） | `pullups[2] net=MISO rail=IOVDD params_sha256=c417a5c00280…` |
+| E-004 | pcb/PCB1.epcb2 | 位号 U2 / 焊盘 4 / 引脚 CT / 网络 (未连接) | `PAD_NET designator=U2 pad=4 pin=CT net=` |
+| E-005 | pcb/PCB1.epcb2 | 位号 J1 / 焊盘 1 / 引脚 1 / 网络 CE | `PAD_NET designator=J1 pad=1 pin=1 net=CE` |
+| E-006 | pcb/PCB1.epcb2 | 位号 U1 / 焊盘 47 / 引脚 CE0 / 网络 CE | `PAD_NET designator=U1 pad=47 pin=CE0 net=CE` |
+| E-007 | pcb/PCB1.epcb2 | 位号 J1 / 焊盘 3 / 引脚 3 / 网络 RE | `PAD_NET designator=J1 pad=3 pin=3 net=RE` |
+| E-008 | pcb/PCB1.epcb2 | 位号 U1 / 焊盘 48 / 引脚 RE0 / 网络 RE | `PAD_NET designator=U1 pad=48 pin=RE0 net=RE` |
+| E-009 | pcb/PCB1.epcb2 | 位号 J1 / 焊盘 2 / 引脚 2 / 网络 WE | `PAD_NET designator=J1 pad=2 pin=2 net=WE` |
+| E-010 | pcb/PCB1.epcb2 | 位号 U1 / 焊盘 45 / 引脚 SE0 / 网络 WE | `PAD_NET designator=U1 pad=45 pin=SE0 net=WE` |
+| E-011 | pcb/PCB1.epcb2 | 位号 J2 / 焊盘 8 / 引脚 8 / 网络 GPIO0_INT0 | `PAD_NET designator=J2 pad=8 pin=8 net=GPIO0_INT0` |
+| E-012 | pcb/PCB1.epcb2 | 位号 U1 / 焊盘 19 / 引脚 GPIO0 / 网络 GPIO0_INT0 | `PAD_NET designator=U1 pad=19 pin=GPIO0 net=GPIO0_INT0` |
+| E-013 | pcb/PCB1.epcb2 | 位号 J2 / 焊盘 9 / 引脚 9 / 网络 GPIO1 | `PAD_NET designator=J2 pad=9 pin=9 net=GPIO1` |
+| E-014 | pcb/PCB1.epcb2 | 位号 U1 / 焊盘 20 / 引脚 GPIO1 / 网络 GPIO1 | `PAD_NET designator=U1 pad=20 pin=GPIO1 net=GPIO1` |
+| E-015 | pcb/PCB1.epcb2 | 位号 J2 / 焊盘 10 / 引脚 10 / 网络 GPIO2 | `PAD_NET designator=J2 pad=10 pin=10 net=GPIO2` |
+| E-016 | pcb/PCB1.epcb2 | 位号 U1 / 焊盘 21 / 引脚 GPIO2 / 网络 GPIO2 | `PAD_NET designator=U1 pad=21 pin=GPIO2 net=GPIO2` |
+
+## 覆盖范围与限制
+
+- 数据来源：`.eprj3` 索引与 `pcb/*.epcb2` 记录流（网表、器件属性、符号引脚表）；未读取原理图页图形。
+- 未执行 DRC/ERC、仿真或实测；相关结论以器件手册与上电测量为准。
+- 规则集见上表；器件手册类参数未纳入本次判定，已逐项记入未知项。

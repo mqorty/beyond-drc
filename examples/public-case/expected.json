@@ -1,0 +1,74 @@
+{
+  "case": "AD5941-EIS + examples/public-case/intent.json",
+  "verdict": "review_required",
+  "counts": {
+    "P0": 0,
+    "P1": 1,
+    "P2": 1,
+    "INFO": 2,
+    "findings": 4,
+    "unknowns": 4
+  },
+  "coverage": {
+    "rules_total": 4,
+    "rules_executed": 4,
+    "rules_with_findings": 3,
+    "rules_with_unknowns": 3,
+    "components": 42,
+    "nets": 36
+  },
+  "rule_runs": [
+    {
+      "rule": "R-001",
+      "findings": 0,
+      "unknowns": 1
+    },
+    {
+      "rule": "R-002",
+      "findings": 1,
+      "unknowns": 1
+    },
+    {
+      "rule": "R-003",
+      "findings": 2,
+      "unknowns": 1
+    },
+    {
+      "rule": "R-004",
+      "findings": 1,
+      "unknowns": 0
+    }
+  ],
+  "findings": [
+    {
+      "rule": "R-004",
+      "severity": "P1",
+      "channel": "deterministic",
+      "claim": "已声明的上拉网络 MISO 未找到连接至 IOVDD 的电阻支路（按声明的设计意图；网络成员：R11.2(2), U1.MISO(18)）"
+    },
+    {
+      "rule": "R-002",
+      "severity": "P2",
+      "channel": "inferred",
+      "claim": "待验证：控制类名称候选引脚 U2.CT（焊盘 4）所在焊盘未连接任何网络（引脚方向未判定），是否允许悬空需查手册"
+    },
+    {
+      "rule": "R-003",
+      "severity": "INFO",
+      "channel": "deterministic",
+      "claim": "连接器 J1 的 3 个引脚与 IC 位号引脚同处一个网络，且网络成员仅含连接器/IC 位号（未判定器件类型）：1→U1.CE0（CE）; 3→U1.RE0（RE）; 2→U1.SE0（WE）"
+    },
+    {
+      "rule": "R-003",
+      "severity": "INFO",
+      "channel": "deterministic",
+      "claim": "连接器 J2 的 3 个引脚与 IC 位号引脚同处一个网络，且网络成员仅含连接器/IC 位号（未判定器件类型）：8→U1.GPIO0（GPIO0_INT0）; 9→U1.GPIO1（GPIO1）; 10→U1.GPIO2（GPIO2）"
+    }
+  ],
+  "unknown_about": [
+    "R-001",
+    "project",
+    "R-002",
+    "R-003"
+  ]
+}

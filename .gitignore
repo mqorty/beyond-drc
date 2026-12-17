@@ -10,6 +10,9 @@ venv/
 # Node (仅当以后引入 skill 打包/校验工具时)
 node_modules/
 
+# 发布包产物（默认写到 dist/，不入库）
+dist/
+
 # 审查产物（默认写到 out/，不入库）
 out/
 *.local.json

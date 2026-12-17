@@ -101,6 +101,17 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --drc --out out/re
 
 报告全文由命令复现，`report.json` 内记录输入文件 sha256、版本与执行命令。
 
+### 公开复现案例与示例
+
+- `examples/public-case/`：公开 fixture + 上拉声明参数 + 预期输出 + 一键复现脚本 `reproduce.py` + 报告样例 `report.sample.md`。
+
+```bash
+python examples/public-case/reproduce.py
+```
+
+- `examples/agent-walkthrough.md`：Agent 交互实录（用户提问 → 工具调用 → 汇报 / 拒绝越界判断）。
+- `examples/intent.example.json`：最小 `--params` 示例。
+
 `--drc` 实测（lceda-pro 4.1.128）：该 fixture 的 PCB 有 120 条违规（`Safe Spacing` 等）、原理图 0 error / 5 warn，`all_green=false`；因此它只作解析与规则 fixture，**不作 DRC 全绿基线**。DRC 全绿的板见 `docs/validation-boards.md`（f103c8t6、ADS1220 模块、OPA365 前端）。
 
 ## 输出结构
@@ -120,13 +131,21 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --drc --out out/re
 
 `report.md` 按固定顺序渲染：结论、覆盖与未知项、发现、未知项、验证清单、证据索引、覆盖范围。
 
+## 发布包
+
+```bash
+python tools/build_release.py   # 生成 dist/beyond-drc-0.6.0.zip（确定性压缩，输出 sha256）
+```
+
+发布包采用白名单：只含 `SKILL.md`、`README.md`、`LICENSE`、`scripts/`、`references/`、`examples/`（其中 `examples/public-case/AD5941-EIS` 为随案例打包的公开 fixture，保证解压后可运行 `reproduce.py`）；`tools/`、`tests/`、`docs/`、`out/` 不入包。重复构建字节一致。
+
 ## 测试
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-77 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、Value 来源与多页冲突、空焊盘号过滤、缺失/非法/孤儿 `PAD_NET` 记账、多非空 PCB 拒绝、`extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数 schema 校验与报错、`--out` 只读目录限制、DRC 完整性判定（缺页/失败/异常结构不能全绿）、报告一致性与确定性、CLI 错误路径。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+80 个测试，覆盖记录流解析、fixture 事实抽取（元件/网络/引脚计数、符号引脚名映射、Value 来源与多页冲突、空焊盘号过滤、缺失/非法/孤儿 `PAD_NET` 记账、多非空 PCB 拒绝、`extra_pads` 区分）、四条规则的正例与负例、电阻值解析与并联等效计算、参数 schema 校验与报错、`--out` 只读目录限制、DRC 完整性判定（缺页/失败/异常结构不能全绿）、报告一致性与确定性、CLI 错误路径、发布包白名单与确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -144,7 +163,9 @@ beyond-drc/
 │   ├── failure-taxonomy.md        # 失效类目录（FC-xx）
 │   └── output-contract.md         # 报告字段与编号约定
 ├── examples/
-│   └── intent.example.json        # --params 示例
+│   ├── intent.example.json        # --params 示例
+│   ├── agent-walkthrough.md       # Agent 交互实录示例
+│   └── public-case/               # 公开可复现案例（参数/预期/复现脚本/报告样例）
 ├── scripts/
 │   ├── beyond_drc.py              # CLI 入口：facts / review
 │   └── bdrc/
@@ -157,8 +178,10 @@ beyond-drc/
 │   ├── fixtures/                  # 测试样本（不随 skill 分发）
 │   │   ├── README.md              # 来源、授权与变异登记
 │   │   └── AD5941-EIS/            # 公开 fixture（42 元件 / 36 网络）
-│   └── test_*.py                  # unittest 测试（77 个）
+│   ├── test_release.py            # 发布包白名单与确定性
+│   └── test_*.py                  # 其余 unittest 测试（共 80 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
+│   ├── build_release.py           # 白名单发布包（dist/beyond-drc-<version>.zip）
 │   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）
 │   ├── mutate_sch_value.py        # 早期 Value 单点变异工具
 │   └── apply_import_changes.py    # 无头 importChanges 同步原理图→PCB
@@ -167,8 +190,9 @@ beyond-drc/
 │   ├── roadmap.md                 # 里程碑
 │   ├── status.md                  # 进度与投稿素材
 │   ├── validation-boards.md       # 6 块外部验证板台账（含 DRC 状态）
-│   ├── mutations.md               # 变异基准记录（6 缺陷 + 6 反例 + 3 原板）
-│   └── blind-test.md              # ADS1220 冻结规则盲测（检出/误报/弃判）
+│   ├── mutations.md               # 变异基准记录（6 目标变异 + 6 反例 + 3 原板）
+│   ├── blind-test.md              # ADS1220 冻结规则准盲测（检出/误报/弃判）
+│   └── submission-2000.md         # 2000 字作品简述
 └── LICENSE                        # Apache-2.0
 ```
 
@@ -180,6 +204,7 @@ beyond-drc/
 - 输出契约：`references/output-contract.md`
 - 决策与计划：`docs/decisions.md`、`docs/roadmap.md`、`docs/status.md`
 - 验证与变异：`docs/validation-boards.md`、`docs/mutations.md`、`docs/blind-test.md`
+- 投稿简述：`docs/submission-2000.md`
 
 ## 许可
 

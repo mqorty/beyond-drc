@@ -8,7 +8,7 @@ python -m unittest discover -s tests -v
 
 仅使用标准库 `unittest`，离线、无 GUI、无网络。
 
-## 测试清单（77 个）
+## 测试清单（80 个）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
@@ -16,6 +16,8 @@ python -m unittest discover -s tests -v
 | `tests/test_facts.py` | 17 | fixture 事实：42 元件 / 36 网络 / 128 已连 / 20 未连 / 0 未解析引脚 / 23 占位记录；U1 49 引脚名映射；AVDD、IOVDD、RESET# 网络成员；确定性；缺失工程报错；自然序；供电/地/电容识别（含 `VDDA`、`VDD_1`、`VCCIO`、`VBUS`、`V+`，`VREF*` 不算）；空焊盘号 `PAD_NET` 跳过与 `extra_pads` / `unresolved_pins` 区分；PCB 实例属性 Value 与原理图 Value 覆盖；缺失/非法/孤儿 `PAD_NET` 记账；多非空 PCB 拒绝与空 PCB 忽略；多页原理图 Value 冲突记录 |
 | `tests/test_rules.py` | 29 | 电阻值解析 2；R-001 正负例 5；R-002 正负例 7（含状态输出 `PG/PGOOD/POK` 不报、单引脚网络、`net_known=false` 跳过）；R-003 正负例与聚合 6（含 fixture 命中计数 `{R-002: 1, R-003: 2}`）；R-004 正负例与未知项 11（含错轨道名、0Ω 无范围、非法范围、Value/参数证据） |
 | `tests/test_report.py` | 25 | CLI `facts` / `review` 端到端、报告引用完整性、Markdown 版式、错误输入与非法参数（含 `pullups` schema 6 组）返回 `ok:false` + 退出码 2、`--out` 位于工程目录内被拒绝、`--params` 触发 R-004、报告确定性、INFO-only verdict、空 facts verdict、`rule_runs` 与 findings 一致、DRC 结果注入与 `summarize_drc` 完整性（缺页/未就绪/计数异常/页数不一致均不能全绿、不完整 DRC 加未知项且 `review_required`）、报告文案一致性（有 DRC 不再写“未执行 DRC/ERC”、无 finding 但有未知项不写“无待验证项”）、规则未知项 `about` 归因 |
+
+| `tests/test_release.py` | 3 | 发布包白名单（含运行时文件、排除 `tools/tests/docs/out` 与缓存）、ZIP 确定性与禁止条目、CLI 构建与 sha256 |
 
 > `--drc` 的真实无头会话依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器；DRC 的报告逻辑由注入用例覆盖。
 
