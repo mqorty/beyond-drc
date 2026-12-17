@@ -43,14 +43,10 @@ def _msg(path, index, text):
     return f"{path}: facts[{index}] {text}"
 
 
-def lookup(datasheet, mpns, pin, prop):
-    """Look up (mpn in mpns, pin, property).
-
-    Returns ("ok", fact), ("conflict", facts) or ("missing", None).
-    Pin matches by pad number or pin name (pin=None matches component-level facts).
-    """
+def lookup_all(datasheet, mpns, pin, prop):
+    """Return every fact matching (mpn in mpns, pin, property)."""
     if not datasheet:
-        return "missing", None
+        return []
     hits = []
     for fact in datasheet.get("facts", []):
         if fact.get("property") != prop or fact.get("mpn") not in mpns:
@@ -58,6 +54,16 @@ def lookup(datasheet, mpns, pin, prop):
         if pin is not None and fact.get("pin") not in (None, "", str(pin)):
             continue
         hits.append(fact)
+    return hits
+
+
+def lookup(datasheet, mpns, pin, prop):
+    """Look up (mpn in mpns, pin, property).
+
+    Returns ("ok", fact), ("conflict", facts) or ("missing", None).
+    Pin matches by pad number or pin name (pin=None matches component-level facts).
+    """
+    hits = lookup_all(datasheet, mpns, pin, prop)
     if not hits:
         return "missing", None
     values = {json.dumps(f.get("value"), sort_keys=True, ensure_ascii=False) for f in hits}

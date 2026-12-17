@@ -4,11 +4,18 @@
 
 | 失效类 | 名称 | 规则 | 状态 |
 | :--- | :--- | :--- | :--- |
+| FC-P01 | 供电轨静态超载 / 裕量不足 | R-014 | 已实现（需 `power_budget` + 手册额定） |
+| FC-P02 | 多电源域上电/掉电反灌 | R-007 / R-008 | 已实现（需 `injection_checks` / `states` + `roles`；R-008 仅模型化二极管/体二极管） |
 | FC-P03 | 控制类命名引脚孤立（悬空/单引脚网络） | R-002 | 已实现 |
+| FC-P04 | 保护器件选型与位置 | R-012 | 部分实现（同网络 VRWM/Vc 选型；走线顺序记未知项） |
 | FC-P05 | 稳压器与去耦配置 | R-001 | 已实现 |
+| FC-P07 | 上电/复位时序与使能互锁 | R-009 / R-010 / R-011 | 已实现（需 `timing`/`interlocks`/`rc_models`） |
+| FC-I01 | 引脚绝对最大额定越界 | R-005 / R-006 | 已实现（需 `signals`/`rails` + 手册额定） |
 | FC-I07 | 外部接口直连器件引脚 | R-003 | 已实现 |
 | FC-I04 | 上下拉缺失 / 阻值不当 | R-004 | 已实现（上拉支路与等效阻值） |
-| 其余 | 见下文 | — | 候选 |
+| FC-G01 | 去耦电容到引脚的距离 | R-015 | 已实现（焊盘中心距近似） |
+| FC-G02 | 散热焊盘缺少过孔 | R-016 | 已实现（轴向包围盒计数；层跨度记未知项） |
+| FC-P06 / FC-I02 / FC-I03 / FC-I05 / FC-I06 / FC-G03 | 反馈分压、电平兼容、双驱动、strap、专用引脚、净空 | — | 候选（未实现；R-013/R-017 见能力规划） |
 
 字段：**机制**（失效怎么发生）、**DRC 盲区**（为什么 DRC 通过也看不到）、**所需数据**、**判定**、**缺数据时**。
 
@@ -16,17 +23,21 @@
 
 ## P：电源与上电通路
 
-### FC-P01 供电轨静态超载 / 裕量不足（候选）
+### FC-P01 供电轨静态超载 / 裕量不足（已实现：R-014）
 - 机制：同一电源轨上所有负载电流之和超过前级额定输出（含降额）。
 - DRC 盲区：DRC 不做电流计算。
-- 所需数据：电源网络拓扑、稳压器/前级额定输出、每个负载的电流（手册/实测/用户给出）。
-- 判定：ΣI_load ≤ I_rated × 降额系数；负载电流未知 → `U-xxx`。
+- 所需数据：`params.power_budget`（源器件、逐负载电流区间、降额比例、`complete=true`）、手册 `regulator.output_current_max`。
+- 判定：负载最大合计 > 额定 → P0；> 额定 × (1−reserve_ratio) → P1；预算不完整、缺源/缺手册事实/单位不符 → `U-xxx`。
+- 规则实现：`R-014`。
 
-### FC-P02 多电源域上电/掉电反灌（候选）
+### FC-P02 多电源域上电/掉电反灌（已实现：R-007 / R-008）
 - 机制：A 域已上电、B 域未上电时，A 域 IO 经钳位二极管或 MOS 体二极管向 B 域供电；两路电源经体二极管互灌。
 - DRC 盲区：需要器件内部结构与电源域关系，DRC 只看网络连通。
-- 所需数据：电源域划分、跨域信号连接、器件是否支持掉电高阻/耐压（手册）。
-- 判定：跨域连接 + 域上电时序差 + 器件无隔离能力 → `inferred`；手册参数缺 → `U-xxx`。
+- 所需数据：`injection_checks`（victim、`off_voltage_v`、驱动电压区间、总串联电阻）、手册 `pin.clamp_model` / `pin.injection_current_max` / `pin.power_off_tolerant`；`states`（各轨 on/off）与 `roles` 中二极管/功率 MOS 的引脚方向。
+- 判定：
+  - R-007：`Iinj = max(0,(Vdriver−Voff−Vf)/Rtotal)` 按区间计算；下限 > 允许注入电流 → P0 deterministic；上限可能超限 → P1 inferred。钳位模型缺失、断电电压未声明（不默认 0V）、电阻缺失或非正 → `U-xxx`。
+  - R-008：按声明的二极管（anode→cathode）与 MOS 体二极管（NMOS source→drain、PMOS drain→source）建图，从 on 轨搜索到 off 轨的路径 → P1 inferred（未建模栅极/内部开关/负载电流）。方向或状态未声明 → `U-xxx`。
+- 规则实现：`R-007`（FC-I01 相关注入限值复用）、`R-008`。
 
 ### FC-P03 控制类命名引脚孤立（已实现：R-002）
 - 机制：EN、RESET、CT、BOOT、CS 等名称的引脚未连接其他器件（网络为空或网络仅含该引脚），或仅靠内部上下拉工作，上电与延时行为可能不确定。
@@ -35,11 +46,13 @@
 - 判定：引脚名分词命中控制关键词，且其焊盘网络为空或仅含该引脚（`net_known=false` 的缺失字段跳过）→ `inferred` finding（P2），claim 以“待验证”开头并注明引脚方向未判定；手册行为写入未知项。
 - 规则实现：`R-002`；关键词集合（按名称，不判定输入/输出方向）`EN, ENABLE, ON, OFF, RESET, NRST, RST, MR, BOOT, BOOT0, CT, DELAY, SS, SHDN, WDI, CE, CS`；状态输出 `PG, PGOOD, POK, FAULT` 不参与（悬空常见且合理）。
 
-### FC-P04 保护器件选型与位置（候选）
+### FC-P04 保护器件选型与位置（部分实现：R-012）
 - 机制：TVS/ESD 位于限流元件之后、反接保护 MOS 的 Vgs 超限、保险丝不在总入口、TVS 工作电压与电源轨不匹配。
 - DRC 盲区：DRC 不解析保护链顺序与器件参数。
-- 所需数据：接口到内部的拓扑顺序、器件参数（Vrwm/Vc/Vgs/If）。
-- 判定：拓扑顺序可确定性判定；参数匹配需手册，缺则 `U-xxx`。
+- 所需数据：`protection`（net、entry、victim、device、pulse、peak_a、可选 `allow_transient_v`）、手册 `tvs.vrwm`、`tvs.clamping_voltage`（condition: pulse/current_a）、victim `pin.abs_max_voltage`。
+- 判定：保护器件不在声明网络 → P1 deterministic；正常电压上限 > VRWM → P1 deterministic；指定脉冲/峰值下 Vc > 声明的 `allow_transient_v` → P0 deterministic，未声明时用 victim abs max 近似 → P1 inferred。缺手册事实、峰值未被手册曲线覆盖、脉冲条件不匹配、entry/victim 不同网 → `U-xxx`。
+- 未实现：入口→TVS→victim 的走线顺序验证（每次检查记一条未知项）、保险丝（R-013）、反接保护 Vgs 等。
+- 规则实现：`R-012`。
 
 ### FC-P05 稳压器与去耦配置（已实现：R-001）
 - 机制：LDO/DC-DC 输入输出电容缺失或不满足手册稳定条件；去耦电容距引脚过远。
@@ -47,6 +60,16 @@
 - 所需数据：供电引脚（引脚名）、网络、电容（位号前缀 `C`）与对地连接；手册推荐容值。
 - 判定：供电命名网络上没有同时连接该网络与地网络的电容 → `deterministic` finding（P2），claim 只陈述“未见跨接电容”，不声称电路必然失效；`VREF*` 不作为供电引脚处理；容值/数量是否满足手册记为未知项。
 - 规则实现：`R-001`；供电引脚名匹配 `*VDD` / `VDD*` / `*VCC` / `VCC*`（覆盖 `AVDD`、`VDDA`、`VDD_1`、`VCCIO`）/ `VIN` / `VBAT` / `VBUS` / `V+`；`VREF*` 不计入；地网络名含 `GND` / `VSS`。
+
+### FC-P07 上电/复位时序与使能互锁（已实现：R-009 / R-010 / R-011）
+- 机制：上电顺序间隔不足、PG 未真正控制 EN（恒高或固件替代）、RC 复位释放过快或过慢。
+- DRC 盲区：DRC 不看时间区间、使能逻辑与 RC 参数。
+- 所需数据：
+  - R-009：`timing`（事件 → 毫秒区间）与 `sequence_requirements`（first/second/min_delay_ms）。
+  - R-010：`interlocks`（pg/en 引脚引用，可选 `pg_active_level`/`en_active_level`）、`rails`。
+  - R-011：`rc_models`（target、resistor、capacitor、`vstep_v`、`vth_v`、可选 `r_tolerance`/`c_tolerance`/`min_release_ms`/`max_release_ms`）。
+- 判定：R-009 间隙上限不足 → P1 deterministic、下限不足 → P2 inferred；R-010 EN 固定电平或被上下拉固定/直连电平相反 → P1 deterministic，网表未见连接 → P1 inferred，EN 网络含未建模 IC → `U-xxx`；R-011 用 `t=-RC·ln(1−Vth/Vstep)` 计算含容差区间，均以 `inferred` 输出并注明“理想阶跃一阶 RC 估算”；缺阈值/容差非法/网络有额外负载/缺时间要求 → `U-xxx`。
+- 规则实现：`R-009`、`R-010`、`R-011`。
 
 ### FC-P06 反馈 / 分压网络接错（候选）
 - 机制：FB 分压比错误、FB 接到非目标轨、上下拉电阻值使输出偏离设计值。
@@ -58,11 +81,12 @@
 
 ## I：引脚级电气边界
 
-### FC-I01 引脚绝对最大额定越界（候选）
+### FC-I01 引脚绝对最大额定越界（已实现：R-005 / R-006）
 - 机制：引脚电压超过器件绝对最大额定（如 VI > VDD+0.3V）。
 - DRC 盲区：DRC 不知道器件耐压。
-- 所需数据：引脚网络 → 电源域、器件手册 abs max 表。
-- 判定：有手册参数 → `deterministic`；缺参数 → `inferred` / `U-xxx`。
+- 所需数据：`params.signals`（`high_v` 区间）、`params.rails`（`voltage_v` 区间）、`params.roles`（可选 `supply_net`）、手册 `pin.abs_max_voltage` 与 `pin.max_offset_from_supply`。
+- 判定：R-005 电压区间下限 > abs max → P0 deterministic，上限越界但下限未越界 → P2 inferred；R-006 信号最高电压 − 供电最低电压 > 允许偏移 → P0 deterministic。缺电压区间或手册事实/冲突/单位不符 → `U-xxx`。
+- 规则实现：`R-005`、`R-006`。
 
 ### FC-I02 逻辑电平不兼容（候选）
 - 机制：驱动端 VOH 低于接收端 VIH，或 VOL 高于 VIL。
@@ -108,13 +132,15 @@
 
 ## G：布局几何粗检（候选）
 
-### FC-G01 去耦电容到引脚的距离
+### FC-G01 去耦电容到引脚的距离（已实现：R-015）
 - 机制：电容存在但离引脚过远，高频回路失效。
-- 判定：焊盘坐标求距离，阈值与来源写入规则参数；只作几何提示。
+- 判定：按 `roles` 中 `decoupling` 的 `target` 与 `geometry.decap_max_mm`，用离线几何焊盘中心距比较；超阈值 → P1 deterministic（注明中心距近似，未含轮廓/走线）；缺焊盘坐标 → `U-xxx`。
+- 规则实现：`R-015`。
 
-### FC-G02 散热焊盘缺少过孔 / 铜连接不足
+### FC-G02 散热焊盘缺少过孔 / 铜连接不足（已实现：R-016）
 - 机制：带 EP 的封装无过孔或铜面积过小。
-- 判定：焊盘坐标 + 过孔坐标的落入/邻接关系。
+- 判定：按 `roles` 中 `thermal_pad` 的焊盘号、`min_vias`/`min_hole_mm`（或 `geometry.thermal_via_min`），在焊盘轴向包围盒内统计同网络且孔径达标的过孔；不足 → P1 deterministic；过孔层跨度无法从记录确认 → 记未知项；缺几何/过孔属性不全 → `U-xxx`。
+- 规则实现：`R-016`。
 
 ### FC-G03 晶振 / 天线 / 高频区净空不足
 - 机制：敏感区域走线、铺铜或器件过近。

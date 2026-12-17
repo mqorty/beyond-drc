@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "_note": "示例文件：器件型号、数值与来源均为虚构演示，仅用于展示字段格式；实际使用时每条事实必须来自你核对过的器件手册并填写真实 file/sha256/revision/page/quote。",
+  "facts": [
+    {
+      "id": "DS-001",
+      "mpn": "DEMO-ADC-16",
+      "pin": "5",
+      "property": "pin.abs_max_voltage",
+      "value": 3.6,
+      "unit": "V",
+      "condition": {"temperature_c": [-40, 85]},
+      "source": {
+        "file": "demo-adc.pdf",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "revision": "A",
+        "page": 7,
+        "quote": "Absolute maximum ratings: Voltage on any pin ... -0.3 V to VDD + 0.3 V"
+      }
+    },
+    {
+      "id": "DS-002",
+      "mpn": "DEMO-ADC-16",
+      "pin": "5",
+      "property": "pin.max_offset_from_supply",
+      "value": 0.3,
+      "unit": "V",
+      "source": {
+        "file": "demo-adc.pdf",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "revision": "A",
+        "page": 7,
+        "quote": "Input voltage ... VDD + 0.3 V"
+      }
+    },
+    {
+      "id": "DS-003",
+      "mpn": "DEMO-ADC-16",
+      "pin": "5",
+      "property": "pin.clamp_model",
+      "value": {"type": "diode_to_vdd", "vf_v": 0.7},
+      "unit": null,
+      "source": {
+        "file": "demo-adc.pdf",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "revision": "A",
+        "page": 9,
+        "quote": "Input pins have protection diodes to VDD"
+      }
+    },
+    {
+      "id": "DS-004",
+      "mpn": "DEMO-ADC-16",
+      "pin": "5",
+      "property": "pin.injection_current_max",
+      "value": 5,
+      "unit": "mA",
+      "source": {
+        "file": "demo-adc.pdf",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "revision": "A",
+        "page": 7,
+        "quote": "Input current into any pin ... ±5 mA"
+      }
+    },
+    {
+      "id": "DS-005",
+      "mpn": "DEMO-LDO-33",
+      "pin": null,
+      "property": "regulator.output_current_max",
+      "value": 300,
+      "unit": "mA",
+      "condition": {"temperature_c": [-40, 85]},
+      "source": {
+        "file": "demo-ldo.pdf",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "revision": "C",
+        "page": 5,
+        "quote": "Output current ... 300 mA"
+      }
+    },
+    {
+      "id": "DS-006",
+      "mpn": "DEMO-TVS-5V",
+      "pin": null,
+      "property": "tvs.vrwm",
+      "value": 5.5,
+      "unit": "V",
+      "source": {
+        "file": "demo-tvs.pdf",
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "revision": "B",
+        "page": 2,
+        "quote": "Reverse stand-off voltage VRWM 5.5 V"
+      }
+    },
+    {
+      "id": "DS-007",
+      "mpn": "DEMO-TVS-5V",
+      "pin": null,
+      "property": "tvs.clamping_voltage",
+      "value": 12.0,
+      "unit": "V",
+      "condition": {"pulse": "8/20us", "current_a": 5},
+      "source": {
+        "file": "demo-tvs.pdf",
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "revision": "B",
+        "page": 2,
+        "quote": "Clamping voltage VC ... 12 V at IPP = 5 A (8/20 us)"
+      }
+    }
+  ]
+}

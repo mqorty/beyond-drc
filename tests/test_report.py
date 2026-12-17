@@ -112,9 +112,13 @@ class ReportTests(unittest.TestCase):
     def test_rule_runs_match_findings(self):
         report = self._report("2026-12-16T00:00:00+08:00")
         counts = {r["rule"]: r["findings"] for r in report["rule_runs"]}
-        self.assertEqual(counts, {"R-001": 0, "R-002": 1, "R-003": 2, "R-004": 0, "R-005": 0, "R-006": 0, "R-009": 0, "R-014": 0, "R-015": 0})
-        self.assertEqual(report["summary"]["coverage"]["rules_total"], 9)
-        self.assertEqual(report["summary"]["coverage"]["rules_executed"], 9)
+        self.assertEqual(counts, {
+            "R-001": 0, "R-002": 1, "R-003": 2, "R-004": 0, "R-005": 0, "R-006": 0,
+            "R-007": 0, "R-008": 0, "R-009": 0, "R-010": 0, "R-011": 0, "R-012": 0,
+            "R-014": 0, "R-015": 0, "R-016": 0,
+        })
+        self.assertEqual(report["summary"]["coverage"]["rules_total"], 15)
+        self.assertEqual(report["summary"]["coverage"]["rules_executed"], 15)
         self.assertIn("rules_with_unknowns", report["summary"]["coverage"])
         self.assertEqual(report["summary"]["coverage"]["rules_with_findings"], 2)
 

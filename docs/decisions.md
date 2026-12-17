@@ -126,6 +126,12 @@
 - CLI 新增 `--datasheet`；params 扩展 rails/states/signals/roles/timing/sequence_requirements/power_budget/geometry。
 - 测试 80→99；公开案例预期与发布包同步 v0.7.0；P1（反灌/保护/RC/时序细项/散热过孔）及 P2（保险丝/净空）待做。
 
+## D-022 v0.8.0 P1 工程约束实现（2026-12-17）
+- 新增规则：R-007 断电钳位注入（`Iinj=max(0,(Vdriver−Voff−Vf)/Rtotal)` 区间；下限超限 P0 deterministic、上限可能超限 P1 inferred；不凭引脚名推断钳位模型，断电电压必须显式声明不默认 0V）；R-008 反灌路径（按 `roles` 声明二极管/体二极管方向建图，NMOS source→drain、PMOS drain→source；P1 inferred，不建模栅极/内部开关）；R-010 PG→EN 互锁（固定电平/上拉固定/直连电平相反/断连/未建模 IC）；R-011 RC 复位释放（`t=-RC·ln(1−Vth/Vstep)` 含声明容差，标注理想阶跃估算，inferred）；R-012 TVS 匹配（VRWM 对正常电压、指定脉冲/峰值下 Vc 对 `allow_transient_v` 或 victim abs max；走线顺序记未知项）；R-016 散热焊盘过孔（轴向包围盒计数；层跨度记录缺失记未知项）。
+- 扩展 `datasheet.lookup_all` 与 `geometry` 过孔 `via_type`；新增 `parse_capacitance`、引脚引用解析与分量证据辅助。
+- 示例：`examples/constraints.example.json`、`examples/datasheet_facts.example.json`（均为演示数值）。
+- 测试 99 → 153（`tests/test_p1_rules.py` 54 个）；公开案例预期与发布包同步 v0.8.0；P2（R-013/R-017）待做。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

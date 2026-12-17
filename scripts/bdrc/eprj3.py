@@ -515,6 +515,7 @@ def write_facts(facts: dict, out_dir) -> list:
         "project.json": facts["project"],
         "components.json": facts["components"],
         "nets.json": facts["nets"],
+        "geometry.json": facts.get("geometry") or {},
     }
     written = []
     for name, data in payload.items():

@@ -96,6 +96,7 @@ def extract_geometry(paths, components, nets):
                         "y_mm": round(float(a.get("centerY", 0)) * MIL_TO_MM, 4),
                         "diameter_mm": round(float(a.get("viaDiameter", 0) or 0) * MIL_TO_MM, 4),
                         "hole_mm": round(float(a.get("holeDiameter", 0) or 0) * MIL_TO_MM, 4),
+                        "via_type": a.get("viaType"),
                     })
                 elif rtype == "POUR":
                     a = item.attrs

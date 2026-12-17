@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import defaultdict, deque
 from dataclasses import dataclass
 
 from .eprj3 import natural_key
@@ -33,9 +34,15 @@ RULES = (
     RuleSpec("R-004", "FC-I04", "声明的上拉网络缺少电阻支路或等效阻值越界", "rule_pullup_network"),
     RuleSpec("R-005", "FC-I01", "引脚电压区间超过手册绝对最大额定", "rule_abs_max_voltage"),
     RuleSpec("R-006", "FC-I01", "引脚相对供电轨偏移超过手册允许值", "rule_relative_supply_limit"),
+    RuleSpec("R-007", "FC-P02", "断电钳位注入电流区间超过引脚允许值", "rule_backfeed_injection"),
+    RuleSpec("R-008", "FC-P02", "已上电轨到断电轨存在模型化反灌路径", "rule_backfeed_path"),
     RuleSpec("R-009", "FC-P07", "声明上电顺序不满足最小间隔", "rule_power_sequence"),
+    RuleSpec("R-010", "FC-P07", "声明的 PG→EN 硬件互锁缺失或连接不符", "rule_enable_interlock"),
+    RuleSpec("R-011", "FC-P07", "RC 复位释放时间估算超出声明范围", "rule_rc_reset_release"),
+    RuleSpec("R-012", "FC-P04", "TVS 参数与正常电压/允许瞬态不匹配", "rule_tvs_protection"),
     RuleSpec("R-014", "FC-P01", "电源轨负载预算超出降额后输出能力", "rule_power_budget"),
     RuleSpec("R-015", "FC-G01", "去耦电容焊盘到目标引脚距离超出声明阈值", "rule_decap_distance"),
+    RuleSpec("R-016", "FC-G02", "散热焊盘区域内同网络过孔数少于声明要求", "rule_thermal_vias"),
 )
 
 RULE_UNKNOWNS = {
@@ -51,9 +58,15 @@ RULE_UNKNOWNS = {
     "R-004": [],
     "R-005": [],
     "R-006": [],
+    "R-007": [],
+    "R-008": [],
     "R-009": [],
+    "R-010": [],
+    "R-011": [],
+    "R-012": [],
     "R-014": [],
     "R-015": [],
+    "R-016": [],
 }
 
 
@@ -152,6 +165,26 @@ def parse_resistance(value):
     if not match:
         return None
     return float(match.group(1)) * _RES_MULT[match.group(2)]
+
+
+_CAP_RE = re.compile(r"^(\d+(?:\.\d+)?)([pnum]?)F?$", re.IGNORECASE)
+_CAP_MULT = {"": 1.0, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3}
+
+
+def parse_capacitance(value):
+    """Parse capacitor Value strings such as '100nF', '100n', '4.7uF', '10µF'.
+
+    Returns farads as float, or None when the string is not a capacitance.
+    """
+    if value is None:
+        return None
+    text = str(value).strip().replace(" ", "").replace("μ", "u").replace("µ", "u")
+    if not text:
+        return None
+    match = _CAP_RE.match(text)
+    if not match:
+        return None
+    return float(match.group(1)) * _CAP_MULT[match.group(2).lower()]
 
 
 def _format_ohms(value: float) -> str:
@@ -950,6 +983,1165 @@ def rule_decap_distance(facts, params=None):
                 "verify": "核对布局与回流路径；缩短电容到引脚的距离或调整阈值声明。",
                 "evidence": ev, "unknowns": [],
             })
+    return hits, unknowns
+
+
+def _number_range(value):
+    """Scalar or interval -> (lo, hi) floats, or None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if not math.isfinite(number):
+            return None
+        return number, number
+    return _range_pair(value)
+
+
+def _component_by_designator(facts):
+    return {c["designator"]: c for c in facts.get("components", [])}
+
+
+def _find_pin(comp, pin_ref):
+    ref = str(pin_ref).strip()
+    for pin in comp.get("pins", []):
+        if str(pin.get("pad")) == ref:
+            return pin
+    for pin in comp.get("pins", []):
+        if str(pin.get("pin") or "").upper() == ref.upper():
+            return pin
+    return None
+
+
+def _resolve_pin_ref(facts, ref):
+    """Resolve 'U1.5' / 'U1.VDD' to (component, pin, error)."""
+    if not isinstance(ref, str) or "." not in ref:
+        return None, None, f"引脚引用 {ref!r} 应为 '位号.引脚'"
+    designator, pin_ref = ref.split(".", 1)
+    comp = _component_by_designator(facts).get(designator)
+    if comp is None:
+        return None, None, f"位号 {designator} 不在元件表中"
+    pin = _find_pin(comp, pin_ref)
+    if pin is None:
+        return None, None, f"位号 {designator} 没有引脚 {pin_ref}"
+    return comp, pin, None
+
+
+def _component_evidence(facts, comp, extra=""):
+    suffix = f" / {extra}" if extra else ""
+    return {
+        "source": _source(facts),
+        "locator": (
+            f"位号 {comp['designator']} / Device {comp.get('device') or '?'} / "
+            f"Value {comp.get('value')!r}（来源 {comp.get('value_source') or 'unknown'}）{suffix}"
+        ),
+        "excerpt": (
+            f"designator={comp['designator']} value={comp.get('value')} "
+            f"value_source={comp.get('value_source') or 'unknown'}"
+        ),
+    }
+
+
+def _ds_current_ma(fact):
+    if fact.get("unit") not in ("A", "mA"):
+        return None
+    value = fact.get("value")
+    if isinstance(value, dict):
+        values = [
+            float(v)
+            for k, v in value.items()
+            if k in ("min", "max") and isinstance(v, (int, float)) and not isinstance(v, bool)
+        ]
+        if not values:
+            return None
+        value = min(values)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) * (1000.0 if fact.get("unit") == "A" else 1.0)
+
+
+def rule_backfeed_injection(facts, params=None):
+    """R-007: powered-off clamp injection current interval vs pin limit.
+
+    Only evaluated for explicitly declared injection_checks; requires a
+    datasheet clamp model (never inferred from pin names) and an explicitly
+    declared powered-off rail voltage interval (no implicit 0 V).
+    """
+    checks = (params or {}).get("injection_checks")
+    hits, unknowns = [], []
+    if checks is None:
+        return hits, unknowns
+    if not isinstance(checks, list):
+        return hits, [{
+            "missing": "params.injection_checks 必须是数组",
+            "how_to_get": "改为检查条目数组，每条含 victim/off_voltage_v/total_resistance_ohm",
+        }]
+    for index, spec in enumerate(checks):
+        where = f"injection_checks[{index}]"
+        if not isinstance(spec, dict):
+            unknowns.append({
+                "missing": f"{where} 必须是对象",
+                "how_to_get": "按 {victim, off_voltage_v, total_resistance_ohm, driver_voltage_v} 填写",
+            })
+            continue
+        net = spec.get("net")
+        victim_ref = spec.get("victim")
+        comp, pin, error = _resolve_pin_ref(facts, victim_ref)
+        if error:
+            unknowns.append({
+                "missing": f"{where}.victim 无效：{error}",
+                "how_to_get": "提供 '位号.引脚'（焊盘号或引脚名）",
+            })
+            continue
+
+        tol_status, tol_fact = _lookup_ds(facts, comp, pin.get("pad"), "pin.power_off_tolerant")
+        if tol_status == "ok" and tol_fact.get("value") is True:
+            continue
+        if tol_status == "conflict":
+            unknowns.append({
+                "missing": f"{where}: {victim_ref} 的 pin.power_off_tolerant 存在冲突事实",
+                "how_to_get": "确认适用型号/条件后保留单条事实",
+            })
+            continue
+        clamp_status, clamp_fact = _lookup_ds(facts, comp, pin.get("pad"), "pin.clamp_model")
+        if clamp_status == "missing":
+            unknowns.append({
+                "missing": f"{where}: 缺少 {victim_ref} 的 pin.clamp_model / pin.power_off_tolerant 手册事实",
+                "how_to_get": "在 datasheet_facts.json 补充钳位模型（type/vf_v）或掉电耐受事实",
+            })
+            continue
+        if clamp_status == "conflict":
+            unknowns.append({
+                "missing": f"{where}: {victim_ref} 的 pin.clamp_model 存在冲突事实",
+                "how_to_get": "确认条件后保留单条事实",
+            })
+            continue
+        model = clamp_fact.get("value")
+        if isinstance(model, str):
+            model = {"type": model}
+        if not isinstance(model, dict) or not str(model.get("type") or "").strip():
+            unknowns.append({
+                "missing": f"{where}: 手册事实 {clamp_fact.get('id')} 的 clamp_model 格式无效",
+                "how_to_get": "使用 {type: diode_to_vdd, vf_v: 0.7}",
+            })
+            continue
+        model_type = str(model.get("type")).strip().lower()
+        if model_type in ("none", "no_clamp", "open"):
+            continue
+        if model_type not in ("diode_to_vdd", "diode_to_vdd_and_gnd"):
+            unknowns.append({
+                "missing": f"{where}: 不支持的钳位模型 {model_type!r}",
+                "how_to_get": "支持 diode_to_vdd / diode_to_vdd_and_gnd / none",
+            })
+            continue
+        vf = _number_range(model.get("vf_v"))
+        if vf is None:
+            unknowns.append({
+                "missing": f"{where}: 手册事实 {clamp_fact.get('id')} 缺少 vf_v",
+                "how_to_get": "补充钳位二极管正向压降 vf_v（V）",
+            })
+            continue
+
+        limit_status, limit_fact = _lookup_ds(facts, comp, pin.get("pad"), "pin.injection_current_max")
+        if limit_status == "missing":
+            unknowns.append({
+                "missing": f"{where}: 缺少 {victim_ref} 的 pin.injection_current_max 手册事实",
+                "how_to_get": "在 datasheet_facts.json 补充允许注入电流与条件",
+            })
+            continue
+        if limit_status == "conflict":
+            unknowns.append({
+                "missing": f"{where}: {victim_ref} 的 pin.injection_current_max 存在冲突事实",
+                "how_to_get": "确认条件后保留单条事实",
+            })
+            continue
+        limit_ma = _ds_current_ma(limit_fact)
+        if limit_ma is None:
+            unknowns.append({
+                "missing": f"{where}: 手册事实 {limit_fact.get('id')} 的注入电流值/单位不可用",
+                "how_to_get": "单位为 A 或 mA，值为数值或 {min,max}",
+            })
+            continue
+
+        off = _range_pair(spec.get("off_voltage_v"))
+        if off is None:
+            unknowns.append({
+                "missing": f"{where}: 未声明断电轨电压区间 off_voltage_v（不得默认视为理想 0V）",
+                "how_to_get": "提供 [min,max] 伏特值（含负载/二极管残余电压）",
+            })
+            continue
+        driver_raw = spec.get("driver_voltage_v")
+        if driver_raw is None and net:
+            signal = ((params or {}).get("signals") or {}).get(net)
+            if isinstance(signal, dict):
+                driver_raw = signal.get("high_v")
+        vd = _number_range(driver_raw)
+        if vd is None:
+            unknowns.append({
+                "missing": f"{where}: 缺少驱动电压区间 driver_voltage_v（或 signals[{net}].high_v）",
+                "how_to_get": "提供 [min,max] 伏特值",
+            })
+            continue
+        resistance = _number_range(spec.get("total_resistance_ohm"))
+        if resistance is None or resistance[0] <= 0:
+            unknowns.append({
+                "missing": f"{where}: total_resistance_ohm 缺失或非正",
+                "how_to_get": "提供路径总串联电阻数值或 [min,max] 欧姆值",
+            })
+            continue
+        r_min, r_max = resistance
+        i_min = max(0.0, (vd[0] - off[1] - vf[1]) / r_max) * 1000.0
+        i_max = max(0.0, (vd[1] - off[0] - vf[0]) / r_min) * 1000.0
+        ev = [
+            _pin_evidence(facts, {**pin, "designator": comp["designator"]}, net=net if net is not None else pin.get("net")),
+            _ds_evidence(clamp_fact, "pin.clamp_model"),
+            _ds_evidence(limit_fact, "pin.injection_current_max"),
+            _param_evidence(
+                params,
+                f"injection_checks[{index}]",
+                (
+                    f"victim={victim_ref} Vdriver={vd}V Voff={off}V Vf={vf}V Rtotal={resistance}Ω "
+                    f"→ Iinj=[{i_min:.2f},{i_max:.2f}]mA limit={limit_ma:.2f}mA"
+                ),
+            ),
+        ]
+        formula = "Iinj = max(0, (Vdriver - Voff - Vf) / Rtotal)"
+        if i_min > limit_ma:
+            hits.append({
+                "rule": "R-007", "cls": "FC-P02", "severity": "P0", "channel": "deterministic",
+                "claim": (
+                    f"按声明驱动电压 {vd[1]}V、断电轨电压 {off}V、钳位模型（Vf={vf[1]}V）与总串联电阻 {r_max}Ω，"
+                    f"{victim_ref} 的钳位注入电流下限 {i_min:.2f}mA 超过允许值 {limit_ma:.2f}mA（事实 {limit_fact.get('id')}）"
+                ),
+                "impact": "断电状态下信号经钳位二极管向断电轨注入电流，可能抬升轨电压或超出引脚注入限值。",
+                "verify": "核对手册注入电流限制与钳位条件；必要时加串联限流、断电隔离或换用掉电耐受引脚。",
+                "evidence": ev + [{"source": "formula", "locator": f"{where}", "excerpt": formula}],
+                "unknowns": [],
+            })
+        elif i_max > limit_ma:
+            hits.append({
+                "rule": "R-007", "cls": "FC-P02", "severity": "P1", "channel": "inferred",
+                "claim": (
+                    f"待验证：{victim_ref} 在声明区间下的钳位注入电流上限 {i_max:.2f}mA 可能超过允许值 {limit_ma:.2f}mA"
+                    f"（区间 [{i_min:.2f},{i_max:.2f}]mA，事实 {limit_fact.get('id')}）"
+                ),
+                "impact": "最坏工作点下注入电流可能超出引脚限值；实际电流还取决于断电轨负载与去耦。",
+                "verify": "按最坏驱动电压与最小串联电阻复核，并核对断电轨负载；必要时增加限流或隔离。",
+                "evidence": ev + [{"source": "formula", "locator": f"{where}", "excerpt": formula}],
+                "unknowns": [],
+            })
+    return hits, unknowns
+
+
+def rule_backfeed_path(facts, params=None):
+    """R-008: directed backfeed path from powered rail to powered-off rail.
+
+    Edges come only from explicitly declared diode/MOS body-diode models in
+    params.roles; internal switches and gate states are not modeled.
+    """
+    states = (params or {}).get("states")
+    roles = (params or {}).get("roles") or {}
+    hits, unknowns = [], []
+    modeled = []
+    index = _component_by_designator(facts)
+    if isinstance(roles, dict):
+        for designator in sorted(roles):
+            role = roles[designator]
+            if not isinstance(role, dict):
+                continue
+            rtype = str(role.get("role") or "").lower()
+            if rtype not in ("diode", "mos"):
+                continue
+            comp = index.get(designator)
+            if comp is None:
+                unknowns.append({
+                    "missing": f"roles.{designator}: 位号不在元件表中",
+                    "how_to_get": "核对角色映射位号",
+                })
+                continue
+            if rtype == "diode":
+                anode_ref, cathode_ref = role.get("anode"), role.get("cathode")
+                if anode_ref is None or cathode_ref is None:
+                    unknowns.append({
+                        "missing": f"roles.{designator}: diode 需要 anode/cathode 引脚",
+                        "how_to_get": '例如 {"role":"diode","anode":"1","cathode":"2"}',
+                    })
+                    continue
+                anode = _find_pin(comp, anode_ref)
+                cathode = _find_pin(comp, cathode_ref)
+                if anode is None or cathode is None:
+                    unknowns.append({
+                        "missing": f"roles.{designator}: 找不到阳极/阴极引脚 {anode_ref}/{cathode_ref}",
+                        "how_to_get": "核对引脚号或引脚名",
+                    })
+                    continue
+                if not anode.get("net") or not cathode.get("net"):
+                    unknowns.append({
+                        "missing": f"roles.{designator}: 阳极/阴极未连接到网络，无法建立方向模型",
+                        "how_to_get": "核对 PAD_NET 记录",
+                    })
+                    continue
+                modeled.append({
+                    "designator": designator,
+                    "from": anode["net"],
+                    "to": cathode["net"],
+                    "label": f"{designator}(diode {anode['net']}→{cathode['net']})",
+                    "pins": [anode, cathode],
+                })
+            else:
+                channel = str(role.get("channel") or "").lower()
+                source_ref, drain_ref = role.get("source"), role.get("drain")
+                if channel not in ("nmos", "pmos") or source_ref is None or drain_ref is None:
+                    unknowns.append({
+                        "missing": f"roles.{designator}: mos 需要 channel(nmos/pmos) 与 source/drain 引脚",
+                        "how_to_get": '例如 {"role":"mos","channel":"nmos","source":"2","drain":"3"}',
+                    })
+                    continue
+                source = _find_pin(comp, source_ref)
+                drain = _find_pin(comp, drain_ref)
+                if source is None or drain is None:
+                    unknowns.append({
+                        "missing": f"roles.{designator}: 找不到 source/drain 引脚 {source_ref}/{drain_ref}",
+                        "how_to_get": "核对引脚号或引脚名",
+                    })
+                    continue
+                if not source.get("net") or not drain.get("net"):
+                    unknowns.append({
+                        "missing": f"roles.{designator}: source/drain 未连接到网络，无法建立体二极管模型",
+                        "how_to_get": "核对 PAD_NET 记录",
+                    })
+                    continue
+                if channel == "nmos":
+                    frm, to = source["net"], drain["net"]
+                else:
+                    frm, to = drain["net"], source["net"]
+                modeled.append({
+                    "designator": designator,
+                    "from": frm,
+                    "to": to,
+                    "label": f"{designator}({channel} 体二极管 {frm}→{to})",
+                    "pins": [source, drain],
+                })
+
+    if not isinstance(states, dict) or not states:
+        if modeled:
+            unknowns.append({
+                "missing": "params.states 未声明上电/断电状态，无法判断反灌方向",
+                "how_to_get": '声明 states，如 {"startup":{"3V3":"on","1V8":"off"}}',
+            })
+        return hits, unknowns
+    if not modeled:
+        unknowns.append({
+            "missing": "未在 params.roles 中声明可建模的 diode/mos 方向，无法构建反灌路径",
+            "how_to_get": "为二极管/功率 MOS 声明引脚方向与通道类型",
+        })
+        return hits, unknowns
+
+    for state_name in sorted(states):
+        rails = states[state_name]
+        if not isinstance(rails, dict):
+            unknowns.append({
+                "missing": f"states.{state_name} 必须是 {{轨名: on/off}} 对象",
+                "how_to_get": "逐轨声明 on/off",
+            })
+            continue
+        on = sorted(name for name, value in rails.items() if str(value).lower() == "on")
+        off = sorted(name for name, value in rails.items() if str(value).lower() == "off")
+        if not on or not off:
+            continue
+        adjacency = defaultdict(list)
+        for edge in modeled:
+            adjacency[edge["from"]].append(edge)
+        for origin in on:
+            prev = {origin: None}
+            queue = deque([origin])
+            found = None
+            while queue and found is None:
+                node = queue.popleft()
+                for edge in adjacency.get(node, []):
+                    nxt = edge["to"]
+                    if nxt in prev:
+                        continue
+                    prev[nxt] = edge
+                    if nxt in off and nxt != origin:
+                        found = nxt
+                        break
+                    queue.append(nxt)
+            if found is None:
+                continue
+            path = []
+            node = found
+            while prev[node] is not None:
+                edge = prev[node]
+                path.append(edge)
+                node = edge["from"]
+            path.reverse()
+            chain = " → ".join([path[0]["from"]] + [edge["to"] for edge in path])
+            labels = "；".join(edge["label"] for edge in path)
+            evidence = [_param_evidence(
+                params,
+                f"states.{state_name}",
+                f"state={state_name} on={on} off={off} path={chain} edges={[e['designator'] for e in path]}",
+            )]
+            for edge in path:
+                for pin in edge["pins"]:
+                    evidence.append(
+                        _pin_evidence(facts, {**pin, "designator": edge["designator"]}, net=pin.get("net"))
+                    )
+            hits.append({
+                "rule": "R-008", "cls": "FC-P02", "severity": "P1", "channel": "inferred",
+                "claim": (
+                    f"待验证：状态 {state_name} 下，已上电轨 {origin} 到断电轨 {found} 存在经 {labels} 的模型化导电路径"
+                    f"（{chain}；未建模栅极/内部开关与负载电流）"
+                ),
+                "impact": "按声明的二极管/体二极管方向与状态，已上电轨可能经该路径向断电轨反灌，抬升其电压或使器件半导通。",
+                "verify": "核对手册体二极管方向、栅极驱动与断电轨负载；必要时使用背靠背 MOS、阻断二极管或断电隔离器件。",
+                "evidence": evidence,
+                "unknowns": [],
+            })
+    return hits, unknowns
+
+
+def rule_enable_interlock(facts, params=None):
+    """R-010: declared PG -> EN hardware interlock vs netlist topology."""
+    specs = (params or {}).get("interlocks")
+    hits, unknowns = [], []
+    if specs is None:
+        return hits, unknowns
+    if not isinstance(specs, list):
+        return hits, [{
+            "missing": "params.interlocks 必须是数组",
+            "how_to_get": "改为互锁检查数组，每条含 pg/en 引脚引用",
+        }]
+    nets = facts.get("nets") or {}
+    rails = (params or {}).get("rails") or {}
+    index = _component_by_designator(facts)
+    for position, spec in enumerate(specs):
+        where = f"interlocks[{position}]"
+        if not isinstance(spec, dict):
+            unknowns.append({
+                "missing": f"{where} 必须是对象",
+                "how_to_get": '按 {"pg":"U1.PG","en":"U2.EN"} 填写',
+            })
+            continue
+        pg_ref, en_ref = spec.get("pg"), spec.get("en")
+        pg_comp, pg_pin, pg_error = _resolve_pin_ref(facts, pg_ref)
+        if pg_error:
+            unknowns.append({
+                "missing": f"{where}.pg 无效：{pg_error}",
+                "how_to_get": "提供 '位号.引脚'",
+            })
+            continue
+        en_comp, en_pin, en_error = _resolve_pin_ref(facts, en_ref)
+        if en_error:
+            unknowns.append({
+                "missing": f"{where}.en 无效：{en_error}",
+                "how_to_get": "提供 '位号.引脚'",
+            })
+            continue
+        en_net = en_pin.get("net") or ""
+        pg_net = pg_pin.get("net") or ""
+        if not en_net:
+            unknowns.append({
+                "missing": f"{where}: 使能脚 {en_ref} 所在焊盘未连接任何网络，无法核对互锁",
+                "how_to_get": "核对原理图/PCB 中 EN 的连接",
+            })
+            continue
+        if not pg_net:
+            unknowns.append({
+                "missing": f"{where}: 状态脚 {pg_ref} 所在焊盘未连接任何网络，无法核对互锁",
+                "how_to_get": "核对原理图/PCB 中 PG 的连接",
+            })
+            continue
+        members = nets.get(en_net) or []
+        ev = [
+            _pin_evidence(facts, {**pg_pin, "designator": pg_comp["designator"]}, net=pg_net),
+            _pin_evidence(facts, {**en_pin, "designator": en_comp["designator"]}, net=en_net),
+            _param_evidence(params, f"interlocks[{position}]", f"pg={pg_ref}(net={pg_net}) en={en_ref}(net={en_net})"),
+        ]
+
+        other_members = [
+            m for m in members
+            if not (m.get("designator") == en_comp["designator"] and str(m.get("pad")) == str(en_pin.get("pad")))
+        ]
+        fixed_source = None
+        if en_net in rails:
+            fixed_source = "params.rails 声明的电源轨"
+        elif is_ground_net(en_net):
+            fixed_source = "地网络"
+        elif any(is_supply_pin(m.get("pin")) for m in members):
+            fixed_source = "含供电命名引脚的固定网络"
+        elif other_members and all(is_resistor(m.get("designator")) for m in other_members):
+            resistor_ids = sorted({m.get("designator") for m in other_members})
+            if len(resistor_ids) == 1 and len(other_members) == 1:
+                resistor = index.get(resistor_ids[0])
+                if resistor is not None:
+                    other_nets = [
+                        p.get("net") for p in resistor.get("pins", [])
+                        if p.get("net") and p.get("net") != en_net
+                    ]
+                    if any(n in rails or is_ground_net(n) for n in other_nets):
+                        fixed_source = f"经上拉/下拉电阻 {resistor_ids[0]} 接固定电平（{', '.join(other_nets)}）"
+        if fixed_source:
+            for member in other_members[:4]:
+                ev.append(_pin_evidence(facts, member, net=en_net))
+            hits.append({
+                "rule": "R-010", "cls": "FC-P07", "severity": "P1", "channel": "deterministic",
+                "claim": f"使能脚 {en_ref} 连接固定电平（{fixed_source}，网络 {en_net}），不受 {pg_ref} 控制，声明的 PG→EN 硬件互锁缺失",
+                "impact": "使能端保持固定有效电平，上电顺序或状态指示未真正控制后级，可能绕过声明的互锁要求。",
+                "verify": "核对互锁设计意图；若需硬件互锁，将由 PG 控制的网络接到 EN 并去掉固定上/下拉。",
+                "evidence": ev,
+                "unknowns": [],
+            })
+            continue
+
+        pg_level = str(spec.get("pg_active_level") or "").lower()
+        en_level = str(spec.get("en_active_level") or "").lower()
+        if pg_net == en_net:
+            if pg_level in ("high", "low") and en_level in ("high", "low") and pg_level != en_level:
+                hits.append({
+                    "rule": "R-010", "cls": "FC-P07", "severity": "P1", "channel": "deterministic",
+                    "claim": f"{pg_ref} 与 {en_ref} 直连（网络 {pg_net}），但声明有效电平相反（pg={pg_level}, en={en_level}），网表中未见反相器",
+                    "impact": "状态有效电平与使能有效电平相反时，硬件互锁会得到相反的控制结果。",
+                    "verify": "核对手册 PG 极性与 EN 有效电平；需要时加入反相或调整互锁逻辑。",
+                    "evidence": ev,
+                    "unknowns": [],
+                })
+            continue
+
+        bridging = []
+        for comp in facts.get("components", []):
+            if not is_resistor(comp["designator"]):
+                continue
+            pin_nets = {p.get("net") for p in comp.get("pins", []) if p.get("net")}
+            if pg_net in pin_nets and en_net in pin_nets:
+                bridging.append(comp["designator"])
+        if bridging:
+            continue
+
+        foreign_ic = sorted({
+            m.get("designator") for m in other_members
+            if m.get("designator") and re.match(r"^(?:U|IC)\d+", str(m.get("designator")).upper())
+        })
+        if foreign_ic:
+            unknowns.append({
+                "missing": f"{where}: EN 网络 {en_net} 含未建模器件 {', '.join(foreign_ic)}，PG→EN 路径可能经逻辑门或其他器件",
+                "how_to_get": "核对该器件逻辑功能与连接，或在 params 中补充互锁链模型",
+            })
+            continue
+        hits.append({
+            "rule": "R-010", "cls": "FC-P07", "severity": "P1", "channel": "inferred",
+            "claim": (
+                f"待验证：声明的 PG→EN 硬件互锁在网表中未见连接（{pg_ref} 网络 {pg_net} 与 {en_ref} 网络 {en_net} "
+                "无共同网络或桥接电阻），可能由固件或其他未建模路径实现"
+            ),
+            "impact": "若设计确实要求硬件互锁，当前连接方式可能在固件未就绪或异常时失去保护。",
+            "verify": "核对原理图与固件初始化：确认 PG→EN 由硬件连接还是软件控制；必要时补齐硬件互锁。",
+            "evidence": ev,
+            "unknowns": [],
+        })
+    return hits, unknowns
+
+
+def rule_rc_reset_release(facts, params=None):
+    """R-011: ideal first-order RC reset release time envelope.
+
+    Formula: t = -RC * ln(1 - Vth / Vstep) (zero initial voltage). Always
+    reported as an estimate (channel inferred), never as a measured waveform.
+    """
+    models = (params or {}).get("rc_models")
+    hits, unknowns = [], []
+    if models is None:
+        return hits, unknowns
+    if not isinstance(models, list):
+        return hits, [{
+            "missing": "params.rc_models 必须是数组",
+            "how_to_get": "改为 RC 模型数组，每条含 target/resistor/capacitor/vstep_v/vth_v",
+        }]
+    nets = facts.get("nets") or {}
+    index = _component_by_designator(facts)
+    for position, spec in enumerate(models):
+        where = f"rc_models[{position}]"
+        if not isinstance(spec, dict):
+            unknowns.append({
+                "missing": f"{where} 必须是对象",
+                "how_to_get": "按 {target, resistor, capacitor, vstep_v, vth_v} 填写",
+            })
+            continue
+        name = spec.get("name") or where
+        target_ref = spec.get("target")
+        t_comp, t_pin, t_error = _resolve_pin_ref(facts, target_ref)
+        if t_error:
+            unknowns.append({
+                "missing": f"{where}.target 无效：{t_error}",
+                "how_to_get": "提供 '位号.引脚'（如 U1.NRST）",
+            })
+            continue
+        r_des, c_des = spec.get("resistor"), spec.get("capacitor")
+        r_comp = index.get(r_des) if isinstance(r_des, str) else None
+        c_comp = index.get(c_des) if isinstance(c_des, str) else None
+        if r_comp is None or c_comp is None:
+            unknowns.append({
+                "missing": f"{where}: resistor/capacitor 位号不在元件表中（{r_des!r}/{c_des!r}）",
+                "how_to_get": "核对 RC 回路的电阻/电容位号",
+            })
+            continue
+        net = t_pin.get("net")
+        if not net:
+            unknowns.append({
+                "missing": f"{where}: 目标引脚 {target_ref} 所在网络为空，无法核对 RC 网络",
+                "how_to_get": "核对目标引脚连接",
+            })
+            continue
+        members = nets.get(net) or []
+        allowed = {t_comp["designator"], r_comp["designator"], c_comp["designator"]}
+        extra = sorted({m.get("designator") for m in members if m.get("designator") not in allowed})
+        if extra:
+            unknowns.append({
+                "missing": f"{where}: RC 网络 {net} 存在未建模器件/负载：{', '.join(extra)}",
+                "how_to_get": "确认这些负载对复位延时的影响，或拆分网络后重新声明",
+            })
+            continue
+        r_pins = [p for p in r_comp.get("pins", []) if p.get("net") == net]
+        c_pins = [p for p in c_comp.get("pins", []) if p.get("net") == net]
+        if not r_pins or not c_pins:
+            unknowns.append({
+                "missing": f"{where}: 电阻 {r_des} 或电容 {c_des} 未连接到网络 {net}",
+                "how_to_get": "核对 RC 元件引脚连接",
+            })
+            continue
+        r_other = [p.get("net") for p in r_comp.get("pins", []) if p.get("net") and p.get("net") != net]
+        c_other = [p.get("net") for p in c_comp.get("pins", []) if p.get("net") and p.get("net") != net]
+        if not any(is_ground_net(n) for n in c_other):
+            unknowns.append({
+                "missing": f"{where}: 电容 {c_des} 另一端未连接到地网络（实际：{c_other}）",
+                "how_to_get": "确认电容另一端接地的拓扑",
+            })
+            continue
+        if not r_other or all(is_ground_net(n) for n in r_other):
+            unknowns.append({
+                "missing": f"{where}: 电阻 {r_des} 另一端未连接到阶跃源网络（实际：{r_other}）",
+                "how_to_get": "确认电阻接上拉/阶跃源而非地",
+            })
+            continue
+        vstep = _number_range(spec.get("vstep_v"))
+        vth = _number_range(spec.get("vth_v"))
+        if vstep is None or vth is None:
+            unknowns.append({
+                "missing": f"{where}: 缺少阶跃电压区间 vstep_v 或阈值区间 vth_v",
+                "how_to_get": "提供 [min,max] 伏特值",
+            })
+            continue
+        if vstep[0] <= 0 or vth[0] < 0 or vth[0] >= vstep[0]:
+            unknowns.append({
+                "missing": f"{where}: 阈值/阶跃区间无效（需 0 ≤ vth_min ≤ vth_max < vstep_min）：vth={vth}, vstep={vstep}",
+                "how_to_get": "核对阶跃源电压与阈值定义",
+            })
+            continue
+        r_ohms = parse_resistance(r_comp.get("value"))
+        c_farads = parse_capacitance(c_comp.get("value"))
+        if r_ohms is None or c_farads is None or r_ohms <= 0 or c_farads <= 0:
+            unknowns.append({
+                "missing": f"{where}: R/C 数值无法解析（{r_des}={r_comp.get('value')!r}, {c_des}={c_comp.get('value')!r}）",
+                "how_to_get": "核对元件 Value 或改写为可解析形式（如 10kΩ / 100nF）",
+            })
+            continue
+        tolerances = []
+        for key in ("r_tolerance", "c_tolerance"):
+            value = spec.get(key, 0)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not (0 <= float(value) < 1):
+                tolerances.append(None)
+            else:
+                tolerances.append(float(value))
+        if tolerances[0] is None or tolerances[1] is None:
+            unknowns.append({
+                "missing": f"{where}: r_tolerance / c_tolerance 无效（应为 0≤tol<1 的小数）",
+                "how_to_get": "提供电阻/电容相对容差，例如 0.01 / 0.10",
+            })
+            continue
+        r_lo = r_ohms * (1.0 - tolerances[0])
+        r_hi = r_ohms * (1.0 + tolerances[0])
+        c_lo = c_farads * (1.0 - tolerances[1])
+        c_hi = c_farads * (1.0 + tolerances[1])
+        rc_lo, rc_hi = r_lo * c_lo, r_hi * c_hi
+
+        def release_ms(rc, threshold, step):
+            return -rc * math.log(1.0 - threshold / step) * 1000.0
+
+        t_min = release_ms(rc_lo, vth[0], vstep[1])
+        t_max = release_ms(rc_hi, vth[1], vstep[0])
+        min_req = spec.get("min_release_ms")
+        max_req = spec.get("max_release_ms")
+        bounds_ok = True
+        for key, value in (("min_release_ms", min_req), ("max_release_ms", max_req)):
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or float(value) < 0:
+                bounds_ok = False
+                unknowns.append({
+                    "missing": f"{where}: {key} 无效（应为非负毫秒数值）：{value!r}",
+                    "how_to_get": "提供非负毫秒数值",
+                })
+        ev = [
+            _param_evidence(
+                params,
+                f"rc_models[{position}]",
+                (
+                    f"{name}: R={r_des}={r_comp.get('value')} C={c_des}={c_comp.get('value')} "
+                    f"RC=[{rc_lo * 1e6:.3f},{rc_hi * 1e6:.3f}]µs Vstep={vstep}V Vth={vth}V "
+                    f"t_release=[{t_min:.3f},{t_max:.3f}]ms"
+                ),
+            ),
+            _component_evidence(facts, r_comp, f"网络 {net}"),
+            _component_evidence(facts, c_comp, f"网络 {net}"),
+            _pin_evidence(facts, {**t_pin, "designator": t_comp["designator"]}, net=net),
+        ]
+        if not bounds_ok:
+            continue
+        if min_req is None and max_req is None:
+            unknowns.append({
+                "missing": f"{where}: 未声明 min_release_ms / max_release_ms，仅得到估算释放时间 [{t_min:.3f}, {t_max:.3f}]ms",
+                "how_to_get": "在 rc_models 中声明允许的释放时间要求后重新核对",
+            })
+            continue
+        base = (
+            f"理想阶跃一阶 RC 估算（非实测波形；R={r_des}:{r_comp.get('value')}，C={c_des}:{c_comp.get('value')}，"
+            f"t=-RC·ln(1-Vth/Vstep)，含声明容差）：释放时间区间 [{t_min:.3f}, {t_max:.3f}]ms"
+        )
+        if min_req is not None:
+            if t_max < float(min_req):
+                hits.append({
+                    "rule": "R-011", "cls": "FC-P07", "severity": "P1", "channel": "inferred",
+                    "claim": f"待验证：{base} 上限低于要求的最短保持 {min_req}ms",
+                    "impact": "复位释放可能早于后级器件要求的最短保持时间，导致上电不可靠。",
+                    "verify": "复核 RC 取值、容差与器件阈值；必要时增大 RC 并实测复位释放波形。",
+                    "evidence": ev,
+                    "unknowns": [],
+                })
+            elif t_min < float(min_req) <= t_max:
+                hits.append({
+                    "rule": "R-011", "cls": "FC-P07", "severity": "P2", "channel": "inferred",
+                    "claim": f"待验证：{base} 下限低于最短保持 {min_req}ms（区间跨越要求）",
+                    "impact": "最坏容差下复位释放可能早于要求。",
+                    "verify": "按最坏容差复核 RC，或实测复位释放波形。",
+                    "evidence": ev,
+                    "unknowns": [],
+                })
+        if max_req is not None:
+            if t_min > float(max_req):
+                hits.append({
+                    "rule": "R-011", "cls": "FC-P07", "severity": "P1", "channel": "inferred",
+                    "claim": f"待验证：{base} 下限超过允许的最长释放时间 {max_req}ms",
+                    "impact": "复位释放可能过慢，器件启动时间超出设计上限。",
+                    "verify": "复核 RC 取值与阈值；必要时减小 RC 或调整检测阈值。",
+                    "evidence": ev,
+                    "unknowns": [],
+                })
+            elif t_min <= float(max_req) < t_max:
+                hits.append({
+                    "rule": "R-011", "cls": "FC-P07", "severity": "P2", "channel": "inferred",
+                    "claim": f"待验证：{base} 上限超过允许的最长释放时间 {max_req}ms（区间跨越要求）",
+                    "impact": "最坏容差下复位释放可能过慢。",
+                    "verify": "按最坏容差复核 RC，或实测复位释放波形。",
+                    "evidence": ev,
+                    "unknowns": [],
+                })
+    return hits, unknowns
+
+
+def rule_tvs_protection(facts, params=None):
+    """R-012: TVS parameter match (VRWM vs normal voltage, Vc vs allowed transient).
+
+    Only checks selection constraints on the same net; entry-to-victim trace
+    order is not verified offline and is reported as an unknown.
+    """
+    from .datasheet import lookup_all
+
+    specs = (params or {}).get("protection")
+    hits, unknowns = [], []
+    if specs is None:
+        return hits, unknowns
+    if not isinstance(specs, list):
+        return hits, [{
+            "missing": "params.protection 必须是数组",
+            "how_to_get": "改为保护检查数组，每条含 net/entry/victim/device/pulse/peak_a",
+        }]
+    index = _component_by_designator(facts)
+    for position, spec in enumerate(specs):
+        where = f"protection[{position}]"
+        if not isinstance(spec, dict):
+            unknowns.append({
+                "missing": f"{where} 必须是对象",
+                "how_to_get": '按 {"net":"VBUS","entry":"J1.1","victim":"U2.VBUS","device":"D1","pulse":"8/20us","peak_a":5} 填写',
+            })
+            continue
+        net = spec.get("net")
+        if not isinstance(net, str) or not net:
+            unknowns.append({
+                "missing": f"{where}.net 必须是非空网络名",
+                "how_to_get": "提供被保护网络的网络名",
+            })
+            continue
+        entry_comp, entry_pin, entry_error = _resolve_pin_ref(facts, spec.get("entry"))
+        if entry_error:
+            unknowns.append({
+                "missing": f"{where}.entry 无效：{entry_error}",
+                "how_to_get": "提供 '位号.引脚'",
+            })
+            continue
+        victim_ref = spec.get("victim")
+        victim_comp, victim_pin, victim_error = _resolve_pin_ref(facts, victim_ref)
+        if victim_error:
+            unknowns.append({
+                "missing": f"{where}.victim 无效：{victim_error}",
+                "how_to_get": "提供 '位号.引脚'",
+            })
+            continue
+        device_des = spec.get("device")
+        device = index.get(device_des) if isinstance(device_des, str) else None
+        if device is None:
+            unknowns.append({
+                "missing": f"{where}.device 位号 {device_des!r} 不在元件表中",
+                "how_to_get": "提供 TVS/ESD 器件位号",
+            })
+            continue
+        device_nets = {p.get("net") for p in device.get("pins", []) if p.get("net")}
+        if net not in device_nets:
+            hits.append({
+                "rule": "R-012", "cls": "FC-P04", "severity": "P1", "channel": "deterministic",
+                "claim": f"声明的保护器件 {device['designator']} 未连接到被保护网络 {net}（已连接网络：{', '.join(sorted(device_nets)) or '无'}）",
+                "impact": "保护器件不在声明的被保护网络上，无法对该网络提供钳位。",
+                "verify": "核对保护器件位号与连接；若保护其他网络请修正保护声明。",
+                "evidence": [
+                    _component_evidence(facts, device, f"被保护网络 {net}"),
+                    _param_evidence(params, f"protection[{position}]", f"net={net} entry={spec.get('entry')} victim={victim_ref} device={device_des}"),
+                ],
+                "unknowns": [],
+            })
+            continue
+        if entry_pin.get("net") != net or victim_pin.get("net") != net:
+            unknowns.append({
+                "missing": (
+                    f"{where}: entry/victim 不在声明网络 {net}（entry={entry_pin.get('net')}, "
+                    f"victim={victim_pin.get('net')}），跨网络保护路径需电路模型"
+                ),
+                "how_to_get": "确认 entry/victim 是否在同一被保护网络，或补充串联器件模型",
+            })
+            continue
+        ev_common = [
+            _pin_evidence(facts, {**entry_pin, "designator": entry_comp["designator"]}, net=net),
+            _pin_evidence(facts, {**victim_pin, "designator": victim_comp["designator"]}, net=net),
+            _component_evidence(facts, device, f"保护器件位于网络 {net}"),
+        ]
+
+        normal = None
+        rail = ((params or {}).get("rails") or {}).get(net)
+        if isinstance(rail, dict):
+            normal = _range_pair(rail.get("voltage_v"))
+        if normal is None:
+            signal = ((params or {}).get("signals") or {}).get(net)
+            if isinstance(signal, dict):
+                normal = _range_pair(signal.get("high_v"))
+        vrwm_status, vrwm_fact = _lookup_ds(facts, device, None, "tvs.vrwm")
+        if vrwm_status == "missing":
+            unknowns.append({
+                "missing": f"{where}: 保护器件 {device['designator']} 缺少 tvs.vrwm 手册事实",
+                "how_to_get": "在 datasheet_facts.json 补充反向工作电压 VRWM 与来源",
+            })
+        elif vrwm_status == "conflict":
+            unknowns.append({
+                "missing": f"{where}: 保护器件 {device['designator']} 的 tvs.vrwm 存在冲突事实",
+                "how_to_get": "确认型号/版本后保留单条事实",
+            })
+        else:
+            vrwm = _ds_number(vrwm_fact, ("V",))
+            if vrwm is None:
+                unknowns.append({
+                    "missing": f"{where}: 手册事实 {vrwm_fact.get('id')} 的 VRWM 值/单位不可用",
+                    "how_to_get": "单位为 V，值为数值",
+                })
+            elif normal is None:
+                unknowns.append({
+                    "missing": f"{where}: 缺少网络 {net} 的正常电压区间（rails/signals），无法核对 VRWM",
+                    "how_to_get": f"在 params.rails 或 params.signals 中声明 {net} 的电压区间",
+                })
+            elif normal[1] > vrwm:
+                hits.append({
+                    "rule": "R-012", "cls": "FC-P04", "severity": "P1", "channel": "deterministic",
+                    "claim": (
+                        f"保护器件 {device['designator']} 的反向工作电压 VRWM {vrwm:g}V 低于网络 {net} 正常电压上限 "
+                        f"{normal[1]:g}V（手册事实 {vrwm_fact.get('id')}）"
+                    ),
+                    "impact": "正常电压可能高于 TVS 截止电压，导致漏电增大或保护器件在正常工作时导通。",
+                    "verify": "按网络最高正常电压选择 VRWM 更高的 TVS，或确认该电压是否真实存在。",
+                    "evidence": ev_common + [
+                        _ds_evidence(vrwm_fact, "tvs.vrwm"),
+                        _param_evidence(params, f"rails/signals[{net}]", f"{net} 正常电压区间 {normal}V"),
+                    ],
+                    "unknowns": [],
+                })
+
+        pulse = spec.get("pulse")
+        peak = spec.get("peak_a")
+        mpns = {v for v in (device.get("manufacturer_part"), device.get("device")) if v}
+        vc_facts = lookup_all(facts.get("_datasheet"), mpns, None, "tvs.clamping_voltage")
+        if not isinstance(pulse, str) or not pulse.strip():
+            unknowns.append({
+                "missing": f"{where}: 缺少脉冲条件 pulse（如 8/20us），无法选择 Vc 手册条件",
+                "how_to_get": "在 protection 条目中声明 pulse",
+            })
+        elif isinstance(peak, bool) or not isinstance(peak, (int, float)) or float(peak) <= 0:
+            unknowns.append({
+                "missing": f"{where}: peak_a 缺失或非正，无法选择 Vc 手册条件",
+                "how_to_get": "声明预期峰值电流 peak_a（A）",
+            })
+        elif not vc_facts:
+            unknowns.append({
+                "missing": f"{where}: 保护器件 {device['designator']} 缺少 tvs.clamping_voltage 手册事实",
+                "how_to_get": "在 datasheet_facts.json 补充钳位电压及脉冲/电流条件与来源",
+            })
+        else:
+            normalized_pulse = "".join(str(pulse).lower().split())
+            matched_pulse = []
+            for fact in vc_facts:
+                condition = fact.get("condition") or {}
+                if not isinstance(condition, dict):
+                    continue
+                if "".join(str(condition.get("pulse") or "").lower().split()) == normalized_pulse:
+                    matched_pulse.append(fact)
+            if not matched_pulse:
+                unknowns.append({
+                    "missing": f"{where}: 手册 Vc 事实的脉冲条件与声明 {pulse} 不匹配",
+                    "how_to_get": "核对脉冲波形（如 8/20us）并补充对应条件的手册事实",
+                })
+            else:
+                eligible = []
+                for fact in matched_pulse:
+                    condition = fact.get("condition") or {}
+                    current = condition.get("current_a")
+                    vc = _ds_number(fact, ("V",))
+                    if (
+                        isinstance(current, (int, float))
+                        and not isinstance(current, bool)
+                        and vc is not None
+                        and float(current) >= float(peak)
+                    ):
+                        eligible.append((float(current), fact, vc))
+                if not eligible:
+                    available = ", ".join(
+                        str((fact.get("condition") or {}).get("current_a")) for fact in matched_pulse
+                    )
+                    unknowns.append({
+                        "missing": f"{where}: 手册 Vc 仅覆盖电流 {available}A，未覆盖声明峰值 {peak}A",
+                        "how_to_get": "补充声明峰值以上的 Vc 曲线点，或核对 peak_a 声明",
+                    })
+                else:
+                    current, vc_fact, vc = min(eligible, key=lambda item: item[0])
+                    allowed_raw = spec.get("allow_transient_v")
+                    allowed = None
+                    allowed_source = None
+                    allowed_fact = None
+                    if allowed_raw is not None:
+                        allowed_range = _number_range(allowed_raw)
+                        if allowed_range is None:
+                            unknowns.append({
+                                "missing": f"{where}: allow_transient_v 无效：{allowed_raw!r}",
+                                "how_to_get": "提供正的伏特数值或 [min,max]",
+                            })
+                        else:
+                            allowed = allowed_range[1]
+                            allowed_source = "declared"
+                    if allowed is None and allowed_raw is None:
+                        vstatus, vfact = _lookup_ds(facts, victim_comp, victim_pin.get("pad"), "pin.abs_max_voltage")
+                        if vstatus == "ok":
+                            allowed = _ds_number(vfact, ("V",))
+                            if allowed is not None:
+                                allowed_source = "abs_max"
+                                allowed_fact = vfact
+                        elif vstatus == "conflict":
+                            unknowns.append({
+                                "missing": f"{where}: {victim_ref} 的 pin.abs_max_voltage 存在冲突事实",
+                                "how_to_get": "确认条件后保留单条事实",
+                            })
+                        elif vstatus == "missing":
+                            unknowns.append({
+                                "missing": f"{where}: 缺少 allow_transient_v 或 {victim_ref} 的 pin.abs_max_voltage",
+                                "how_to_get": "在 protection 条目声明 allow_transient_v，或补充 victim 引脚 abs max 手册事实",
+                            })
+                    if allowed is not None:
+                        ev = ev_common + [
+                            _ds_evidence(vc_fact, "tvs.clamping_voltage"),
+                            _param_evidence(
+                                params,
+                                f"protection[{position}]",
+                                (
+                                    f"net={net} entry={spec.get('entry')} victim={victim_ref} pulse={pulse} "
+                                    f"peak_a={peak}A Vc={vc:g}V@{current:g}A allowed={allowed:g}V ({allowed_source})"
+                                ),
+                            ),
+                        ]
+                        if allowed_fact is not None:
+                            ev.append(_ds_evidence(allowed_fact, "pin.abs_max_voltage"))
+                        if vc > allowed:
+                            if allowed_source == "declared":
+                                hits.append({
+                                    "rule": "R-012", "cls": "FC-P04", "severity": "P0", "channel": "deterministic",
+                                    "claim": (
+                                        f"在声明脉冲 {pulse} / {peak}A 下，保护器件 {device['designator']} 的钳位电压 Vc {vc:g}V "
+                                        f"超过受保护端 {victim_ref} 声明的允许瞬态 {allowed:g}V（手册事实 {vc_fact.get('id')}）"
+                                    ),
+                                    "impact": "按声明的浪涌波形与电流，TVS 钳位后残压仍高于受保护端允许值，后级器件可能过压。",
+                                    "verify": "核对浪涌等级与被保护端允许瞬态；必要时更换更低 Vc 的 TVS、增加二级保护或减小峰值电流。",
+                                    "evidence": ev,
+                                    "unknowns": [],
+                                })
+                            else:
+                                hits.append({
+                                    "rule": "R-012", "cls": "FC-P04", "severity": "P1", "channel": "inferred",
+                                    "claim": (
+                                        f"待验证：在声明脉冲 {pulse} / {peak}A 下，保护器件 {device['designator']} 的钳位电压 Vc {vc:g}V "
+                                        f"超过 {victim_ref} 引脚绝对最大额定 {allowed:g}V（以 abs max 近似允许瞬态；手册事实 {vc_fact.get('id')}）"
+                                    ),
+                                    "impact": "钳位残压高于引脚绝对最大额定，可能造成过压应力；实际瞬态允许值需查手册。",
+                                    "verify": "核对受保护端允许瞬态与手册 abs max 条件；必要时声明 allow_transient_v 或更换 TVS。",
+                                    "evidence": ev,
+                                    "unknowns": [],
+                                })
+        unknowns.append({
+            "missing": (
+                f"{where}: TVS {device['designator']} 位于接口 {spec.get('entry')} 入口的走线顺序未验证"
+                "（当前仅核对同网络成员；同网不代表位于入口）"
+            ),
+            "how_to_get": "结合 PCB 走线连通图/布局核对 入口→TVS→victim 的顺序",
+        })
+    return hits, unknowns
+
+
+def rule_thermal_vias(facts, params=None):
+    """R-016: count same-net vias inside a declared thermal pad region."""
+    roles = (params or {}).get("roles") or {}
+    geo_params = (params or {}).get("geometry") or {}
+    global_min = geo_params.get("thermal_via_min")
+    specs = []
+    if isinstance(roles, dict):
+        for designator in sorted(roles):
+            role = roles[designator]
+            if isinstance(role, dict) and str(role.get("role") or "").lower() == "thermal_pad":
+                specs.append((designator, role))
+    hits, unknowns = [], []
+    if not specs:
+        return hits, unknowns
+    geometry = facts.get("geometry") or {}
+    pads = geometry.get("pads") or {}
+    vias = geometry.get("vias") or []
+    eps = 1e-6
+    for designator, role in specs:
+        where = f"roles.{designator}"
+        pad_num = role.get("pad")
+        if pad_num is None:
+            unknowns.append({
+                "missing": f"{where}: 缺少散热焊盘号 pad",
+                "how_to_get": '例如 {"role":"thermal_pad","pad":"9","min_vias":4,"min_hole_mm":0.3}',
+            })
+            continue
+        pad = (pads.get(designator) or {}).get(str(pad_num))
+        if not pad:
+            unknowns.append({
+                "missing": f"{where}: 找不到 {designator}.{pad_num} 的焊盘几何坐标",
+                "how_to_get": "确认封装焊盘记录可解析且器件位于 PCB 上",
+            })
+            continue
+        min_vias = role.get("min_vias", global_min)
+        if isinstance(min_vias, bool) or not isinstance(min_vias, (int, float)) or float(min_vias) < 0:
+            unknowns.append({
+                "missing": f"{where}: 未声明有效的 min_vias / geometry.thermal_via_min",
+                "how_to_get": "在角色或 geometry.thermal_via_min 中声明最少过孔数",
+            })
+            continue
+        min_hole = role.get("min_hole_mm", 0) or 0
+        if isinstance(min_hole, bool) or not isinstance(min_hole, (int, float)) or float(min_hole) < 0:
+            unknowns.append({
+                "missing": f"{where}: min_hole_mm 无效：{min_hole!r}",
+                "how_to_get": "提供非负毫米孔径阈值",
+            })
+            continue
+        net = role.get("net") or pad.get("net")
+        if not net:
+            unknowns.append({
+                "missing": f"{where}: 散热焊盘 {designator}.{pad_num} 没有可识别的网络（PAD_NET 缺失）",
+                "how_to_get": "核对 PAD_NET 或在该角色中声明 net",
+            })
+            continue
+        half_w = float(pad.get("width_mm") or 0) / 2.0
+        half_h = float(pad.get("height_mm") or 0) / 2.0
+        if half_w <= 0 or half_h <= 0:
+            unknowns.append({
+                "missing": f"{where}: 散热焊盘 {designator}.{pad_num} 缺少宽/高尺寸",
+                "how_to_get": "确认封装 PAD 记录含 width/height",
+            })
+            continue
+        in_region = [
+            v for v in vias
+            if abs(float(v.get("x_mm", 0)) - pad["x_mm"]) <= half_w + eps
+            and abs(float(v.get("y_mm", 0)) - pad["y_mm"]) <= half_h + eps
+        ]
+        incomplete = [v for v in in_region if not v.get("net") or not v.get("hole_mm")]
+        if incomplete:
+            unknowns.append({
+                "missing": f"{where}: 焊盘区域内有 {len(incomplete)} 个过孔缺少网络/孔径属性，无法完整计数",
+                "how_to_get": "确认过孔记录属性完整或人工核对该区域过孔",
+            })
+            continue
+        same_net = [
+            v for v in in_region
+            if v.get("net") == net and float(v.get("hole_mm") or 0) >= float(min_hole) - eps
+        ]
+        evidence = [
+            _param_evidence(
+                params,
+                f"{where}",
+                (
+                    f"{designator}.{pad_num} 轴向包围盒 {pad['width_mm']}×{pad['height_mm']}mm 要求 ≥{min_vias:g} 个同网络 {net} "
+                    f"且孔径 ≥{min_hole:g}mm 的过孔，实测 {len(same_net)} 个"
+                ),
+            ),
+            {
+                "source": _source(facts),
+                "locator": f"焊盘 {designator}.{pad_num} 中心 ({pad['x_mm']},{pad['y_mm']})mm net={net}",
+                "excerpt": (
+                    f"pad {designator}.{pad_num} centre=({pad['x_mm']},{pad['y_mm']})mm "
+                    f"size=({pad['width_mm']},{pad['height_mm']})mm net={net}"
+                ),
+            },
+        ]
+        for via in same_net[:12]:
+            evidence.append({
+                "source": _source(facts),
+                "locator": f"过孔 ({via['x_mm']},{via['y_mm']})mm net={via.get('net')} hole={via.get('hole_mm')}mm",
+                "excerpt": (
+                    f"VIA net={via.get('net')} hole={via.get('hole_mm')}mm "
+                    f"diameter={via.get('diameter_mm')}mm type={via.get('via_type')}"
+                ),
+            })
+        if len(same_net) < float(min_vias):
+            hits.append({
+                "rule": "R-016", "cls": "FC-G02", "severity": "P1", "channel": "deterministic",
+                "claim": (
+                    f"散热焊盘 {designator}.{pad_num} 区域内同网络 {net} 且孔径≥{min_hole:g}mm 的过孔数为 {len(same_net)}，"
+                    f"少于声明要求 {min_vias:g}（按焊盘轴向包围盒近似；未验证层跨度与铜连通）"
+                ),
+                "impact": "按声明阈值与焊盘区域计数，散热/接地过孔数量不足，可能增大热阻与接地阻抗。",
+                "verify": "核对散热/接地过孔布置与层跨度；增加过孔并重建覆铜后复检。",
+                "evidence": evidence,
+                "unknowns": [],
+            })
+        unknowns.append({
+            "missing": (
+                f"{where}: 过孔层跨度无法从离线记录确认（VIA 记录仅含 viaType，不含起始/结束层），"
+                "未验证是否贯通至所需层"
+            ),
+            "how_to_get": "人工核对过孔属性（盲/埋/通孔）或提供层跨度声明",
+        })
     return hits, unknowns
 
 
