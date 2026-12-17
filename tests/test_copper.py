@@ -496,9 +496,10 @@ class CopperOrderCheckTests(unittest.TestCase):
         tracks = [track("SIG", 1, 0, 0, 2, 0)]
         facts = self._tvs_facts(pads, tracks, self._ds())
         hits, _ = rule_tvs_protection(facts, self._tvs_params())
-        disconnected = [h for h in hits if "铜层未全部连通" in h["claim"]]
+        disconnected = [h for h in hits if "铜层疑似未全部连通" in h["claim"]]
         self.assertEqual(len(disconnected), 1)
-        self.assertEqual((disconnected[0]["severity"], disconnected[0]["channel"]), ("P1", "deterministic"))
+        self.assertEqual((disconnected[0]["severity"], disconnected[0]["channel"]), ("P1", "inferred"))
+        self.assertTrue(disconnected[0]["claim"].startswith("待验证"))
 
     def _fuse_facts(self, with_input_track=True):
         pads = {
@@ -539,8 +540,8 @@ class CopperOrderCheckTests(unittest.TestCase):
     def test_fuse_copper_path_open_is_p1(self):
         hits, _ = rule_fuse_protection(self._fuse_facts(with_input_track=False), self._fuse_params())
         self.assertEqual(len(hits), 1)
-        self.assertEqual((hits[0]["severity"], hits[0]["channel"]), ("P1", "deterministic"))
-        self.assertIn("铜层未连通", hits[0]["claim"])
+        self.assertEqual((hits[0]["severity"], hits[0]["channel"]), ("P1", "inferred"))
+        self.assertIn("铜层疑似未连通", hits[0]["claim"])
 
 
 if __name__ == "__main__":

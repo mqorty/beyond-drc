@@ -47,11 +47,17 @@ for (const p of pcbList) {
     if (!r || typeof r !== "object" || typeof r.totalCount !== "number") {
       item.error = "unexpected DRC result";
     } else {
+      const allViolations = r.violations || [];
+      let netlistErrors = 0;
+      for (const v of allViolations) {
+        if (String(v && v.errorType || "").toLowerCase().includes("netlist")) netlistErrors++;
+      }
       item.result = {
         state: r.state,
         totalCount: r.totalCount,
         failedItems: r.failedItems,
-        violations: ((r.violations) || []).slice(0, 20)
+        netlistErrors: netlistErrors,
+        violations: allViolations.slice(0, 20)
       };
     }
   } catch (e) { item.error = String(e); }
@@ -162,6 +168,7 @@ def summarize_drc(value) -> dict:
 
     pcb_violations = 0
     pcb_results_valid = True
+    netlist_errors = 0
     for item in pcb:
         if not isinstance(item, dict):
             issues.append("PCB DRC 条目格式无效")
@@ -178,6 +185,13 @@ def summarize_drc(value) -> dict:
             pcb_results_valid = False
         else:
             pcb_violations += res["totalCount"]
+            if _is_int(res.get("netlistErrors")):
+                netlist_errors += res["netlistErrors"]
+            else:
+                netlist_errors += sum(
+                    1 for v in (res.get("violations") or [])
+                    if isinstance(v, dict) and "netlist" in str(v.get("errorType") or "").lower()
+                )
             if res.get("state") != "passed" and item.get("passed") is True:
                 issues.append(f"PCB {name}: state={res.get('state')} 与 passed=true 不一致")
 
@@ -222,6 +236,7 @@ def summarize_drc(value) -> dict:
         "pcb_violations": pcb_violations if pcb_results_valid else None,
         "sch_errors": sch_errors if sch_results_valid else None,
         "sch_warnings": sch_warnings if sch_results_valid else None,
+        "netlist_errors": netlist_errors,
         "issues": issues,
     }
 

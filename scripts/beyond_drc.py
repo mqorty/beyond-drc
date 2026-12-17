@@ -50,6 +50,34 @@ def _ensure_out_outside_project(out: Path, project_path) -> None:
         raise ProjectError(f"--out ({out}) 不能位于工程目录内，保持只读约定")
 
 
+def apply_netlist_gate(hits, loose_unknowns, drc) -> int:
+    """Downgrade deterministic findings when DRC reports a netlist mismatch."""
+    count = int(((drc or {}).get("summary") or {}).get("netlist_errors") or 0)
+    if drc is None or count <= 0:
+        return 0
+    affected = 0
+    for hit in hits:
+        if hit.get("channel") == "deterministic" and hit.get("severity") in ("P0", "P1", "P2"):
+            hit["channel"] = "inferred"
+            hit["severity"] = "P2"
+            if not hit["claim"].startswith("待验证"):
+                hit["claim"] = (
+                    "待验证（DRC 报 Netlist Error：原理图与 PCB 网表可能未同步，原确定性判定已降级）："
+                    + hit["claim"]
+                )
+            affected += 1
+    loose_unknowns.append({
+        "about": "project",
+        "missing": (
+            f"DRC 报 {count} 条 Netlist Error（原理图与 PCB 网表不一致）："
+            "基于当前网表/元件属性的判定已统一降级为待验证"
+            + (f"（受影响 finding {affected} 条）" if affected else "")
+        ),
+        "how_to_get": "在 lceda-pro 中执行 importChanges/重新同步原理图与 PCB 网表并另存，再重跑 review --drc",
+    })
+    return affected
+
+
 def cmd_facts(args) -> int:
     facts = build_facts(args.project)
     out = Path(args.out) if args.out else Path("out") / "facts"
@@ -103,8 +131,9 @@ def cmd_review(args) -> int:
             raise ProjectError(str(exc))
         datasheet_display = f" --datasheet {_quote(_display_path(ds_path))}"
         facts["_datasheet"] = datasheet
-    runs, hits, loose_unknowns = run_rules(facts, params)
     drc = run_drc(args.project) if getattr(args, "drc", False) else None
+    runs, hits, loose_unknowns = run_rules(facts, params)
+    apply_netlist_gate(hits, loose_unknowns, drc)
     out = Path(args.out) if args.out else Path("out") / "review"
     _ensure_out_outside_project(out, args.project)
     input_display = _display_path(Path(args.project))

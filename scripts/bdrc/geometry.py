@@ -387,6 +387,7 @@ def extract_geometry(paths, components, nets):
                         "layer": layer_id,
                         "layers": ([1, 2] if through else ([layer_id] if plated is not False or not hole else [])),
                         "through": through,
+                        "hole": bool(hole),
                         "plated": plated,
                     }
     return {

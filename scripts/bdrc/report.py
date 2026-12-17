@@ -1,6 +1,7 @@
 """Build report.json / report.md following references/output-contract.md."""
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,6 +12,27 @@ from .rules import RULES
 SEVERITY_ORDER = {"P0": 0, "P1": 1, "P2": 2, "INFO": 3}
 _LOCAL_TZ = timezone(timedelta(hours=8))
 
+RULE_ACTIONS = {
+    "R-001": "add_or_check_decoupling",
+    "R-002": "review_pin_termination",
+    "R-003": "review_interface_protection",
+    "R-004": "adjust_pullup_branch",
+    "R-005": "change_clamp_or_rated_part",
+    "R-006": "level_shift_or_clamp",
+    "R-007": "add_series_resistance_or_isolation",
+    "R-008": "add_backfeed_blocking",
+    "R-009": "adjust_power_sequence",
+    "R-010": "fix_interlock_topology",
+    "R-011": "adjust_rc_reset",
+    "R-012": "select_tvs_or_add_second_stage",
+    "R-013": "select_fuse_or_fix_path",
+    "R-014": "reduce_load_or_change_regulator",
+    "R-015": "move_decap_near_pin",
+    "R-016": "add_thermal_vias",
+    "R-017": "clear_keepout_objects",
+    "R-018": "route_or_repour_copper",
+}
+
 VERDICT_TEXT = {
     "review_required": "发现需处理或核对的事项，详见下文。",
     "no_finding_within_scope": "在本版本规则与已读取数据范围内未发现问题；结论范围受覆盖与未知项限制。",
@@ -19,7 +41,7 @@ VERDICT_TEXT = {
 RULE_NEEDS = {
     "R-004": ("params.pullups", "在 --params 文件中声明需要上拉的网络、目标电源轨与阻值范围"),
     "R-005": ("params.rails/signals + datasheet_facts.json", "声明网络电压区间并在 datasheet_facts.json 中补充引脚绝对最大额定"),
-    "R-006": ("params.rails + params.signals (+ roles.supply_pin/supply_net)", "声明供电轨与信号高电平区间，并绑定信号参考的本地供电域"),
+    "R-006": ("params.rails + params.signals + datasheet_facts.json (+ roles.supply_pin/supply_net/supply_by_pad)", "声明供电轨与信号高电平区间，绑定信号参考的本地供电域，并补充 pin.max_offset_from_supply 手册事实"),
     "R-007": ("params.injection_checks + datasheet_facts.json", "声明断电轨电压、驱动电压与串联电阻，并补充钳位/注入电流手册事实"),
     "R-008": ("params.roles(diode/mos) + params.states", "为二极管/功率 MOS 声明方向模型与上电/断电状态"),
     "R-009": ("params.timing + params.sequence_requirements", "声明事件时间区间与最小上电间隔要求"),
@@ -110,9 +132,22 @@ def build_report(
 
     findings = []
     for number, hit in enumerate(ordered, 1):
+        canonical = json.dumps(
+            {
+                "rule": hit["rule"],
+                "locators": sorted(
+                    f"{str(ref.get('source', '')).split(':', 1)[0]}|{ref.get('locator', '')}"
+                    for ref in hit["evidence"]
+                ),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        fingerprint = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
         findings.append(
             {
                 "id": f"F-{number:03d}",
+                "fingerprint": fingerprint,
                 "rule": hit["rule"],
                 "class": hit["cls"],
                 "severity": hit["severity"],
@@ -122,6 +157,11 @@ def build_report(
                 "unknowns": [unknown_id(entry, hit["rule"]) for entry in hit.get("unknowns", [])],
                 "impact": hit["impact"],
                 "verify": hit["verify"],
+                "suggestion": {
+                    "action": RULE_ACTIONS.get(hit["rule"], "manual_review"),
+                    "requires_confirmation": True,
+                    "note": "只读建议，仅指向核对/修改方向；beyond-drc 不会自动修改工程。",
+                },
             }
         )
 
@@ -182,6 +222,7 @@ def build_report(
             "pcb_violations": drc_summary.get("pcb_violations", 0),
             "sch_errors": drc_summary.get("sch_errors", 0),
             "sch_warnings": drc_summary.get("sch_warnings", 0),
+            "netlist_errors": drc_summary.get("netlist_errors", 0),
             "issues": list(drc_summary.get("issues") or []),
             "lceda_pro_version": drc.get("version"),
         }
@@ -190,6 +231,7 @@ def build_report(
     verdict = "review_required" if actionable else "no_finding_within_scope"
 
     return {
+        "schema_version": "1.0",
         "meta": {
             "skill": "beyond-drc",
             "skill_version": __version__,

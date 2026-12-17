@@ -47,9 +47,10 @@ severity 由规则定义，不由模型调整。
 
 ```json
 {
+  "schema_version": "1.0",
   "meta": {
     "skill": "beyond-drc",
-    "skill_version": "0.11.0",
+    "skill_version": "0.12.0",
     "generated_at": "2026-12-16T16:20:00+08:00",
     "command": "python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --out out/review",
     "input": {"path": "tests/fixtures/AD5941-EIS", "hashes": {"pcb/PCB1.epcb2": "<sha256>"}, "params": {"path": "examples/public-case/intent.json", "sha256": "<sha256>"}, "datasheet": null},
@@ -82,6 +83,7 @@ severity 由规则定义，不由模型调整。
   "findings": [
     {
       "id": "F-001",
+      "fingerprint": "sha256:<16 hex>",
       "rule": "R-002",
       "class": "FC-P03",
       "severity": "P2",
@@ -90,7 +92,8 @@ severity 由规则定义，不由模型调整。
       "evidence": ["E-001"],
       "unknowns": ["U-003"],
       "impact": "...",
-      "verify": "..."
+      "verify": "...",
+      "suggestion": {"action": "review_pin_termination", "requires_confirmation": true, "note": "只读建议..."}
     }
   ],
   "unknowns": [
@@ -102,9 +105,12 @@ severity 由规则定义，不由模型调整。
 }
 ```
 
-- `rule_runs[].configured` 表示该规则所需输入（参数段/工程数据）是否提供；`status` 取值：`not_configured`（未配置，不产生发现/未知项）、`evaluated`（已检查且无发现）、`evaluated_with_unknowns`（有发现且仍有未知项）、`abstained`（有输入但无发现、全部落入未知项）。项目型规则 R-001/002/003/018 恒为 configured。
+- `schema_version`：报告结构版本（当前 `"1.0"`）。
+- `rule_runs[].configured` 表示该规则所需输入（参数段/工程数据）是否提供；`status` 取值：`not_configured`（未配置，规则不执行、不产生发现/未知项）、`evaluated`（已检查且无发现）、`evaluated_with_unknowns`（有发现，或属于 R-001/012/013/016/017 这类带残留未知项的已检查规则）、`abstained`（有输入但无结论、全部落入未知项）。项目型规则 R-001/002/003/018 恒为 configured。
+- `findings[].fingerprint`：`sha256:<16 hex>`，由 `rule` 与排序后的证据定位（去掉数据源前缀路径）规范化 JSON 计算；不包含文案、严重度、F 编号，便于跨报告跟踪同一结构问题。`findings[].suggestion`：`{action, requires_confirmation:true, note}` 只读修改方向，不生成改板指令。
 - `coverage.rules_executed` 仅统计 `configured` 的规则数（与 `rules_configured` 相同），不得把未配置规则宣称为已检查；`rules_evaluated`、`rules_abstained`、`rules_not_configured` 分别计数。`missing_inputs[]` 列出每个未配置规则需要的输入与获取方式。`rules_with_findings` / `rules_with_unknowns` 分别统计有发现、含未知项的规则数（`rule_runs[].unknowns` 按 `about=规则号` 统计，含该规则 finding 关联的未知项；未知项去重键为 `(about, missing, how_to_get)`）。
 - `meta.input.params` / `meta.input.datasheet`：未提供时为 `null`；提供时记录路径、sha256（datasheet 另含 `schema_version` 与事实条数）。
+- DRC 联合门控：`summary.drc.netlist_errors` 统计全部 PCB 违规中的 `Netlist Error` 数；`review --drc` 先执行 DRC，发现 Netlist Error 时所有原 deterministic finding 降级为 `P2 inferred`（claim 加“待验证（DRC 报 Netlist Error…）”）并追加 `about=project` 未知项。`rules.py::run_rules` 对 `not_configured` 规则不再调用，也不产生 R-004 等“未提供参数”未知项（改由 `missing_inputs` 表达）。
 - 手册事实 `kind="typical"` 不得支撑 P0：命中时报告会给出 `P2 inferred` 且在 claim 标注“典型值”。
 - `meta.command` 记录实际复核命令（含 `--params`、`--out`、`--drc`；含空格的路径会加双引号）。
 

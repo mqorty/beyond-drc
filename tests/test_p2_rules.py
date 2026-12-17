@@ -149,12 +149,19 @@ class FuseProtectionTests(unittest.TestCase):
 
     def test_parallel_bypass_component_is_p1(self):
         f = self._facts()
-        f["components"].append(comp("D1", [(1, "A", "VIN"), (2, "K", "VBUS_OUT")]))
+        f["components"].append(comp("L1", [(1, "1", "VIN"), (2, "2", "VBUS_OUT")]))
         hits, _ = rule_fuse_protection(f, self._params())
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["severity"], "P1")
-        self.assertIn("D1", hits[0]["claim"])
+        self.assertIn("L1", hits[0]["claim"])
         self.assertIn("并联路径", hits[0]["claim"])
+
+    def test_diode_across_fuse_is_unknown_not_bypass(self):
+        f = self._facts()
+        f["components"].append(comp("D1", [(1, "A", "VIN"), (2, "K", "VBUS_OUT")]))
+        hits, unknowns = rule_fuse_protection(f, self._params())
+        self.assertFalse(any("D1" in h["claim"] for h in hits))
+        self.assertTrue(any("D1" in u["missing"] for u in unknowns))
 
     def test_same_net_input_output_is_p1(self):
         f = self._facts()
@@ -381,8 +388,9 @@ class KeepoutClearanceTests(unittest.TestCase):
         geo = self._geo()
         geo["pours"].append({"net": "BAD", "layer": 1, "name": "BAD", "polygons": None})
         hits, unknowns = rule_keepout_clearance(self._facts(geo), self._params(forbid=["pours"]))
-        self.assertEqual(hits, [])
-        self.assertIn("缺少可解析的填充/边界几何", unknowns[0]["missing"])
+        self.assertTrue(any("缺少可解析的填充/边界几何" in u["missing"] for u in unknowns))
+        # the other parseable pour must still be checked (partial abstention)
+        self.assertTrue(any("覆铜" in h["claim"] for h in hits))
 
     def test_invalid_margin_is_unknown(self):
         hits, unknowns = rule_keepout_clearance(self._facts(), self._params(margin_mm=-1))

@@ -14,7 +14,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
 
-## 已实现规则（v0.11.0）
+## 已实现规则（v0.12.0）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -22,6 +22,15 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 | R-002 | FC-P03 | 控制/延时类命名候选引脚（EN/RESET/CT/BOOT 等）所在网络为空或仅含自身引脚；按引脚名匹配，不判定引脚方向 | inferred | P2 |
 | R-003 | FC-I07 | 信号网络成员仅含连接器位号与 IC 位号、无其他位号；按连接器聚合，不判定器件类型或保护效果 | deterministic | INFO |
 | R-004 | FC-I04 | 声明的上拉网络缺少通向声明电源轨的电阻支路，或并联等效阻值超出声明范围 | deterministic | P1 / P2 |
+
+### v0.12.0 证据闭环与独立标定版（Evidence & Calibration，GPT-6.3-Astra 第二轮评审）
+
+- **事实适用性与边界修复**：schema 拒绝未知角色、`thermal_via_min` 必须为整数、keepout `layers` 仅允许已标定的 1/2、`timing` 支持 `{valid_ms:[min,max]}` 对象、参数段为 `null` 直接拒绝；删除重复 `_ds_number`；R-005 对已有显式手册事实的无源器件仍检查；R-006 支持 `roles.supply_by_pad` 按信号焊盘绑定参考轨并校验声明轨实际连接/引脚矛盾；R-007 注入限值取正向界（`{min:-20,max:2}` 用 2mA）并拒绝空网络 victim；R-009 多别名键值冲突弃判；R-010 忽略 DNP 上拉；R-011 校验 `vstep_v` 与轨声明一致并支持 `2F`；R-012 脉冲 `µs/us` 归一、优先保证值事实、回流端必须接地、手册最大 Vc 超限定义为 **P1 选型保证缺口**（不宣称实际必然过压）；R-013 旁路仅计 ≤1Ω 电阻/电感/磁珠（D/Q 方向未建模记未知，`CN` 不再被当作电容跳过）；R-014 需 `source_pin` 或输出类引脚名，文案改为“假设同时工作的预算上界”。
+- **几何与铜图**：修复 NPTH 检测字段、`layers_seen` 出现 3+ 层时整网弃判、R-015/016 重复焊盘号弃判；R-017 走线/描边改用精确的线段-矩形最短距离（消除圆角方形扩张假冲突）、通孔焊盘按 `layers` 判断、不可解析覆铜只跳过该条而继续检查其他覆铜/对象；R-012/013 铜层断连统一降级为 **P1 inferred**。
+- **报告与 Agent 契约**：`schema_version="1.0"`；finding 增加稳定结构指纹 `fingerprint`（rule + 去路径后的证据定位）与只读建议 `suggestion{action,requires_confirmation=true,note}`；未配置规则**不再执行也不产生未知项**；`rule_runs.status` 区分 `evaluated_with_unknowns` 残留弃判与 `abstained`；固定规则级未知项纳入状态统计。
+- **DRC 联合门控**：`cli_drc.py` 统计所有 `Netlist Error`；`review --drc` 先跑 DRC 再跑规则，发现 Netlist Error 时把所有 deterministic finding 降级为 `P2 inferred` 并追加 `about=project` 未知项，要求重新同步原理图与 PCB 网表。
+- **模板与工程基准**：新增 `scripts/template_facts.py`（从工程 facts 生成**未确认**的 params/手册模板，数值与来源全部留空）；新增 `tools/benchmark_project.py` 与 `benchmark/project_manifest_v1.json`，通过完整 CLI 在公开 fixture 上执行 13 个预登记工程案例（5 违规 / 4 反例 / 4 缺事实），校验原工程 SHA256 不变并有独立手算表。
+- **诚实披露**：独立几何标定副本 CAL-A/CAL-B 的生成与 lceda-pro 回读尚未执行（见 `docs/calibration-plan.md`）；R-018 与铜层顺序保持 inferred；手册事实类别仍需用户确认的真实数据表。
 
 ### v0.11.0 判定可信度加固（Trust & Soundness）
 
@@ -43,9 +52,9 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在 DRC 之后、打�
 | R-009 | FC-P07 | 声明上电顺序区间不满足最小间隔 | params `timing` + `sequence_requirements` | P1 确定违反 / P2 边界推断 |
 | R-010 | FC-P07 | 声明的 PG→EN 硬件互锁缺失：EN 被固定电平/上下拉固定、直连电平相反或网表未见连接 | params `interlocks`（可选 `rails` / `*_active_level`） | P1 deterministic / inferred |
 | R-011 | FC-P07 | RC 复位释放时间估算（`t=-RC·ln(1−Vth/Vstep)`，含容差）超出声明范围 | params `rc_models` + 工程 R/C Value | P1 确定超界 / P2 区间跨界，均 inferred |
-| R-012 | FC-P04 | TVS 参数匹配：VRWM 低于正常电压（区间跨界 P2 inferred），或同脉冲/同电流条件点 Vc 超过允许瞬态（P0 声明允许值 / P1 以 victim abs max 近似 inferred；更高电流点记未知项） | params `protection` + datasheet `tvs.vrwm` / `tvs.clamping_voltage` / `pin.abs_max_voltage` | P0 / P1 / P2 |
-| R-013 | FC-P04 | 保险丝未串联在声明输入/输出之间、存在直流通路旁路（电容不计）、额定电压低于电路电压、分断能力不足或时间-电流曲线切断时间超限 | params `fuses` + datasheet `fuse.rated_voltage` / `fuse.breaking_capacity` / `fuse.trip_time` | P0 / P1 / P2（区间跨界/切断时间 inferred） |
-| R-014 | FC-P01 | 电源轨负载最大合计超出额定输出或降额后余量（要求 complete=true、源器件连接到该轨） | params `power_budget` + datasheet `regulator.output_current_max` | P0 超额定 / P1 超降额余量 / P2 区间不确定 |
+| R-012 | FC-P04 | TVS 参数匹配：VRWM 低于正常电压（区间跨界 P2 inferred），或同脉冲同电流条件点 Vc 超限（声明允许值 P1 选型保证缺口 / victim abs max 近似 P1 inferred；更高电流点记未知项；回流端须接地） | params `protection` + datasheet `tvs.vrwm` / `tvs.clamping_voltage` / `pin.abs_max_voltage` | P1 / P2 |
+| R-013 | FC-P04 | 保险丝未串联在声明输入/输出之间、存在直流通路旁路（仅 ≤1Ω 电阻/电感/磁珠；电容与方向未建模的 D/Q 不计）、额定电压低于电路电压、分断能力不足或预熔/切断时间超限 | params `fuses` + datasheet `fuse.rated_voltage` / `fuse.breaking_capacity` / `fuse.trip_time` | P0 / P1 / P2（区间跨界/切断时间 inferred） |
+| R-014 | FC-P01 | 按声明负载最大合计（假设同时工作）超出额定输出或降额后余量（要求 complete=true、`source_pin` 或输出类引脚名、负载位号存在且非负） | params `power_budget` + datasheet `regulator.output_current_max` | P0 超额定 / P1 超降额余量 / P2 区间不确定 |
 | R-015 | FC-G01 | 去耦电容焊盘中心到目标引脚焊盘中心距超过声明阈值 | params `geometry.decap_max_mm` + `roles` + 离线 geometry facts | P1 deterministic（中心距近似） |
 | R-016 | FC-G02 | 散热焊盘区域（轴向包围盒）内同网络、满足孔径的过孔数少于声明要求 | params `roles` thermal_pad + `geometry.thermal_via_min` + 离线 geometry facts | P1 deterministic（层跨度记为未知项） |
 | R-017 | FC-G03 | 禁布区（源器件焊盘包围盒或 `bbox_mm`，可外扩 `margin_mm`）内存在被禁止的走线/过孔/覆铜/其他器件（覆铜用 POURED 填充多边形 + 孔洞奇偶判定） | params `geometry.keepouts` + 离线几何（走线/过孔/覆铜填充/焊盘） | P1 deterministic（轴向包围盒/中心线近似） |
@@ -169,7 +178,7 @@ python examples/public-case/reproduce.py
 ## 发布包
 
 ```bash
-python tools/build_release.py   # 生成 dist/beyond-drc-0.11.0.zip（确定性压缩，输出 sha256）
+python tools/build_release.py   # 生成 dist/beyond-drc-0.12.0.zip（确定性压缩，输出 sha256）
 ```
 
 发布包采用白名单：只含 `SKILL.md`、`README.md`、`LICENSE`、`scripts/`、`references/`、`examples/`（其中 `examples/public-case/AD5941-EIS` 为随案例打包的公开 fixture，保证解压后可运行 `reproduce.py`）；`tools/`、`tests/`、`docs/`、`out/` 不入包。重复构建字节一致。
@@ -180,7 +189,7 @@ python tools/build_release.py   # 生成 dist/beyond-drc-0.11.0.zip（确定性�
 python -m unittest discover -s tests -v
 ```
 
-245 个测试，覆盖记录流解析、fixture 事实抽取、拓扑与 14 条工程约束规则的正负例/未知项、严格参数 schema（含 25 组畸形输入与 CLI 退出码 2）、统一区间语义与 P0 降级、手册事实 v2（id 唯一/sha256/精确引脚/条件冲突/typical 降级）、铜图与几何修正（矩形边距离反例、多铜岛与独立描边、重复焊盘/缺几何降级）、报告状态与 missing_inputs、DRC 完整性判定、公开案例复现与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+270 个测试，覆盖记录流解析、fixture 事实抽取、拓扑与 14 条工程约束规则的正负例/未知项、严格参数 schema、统一区间语义与 P0 降级、手册事实 v2、铜图与几何修正、报告状态/指纹/只读建议与 missing_inputs、DRC Netlist 门控、模板生成、工程基准清单、公开案例复现与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -205,6 +214,7 @@ beyond-drc/
 │   └── public-case/               # 公开可复现案例（参数/预期/复现脚本/报告样例）
 ├── scripts/
 │   ├── beyond_drc.py              # CLI 入口：facts / review
+│   ├── template_facts.py          # 生成未确认 params/datasheet 模板
 │   └── bdrc/
 │       ├── records.py             # .esch2/.epcb2 记录流读取
 │       ├── eprj3.py               # 工程索引与 PCB 事实抽取
@@ -226,12 +236,14 @@ beyond-drc/
 │   ├── test_p2_rules.py           # P2 规则测试（保险丝/禁布区净空/覆铜路径）
 │   ├── test_copper.py             # 铜连通/覆铜布尔/坐标变换/顺序检查测试
 │   ├── test_v011_trust.py         # v0.11 schema/区间/手册 v2/报告契约测试
-│   └── test_*.py                  # 其余 unittest 测试（共 245 个）
+│   ├── test_v012_evidence.py      # v0.12 事实适用性/几何/指纹/DRC 门控/模板测试
+│   └── test_*.py                  # 其余 unittest 测试（共 270 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
 │   ├── build_release.py           # 白名单发布包（dist/beyond-drc-<version>.zip）
 │   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）
 │   ├── mutate_sch_value.py        # 早期 Value 单点变异工具
 │   ├── benchmark_v2.py            # 30 个合成规则矩阵（违规/反例/缺事实）基准
+│   ├── benchmark_project.py       # 工程级 CLI 基准运行器（13 个公开 fixture 案例）
 │   └── apply_import_changes.py    # 无头 importChanges 同步原理图→PCB
 ├── docs/
 │   ├── decisions.md               # 决策记录

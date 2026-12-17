@@ -49,7 +49,7 @@ class CliTests(unittest.TestCase):
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["verdict"], "review_required")
             self.assertEqual(payload["findings"], 4)
-            self.assertEqual(payload["unknowns"], 5)
+            self.assertEqual(payload["unknowns"], 4)
 
             report = json.loads((Path(tmp) / "report.json").read_text(encoding="utf-8"))
             self.assertEqual(report["summary"]["counts"]["P1"], 1)

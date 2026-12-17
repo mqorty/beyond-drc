@@ -44,3 +44,10 @@ python tools/benchmark_v2.py --out out/benchmark_v2.json
 - 不新增浅层规则；不做任意曲线完整覆铜布尔、全量跨页网络/总线重建、差分阻抗/载流签核、通用 PDF 自动抽取、自动改板、MOS 动态仿真。
 - 多层的层叠/负片内电层与盲埋孔层跨度推断延后；当前声明限定为已标定双层正片板，超出范围记未知项。
 - 对真实板的第二块公开 fixture（PromptBadge 等）仍受授权与隐私约束，本轮不引入。
+
+
+## v0.12 补充：工程级基准与独立标定计划
+
+- 新增 `tools/benchmark_project.py` 与 `benchmark/project_manifest_v1.json`：在公开 fixture 上通过完整 CLI 运行 13 个预登记案例（5 违规 / 4 反例 / 4 缺事实），覆盖上拉、时序、去耦距离、禁布区与铜层开路；执行前后校验工程全部文件 SHA256 不变，清单含独立手算表，结果写 `out/benchmark_project/results.json`。
+- `tools/benchmark_v2.py` 维持 30 个合成样本；TVS 声明允许值超限按 v0.12 语义改为 P1（选型保证缺口），仍 30/30。
+- 独立几何标定副本 CAL-A/CAL-B 的执行流程与能/不能宣称的边界见 `docs/calibration-plan.md`；本轮尚未执行，R-018 与铜层顺序保持 inferred。

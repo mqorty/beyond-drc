@@ -174,6 +174,9 @@ def _check_states(value):
                 _err(f"{where}[{net}]", "取值必须是 'on' 或 'off'")
 
 
+_ROLE_KINDS = ("diode", "mos", "decoupling", "thermal_pad")
+
+
 def _check_roles(value):
     for designator, role in _dict(value, "roles").items():
         where = f"roles[{designator}]"
@@ -182,6 +185,9 @@ def _check_roles(value):
         if kind is not None:
             _text(kind, f"{where}.role")
             kind_l = kind.lower()
+            if kind_l not in _ROLE_KINDS:
+                _err(f"{where}.role", f"未知角色 {kind!r}，仅支持 {list(_ROLE_KINDS)}")
+            role["role"] = kind_l
         else:
             kind_l = None
         if "supply_net" in role and role["supply_net"] is not None:
@@ -190,6 +196,11 @@ def _check_roles(value):
             value = role["supply_pin"]
             if isinstance(value, bool) or not isinstance(value, (str, int)) or str(value) == "":
                 _err(f"{where}.supply_pin", "必须是引脚号或引脚名")
+        if role.get("supply_by_pad") is not None:
+            mapping = _dict(role["supply_by_pad"], f"{where}.supply_by_pad")
+            for pad, rail in mapping.items():
+                _text(str(pad), f"{where}.supply_by_pad.<pad>")
+                _text(rail, f"{where}.supply_by_pad[{pad}]")
         for key in ("anode", "cathode", "source", "drain"):
             if key in role and role[key] is not None:
                 value = role[key]
@@ -313,7 +324,16 @@ def _check_fuses(value):
 def _check_timing(value):
     for event, raw in _dict(value, "timing").items():
         where = f"timing[{event}]"
-        _scalar_or_range(raw, where, nonneg=True)
+        if isinstance(raw, dict):
+            matched = False
+            for key in ("valid_ms", "time_ms", "delay_ms", "min_ms", "max_ms", "min", "max"):
+                if key in raw:
+                    matched = True
+                    _scalar_or_range(raw[key], f"{where}.{key}", nonneg=True)
+            if not matched:
+                _err(where, "时间对象必须包含 valid_ms/time_ms/min_ms/max_ms 等时间区间字段")
+        else:
+            _scalar_or_range(raw, where, nonneg=True)
 
 
 def _check_sequence_requirements(value):
@@ -332,6 +352,10 @@ def _check_power_budget(value):
         where = f"power_budget[{rail}]"
         spec = _dict(spec, where)
         _text(spec.get("source"), f"{where}.source")
+        if spec.get("source_pin") is not None:
+            value = spec["source_pin"]
+            if isinstance(value, bool) or not isinstance(value, (str, int)) or str(value) == "":
+                _err(f"{where}.source_pin", "必须是引脚号或引脚名")
         loads = _dict(spec.get("loads_ma"), f"{where}.loads_ma")
         if not loads:
             _err(f"{where}.loads_ma", "至少声明一项负载电流")
@@ -354,7 +378,7 @@ def _check_geometry(value):
     if geo.get("decap_max_mm") is not None:
         _number(geo["decap_max_mm"], "geometry.decap_max_mm", positive=True)
     if geo.get("thermal_via_min") is not None:
-        _number(geo["thermal_via_min"], "geometry.thermal_via_min", nonneg=True)
+        _int(geo["thermal_via_min"], "geometry.thermal_via_min", nonneg=True)
     if geo.get("keepouts") is None:
         return
     for index, spec in enumerate(_list(geo["keepouts"], "geometry.keepouts")):
@@ -384,8 +408,8 @@ def _check_geometry(value):
                 _err(f"{where}.layers", "不能为空数组")
             for layer in layers:
                 _int(layer, f"{where}.layers[]")
-                if layer < 1:
-                    _err(f"{where}.layers[]", "层号必须是正整数")
+                if layer not in (1, 2):
+                    _err(f"{where}.layers[]", "当前仅支持已标定双层板层号 1/2；其他层号的几何未标定")
         if spec.get("forbid") is not None:
             forbid = _list(spec["forbid"], f"{where}.forbid")
             if not forbid:
@@ -423,9 +447,16 @@ def validate_params(params) -> None:
         return
     if not isinstance(params, dict):
         raise ValueError("params 顶层必须是 JSON 对象")
-    unknown = sorted(set(params) - TOP_LEVEL_KEYS)
+    unknown = sorted(k for k in set(params) - TOP_LEVEL_KEYS if not str(k).startswith("_"))
     if unknown:
         raise ValueError(f"params 含未知顶层字段：{', '.join(unknown)}")
+    if "schema_version" in params and params["schema_version"] is not None:
+        version = params["schema_version"]
+        if isinstance(version, bool) or not isinstance(version, int) or version not in (1, 2):
+            raise ValueError("params.schema_version 必须是 1 或 2")
+    for key, _ in _SECTIONS:
+        if key in params and params[key] is None:
+            raise ValueError(f"{key}: 不能为 null；不需要该参数段时请删除该键")
     for key, checker in _SECTIONS:
-        if key in params and params[key] is not None:
+        if key in params:
             checker(params[key])

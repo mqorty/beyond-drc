@@ -155,6 +155,14 @@
 - `report.py`：规则 `configured/status`、覆盖率拆项、`missing_inputs`、params/datasheet 摘要、未知项去重含 `about`、按实际输入生成尾注；更新公开案例预期与报告样例。
 - 新增 `tools/benchmark_v2.py`（30 个合成样本，10 类 × 违规/反例/缺事实）与 `docs/benchmark-v2.md`；测试 218 → 245 全部通过；版本 0.11.0。
 
+## D-026 v0.12.0 证据闭环与独立标定版（GPT-6.3-Astra 第二轮评审，2026-12-17）
+- 用 GPT 评审 v0.11.0（`.workbuddy/gpt_v012_plan.md`）：结论是数值计算错误已减少，但事实适用性/保证缺口/铜图置信等级/报告状态仍未闭合；建议 v0.12 定位 Evidence & Calibration，不新增规则。
+- 事实与规则：schema 拒绝未知角色、热过孔阈值整数、keepout 仅层 1/2、支持 timing 对象、拒绝 null 段；删除重复 `_ds_number`；R-005 显式事实优先；R-006 `supply_by_pad` 与声明轨校验；R-007 正向限值与空网络；R-008 虚构轨；R-009 别名冲突；R-010 DNP；R-011 vstep 一致性/2F；R-012 脉冲归一、保证值优先、回流接地、最大保证 Vc 超限定为 P1 选型保证缺口；R-013 直流通路分类与 CN；R-014 source_pin 与预算上界措辞。
+- 几何/铜图：NPTH 检测、多层 layers_seen 弃判、R-015/016 重复焊盘、R-017 精确圆角距离/通孔焊盘层/逐条覆铜局部弃判；R-012/013 铜断连统一 P1 inferred。
+- 报告/DRC：`schema_version=1.0`、稳定 fingerprint、只读 suggestion；未配置规则不执行也不产未知；固定未知纳入状态；DRC 先行、Netlist Error 时确定性 finding 统一降 P2 inferred 并加 project 未知项。
+- 工具/基准：`scripts/template_facts.py`；`tools/benchmark_project.py` + `benchmark/project_manifest_v1.json`（公开 fixture 13 个 CLI 案例，5 违规/4 反例/4 缺事实，原工程哈希不变）；`docs/calibration-plan.md` 定义 CAL-A/CAL-B，但本轮未执行无头标定副本，R-018/铜顺序保持 inferred。
+- 测试 245 → 270 全部通过；benchmark_v2 30/30；project benchmark 13/13；版本 0.12.0。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

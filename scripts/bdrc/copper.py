@@ -553,6 +553,8 @@ def build_copper_graph(geometry):
         graph.net_nodes[node["net"]].append(nid)
         return nid
 
+    layers_seen = [layer for layer in (geometry.get("layers_seen") or []) if layer is not None]
+    unsupported_layers = sorted({layer for layer in layers_seen if layer not in (1, 2)})
     for item in geometry.get("duplicate_pads") or []:
         if isinstance(item, dict) and item.get("net"):
             graph.unknown_nets[item["net"]].append(
@@ -564,13 +566,29 @@ def build_copper_graph(geometry):
                 f"焊盘 {item.get('designator')}.{item.get('pad')} 几何不完整：{item.get('reason') or '尺寸/坐标缺失'}"
             )
 
+    if unsupported_layers:
+        reason = f"工程包含未标定层 {unsupported_layers}（当前仅支持双层 1/2）"
+        for pour in pours:
+            if pour.get("net"):
+                graph.unknown_nets[pour["net"]].append(reason)
+        for track in tracks:
+            if track.get("net"):
+                graph.unknown_nets[track["net"]].append(reason)
+        for via in vias:
+            if via.get("net"):
+                graph.unknown_nets[via["net"]].append(reason)
+        for pad_group in pads.values():
+            for pad in pad_group.values():
+                if pad.get("net"):
+                    graph.unknown_nets[pad["net"]].append(reason)
+
     # pads
     for designator in sorted(pads):
         for pad_num, pad in sorted((pads[designator] or {}).items()):
             net = pad.get("net")
             if not net:
                 continue
-            if pad.get("through") and pad.get("plated") is False:
+            if pad.get("plated") is False and (pad.get("hole") or pad.get("through")):
                 graph.unknown_nets[net].append(
                     f"焊盘 {designator}.{pad_num} 为非金属化孔但带网络，无法按铜层连接判定"
                 )

@@ -178,7 +178,7 @@ def build_cases():
     tvs_params = {"rails": {"VBUS": {"voltage_v": [4.75, 5.25]}},
                   "protection": [{"net": "VBUS", "entry": "J1.1", "victim": "U2.VBUS", "device": "D1",
                                   "pulse": "8/20us", "peak_a": 5, "allow_transient_v": 10}]}
-    add("TVS-01", "protection_tvs", "violation", {"finding": True, "rule": "R-012", "severity": "P0", "channel": "deterministic"},
+    add("TVS-01", "protection_tvs", "violation", {"finding": True, "rule": "R-012", "severity": "P1", "channel": "deterministic"},
         rule_tvs_protection, f_tvs, tvs_params)
     tvs_ok = {"rails": {"VBUS": {"voltage_v": [4.75, 5.25]}},
               "protection": [{"net": "VBUS", "entry": "J1.1", "victim": "U2.VBUS", "device": "D1",

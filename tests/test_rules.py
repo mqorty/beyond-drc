@@ -345,10 +345,12 @@ class PullupRuleTests(unittest.TestCase):
         sources = {ref["source"] for ref in hits[0]["evidence"]}
         self.assertIn("out/intent.json", sources)
 
-    def test_no_params_emits_loose_unknown(self):
+    def test_no_params_marks_rule_not_configured_without_unknown(self):
         facts_data = build_facts(ROOT / "tests" / "fixtures" / "AD5941-EIS")
-        _, _, loose = run_rules(facts_data)
-        self.assertTrue(any(u["about"] == "R-004" for u in loose))
+        runs, _, loose = run_rules(facts_data)
+        r004 = next(r for r in runs if r["rule"] == "R-004")
+        self.assertEqual(r004["status"], "not_configured")
+        self.assertFalse(any(u["about"] == "R-004" for u in loose))
 
 
 if __name__ == "__main__":

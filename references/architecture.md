@@ -133,7 +133,7 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 
 | 文件 | 职责 |
 | :--- | :--- |
-| `scripts/beyond_drc.py` | CLI：`facts` / `review`（含 `--params` / `--datasheet` / `--drc`），只读输出目录校验、参数校验、JSON 输出、错误码 |
+| `scripts/beyond_drc.py` | CLI：`facts` / `review`（含 `--params` / `--datasheet` / `--drc`），只读输出目录校验、参数校验、DRC 先行的 Netlist 门控、JSON 输出、错误码 |
 | `scripts/bdrc/records.py` | 记录流解码、`DOCHEAD` 分段 |
 | `scripts/bdrc/eprj3.py` | 工程索引解析、PCB 事实抽取、Value 来源/冲突、facts 写盘 |
 | `scripts/bdrc/schema.py` | `--params` 全量 schema 校验（类型/必填/有限值/区间顺序/枚举/引用格式），错误路径精确到字段 |

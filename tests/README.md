@@ -8,7 +8,7 @@ python -m unittest discover -s tests -v
 
 仅使用标准库 `unittest`，离线、无 GUI、无网络。
 
-## 测试清单（245 个）
+## 测试清单（270 个）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
@@ -23,6 +23,7 @@ python -m unittest discover -s tests -v
 | `tests/test_copper.py` | 32 | 铜连通图（走线/间隙/异网/过孔跨层/通孔焊盘/覆铜填充与孔洞/描边连接/缺几何与未知过孔类型/最短路）；POURED 路径与 ARC 采样/填充与描边解析/区域孔洞布尔；底面器件坐标变换（不镜像校准）；R-018 开路/连通/单焊盘/未知/无几何/fixture DVDD 开路；R-017 孔洞内不冲突/铜面冲突/描边冲突；R-012/R-013 铜层连通与入口顺序正反例 |
 | `tests/test_release.py` | 3 | 发布包白名单（含运行时文件、排除 `tools/tests/docs/out` 与缓存）、ZIP 确定性与禁止条目、CLI 构建与 sha256 |
 | `tests/test_v011_trust.py` | 17 | 全量参数 schema（25 组畸形输入 + CLI 退出码 2 无 traceback）、区间逆序/跨界比较、R-006 多电源域绑定与跨界降级、R-007 网络绑定与对称限值、R-008 多断电轨、手册 v2（id 唯一/sha256/精确引脚/条件冲突/typical 降级）、报告 configured/status、missing_inputs 与未知项按 about 去重 |
+| `tests/test_v012_evidence.py` | 24 | v0.12 证据闭环：schema 角色/层/时序对象/null、R-005 显式事实、R-006 supply_by_pad 与声明轨连接、R-007 正向限值/空网络、R-008 虚构轨、R-009 别名冲突、R-011 vstep/2F、R-012 脉冲归一/保证缺口/回流端、R-013 旁路分类/CN、R-014 source_pin、NPTH/多层/圆角净空/重复焊盘、报告指纹/建议/DRC Netlist 门控/R-016 状态、模板与工程清单 |
 
 > `--drc` 的真实无头会话依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器；DRC 的报告逻辑由注入用例覆盖。
 

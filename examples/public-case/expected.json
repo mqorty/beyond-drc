@@ -26,7 +26,7 @@
       "rule": "R-001",
       "findings": 0,
       "unknowns": 1,
-      "status": "evaluated"
+      "status": "evaluated_with_unknowns"
     },
     {
       "rule": "R-002",

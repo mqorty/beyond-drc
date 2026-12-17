@@ -2,7 +2,7 @@
 
 - 结论：`review_required` — 发现需处理或核对的事项，详见下文。（P0 0 / P1 2 / P2 1 / INFO 2，发现 5 项，未知项 4 项）
 - 输入：`tests/fixtures/AD5941-EIS`（元件 42 个，网络 36 个）
-- 生成：2026-12-17T10:09:01+08:00；beyond-drc 0.10.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/v011-case`
+- 生成：2026-12-17T15:24:59+08:00；beyond-drc 0.11.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/v012-case`
 - 输入哈希：`AD5941-EIS.eprj3` sha256 `ea0e435db6b4…`
 - 输入哈希：`pcb/PCB1.epcb2` sha256 `59f05642cf68…`
 - 输入哈希：`sch/Schematic1/AD5941 Front End.esch2` sha256 `3a1e90a584d0…`
@@ -12,7 +12,7 @@
 
 | 规则 | 失效类 | 检查内容 | 状态 | 发现 | 未知 |
 | :--- | :--- | :--- | :--- | ---: | ---: |
-| R-001 | FC-P05 | 供电网络上没有跨接至地的电容 | 已检查 | 0 | 1 |
+| R-001 | FC-P05 | 供电网络上没有跨接至地的电容 | 已检查(含未知) | 0 | 1 |
 | R-002 | FC-P03 | 控制类命名候选引脚孤立（空网络或单引脚网络） | 已检查 | 1 | 1 |
 | R-003 | FC-I07 | 连接器位号与 IC 位号同网且无其他位号 | 已检查 | 2 | 1 |
 | R-004 | FC-I04 | 声明的上拉网络缺少电阻支路或等效阻值越界 | 已检查 | 1 | 0 |
@@ -35,7 +35,7 @@
 
 未配置规则的输入需求：
 - R-005：需要 `params.rails/signals + datasheet_facts.json` — 声明网络电压区间并在 datasheet_facts.json 中补充引脚绝对最大额定
-- R-006：需要 `params.rails + params.signals (+ roles.supply_pin/supply_net)` — 声明供电轨与信号高电平区间，并绑定信号参考的本地供电域
+- R-006：需要 `params.rails + params.signals + datasheet_facts.json (+ roles.supply_pin/supply_net/supply_by_pad)` — 声明供电轨与信号高电平区间，绑定信号参考的本地供电域，并补充 pin.max_offset_from_supply 手册事实
 - R-007：需要 `params.injection_checks + datasheet_facts.json` — 声明断电轨电压、驱动电压与串联电阻，并补充钳位/注入电流手册事实
 - R-008：需要 `params.roles(diode/mos) + params.states` — 为二极管/功率 MOS 声明方向模型与上电/断电状态
 - R-009：需要 `params.timing + params.sequence_requirements` — 声明事件时间区间与最小上电间隔要求

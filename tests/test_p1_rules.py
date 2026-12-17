@@ -451,8 +451,9 @@ class TvsProtectionTests(unittest.TestCase):
     def test_vc_above_declared_transient_is_p0(self):
         hits, unknowns = rule_tvs_protection(self._facts(self._base_ds()), self._params(allow_transient_v=10))
         self.assertEqual(len(hits), 1)
-        self.assertEqual((hits[0]["rule"], hits[0]["severity"], hits[0]["channel"]), ("R-012", "P0", "deterministic"))
+        self.assertEqual((hits[0]["rule"], hits[0]["severity"], hits[0]["channel"]), ("R-012", "P1", "deterministic"))
         self.assertIn("12V", hits[0]["claim"])
+        self.assertIn("按保证值选型不满足要求", hits[0]["claim"])
         self.assertTrue(any("走线顺序未验证" in u["missing"] for u in unknowns))
 
     def test_vc_above_abs_max_uses_inferred(self):
