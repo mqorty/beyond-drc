@@ -14,6 +14,7 @@ from bdrc import __version__
 from bdrc.cli_drc import run_drc
 from bdrc.datasheet import load_datasheet
 from bdrc.eprj3 import ProjectError, build_facts, write_facts
+from bdrc.io_guard import ensure_output_safe
 from bdrc.records import RecordError
 from bdrc.report import build_report, write_report
 from bdrc.rules import run_rules, validate_params
@@ -38,34 +39,42 @@ def _quote(part: str) -> str:
     return f'"{part}"' if any(ch.isspace() for ch in part) else part
 
 
-def _project_root(project_path) -> Path:
-    path = Path(project_path)
-    return path.resolve().parent if path.suffix == ".eprj3" else path.resolve()
+def _ensure_out_outside_project(out: Path, project_path, filenames=()) -> None:
+    try:
+        ensure_output_safe(project_path, out, filenames)
+    except ValueError as exc:
+        raise ProjectError(f"--out ({out})：{exc}") from exc
 
 
-def _ensure_out_outside_project(out: Path, project_path) -> None:
-    root = _project_root(project_path)
-    target = out.resolve()
-    if target == root or root in target.parents:
-        raise ProjectError(f"--out ({out}) 不能位于工程目录内，保持只读约定")
+NETLIST_INDEPENDENT_RULES = frozenset({"R-009"})
 
 
 def apply_netlist_gate(hits, loose_unknowns, drc) -> int:
-    """Downgrade deterministic findings when DRC reports a netlist mismatch."""
+    """Downgrade netlist-dependent deterministic findings on a netlist mismatch.
+
+    R-009 depends only on declared timing parameters, so it is not downgraded.
+    INFO findings (for example R-003 topology observation) keep INFO severity
+    but are marked inferred. Projection-style P0/P1/P2 findings become P2
+    inferred until schematic and PCB netlists are re-synchronised.
+    """
     count = int(((drc or {}).get("summary") or {}).get("netlist_errors") or 0)
     if drc is None or count <= 0:
         return 0
     affected = 0
     for hit in hits:
-        if hit.get("channel") == "deterministic" and hit.get("severity") in ("P0", "P1", "P2"):
-            hit["channel"] = "inferred"
+        if hit.get("rule") in NETLIST_INDEPENDENT_RULES:
+            continue
+        if hit.get("channel") != "deterministic":
+            continue
+        hit["channel"] = "inferred"
+        if hit.get("severity") in ("P0", "P1", "P2"):
             hit["severity"] = "P2"
-            if not hit["claim"].startswith("待验证"):
-                hit["claim"] = (
-                    "待验证（DRC 报 Netlist Error：原理图与 PCB 网表可能未同步，原确定性判定已降级）："
-                    + hit["claim"]
-                )
-            affected += 1
+        if not hit["claim"].startswith("待验证"):
+            hit["claim"] = (
+                "待验证（DRC 报 Netlist Error：原理图与 PCB 网表可能未同步，原确定性判定已降级）："
+                + hit["claim"]
+            )
+        affected += 1
     loose_unknowns.append({
         "about": "project",
         "missing": (
@@ -79,9 +88,9 @@ def apply_netlist_gate(hits, loose_unknowns, drc) -> int:
 
 
 def cmd_facts(args) -> int:
-    facts = build_facts(args.project)
     out = Path(args.out) if args.out else Path("out") / "facts"
-    _ensure_out_outside_project(out, args.project)
+    _ensure_out_outside_project(out, args.project, ("project.json", "components.json", "nets.json", "geometry.json"))
+    facts = build_facts(args.project)
     written = write_facts(facts, out)
     stats = facts["project"]["stats"]
     _emit(
@@ -99,6 +108,10 @@ def cmd_facts(args) -> int:
 
 
 def cmd_review(args) -> int:
+    if getattr(args, "drc_all_violations", False) and not getattr(args, "drc", False):
+        raise ProjectError("--drc-all-violations 必须与 --drc 同时使用")
+    out = Path(args.out) if args.out else Path("out") / "review"
+    _ensure_out_outside_project(out, args.project, ("report.json", "report.md"))
     facts = build_facts(args.project)
     params = None
     params_display = ""
@@ -135,8 +148,6 @@ def cmd_review(args) -> int:
     drc = run_drc(args.project, all_violations=all_violations) if getattr(args, "drc", False) else None
     runs, hits, loose_unknowns = run_rules(facts, params)
     apply_netlist_gate(hits, loose_unknowns, drc)
-    out = Path(args.out) if args.out else Path("out") / "review"
-    _ensure_out_outside_project(out, args.project)
     input_display = _display_path(Path(args.project))
     out_display = _display_path(out)
     command = (
@@ -202,7 +213,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except (ProjectError, RecordError, OSError) as exc:
+    except (ProjectError, RecordError, OSError, ValueError, TypeError, KeyError) as exc:
         _emit({"ok": False, "error": str(exc)})
         return 2
 

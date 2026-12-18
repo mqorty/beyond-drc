@@ -1,6 +1,6 @@
 # 几何标定与独立真值计划（CAL-A / CAL-B）
 
-> 状态：**CAL-A/B/C/D 已通过 `tools/calibration.py` 在公开 fixture 副本上执行，24/24 项通过**（6+9+5+4，详见 `docs/calibration-result.md`）：含删走线恢复、删桥接过孔、覆铜重建往返；异层交叉不连接由单元测试覆盖，R-012/R-013 的覆铜/T 分支按设计弃判。
+> 状态：**CAL-A/B/C/D 已通过 `tools/calibration.py` 在公开 fixture 副本上执行，28/28 项通过**（6+10+6+6，详见 `docs/calibration-result.md`）：CAL-B/C 用 `--drc-all-violations` 完整违规签名差分；CAL-D 固定真值（GND 33 焊盘/1 连通组/0 未知/54 fill）；原始 fixture 哈希不变。异层交叉不连接由单元测试覆盖，R-012/R-013 的覆铜/T 分支按设计弃判。
 
 ## 目标
 

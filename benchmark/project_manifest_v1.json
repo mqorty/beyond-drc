@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "project_benchmark_v1_public_fixture",
   "project": "tests/fixtures/AD5941-EIS",
-  "scope_note": "基于公开 AD5941-EIS fixture 的端到端 CLI 工程矩阵；目标规则通过 --params/几何真值验证，数值由独立手算表给出；不含需要真实器件手册事实的电气类别（等待本地板核实手册）。",
+  "scope_note": "基于公开 AD5941-EIS fixture 的端到端 CLI 工程矩阵：目标规则通过 --params/几何真值验证，数值由独立手算表给出；覆盖上拉、时序、去耦几何、禁布区与铜层开路。需要真实手册事实的耐压/反灌/保护/余量类别见 benchmark/real_datasheet_manifest.json 与公开重放 benchmark/replay_manifest_v1.json。",
   "hand_calculation": [
     "C1.2 (17.145,-20.890) 到 U2.6 (15.4939,-20.861) 中心距 = sqrt(1.6511^2+0.029^2) = 1.651mm",
     "R-017 首个走线 HOST_MISO L1 (5.573,-11.6164)->(8.8639,-11.6164) 位于 bbox [5.5,-11.7,5.8,-11.5] 内",
@@ -11,75 +11,314 @@
   ],
   "cases": [
     {
-      "id": "PRJ-PULLUP-01", "capability": "pullups", "kind": "violation",
-      "params": {"pullups": [{"net": "MISO", "rail": "IOVDD", "min_ohm": 1000, "max_ohm": 10000}]},
-      "expected": {"finding": true, "rule": "R-004", "severity": "P1", "channel": "deterministic"}
+      "id": "PRJ-PULLUP-01",
+      "capability": "pullups",
+      "kind": "violation",
+      "params": {
+        "pullups": [
+          {
+            "net": "MISO",
+            "rail": "IOVDD",
+            "min_ohm": 1000,
+            "max_ohm": 10000
+          }
+        ]
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-004",
+        "severity": "P1",
+        "channel": "deterministic"
+      }
     },
     {
-      "id": "PRJ-PULLUP-02", "capability": "pullups", "kind": "counterexample",
-      "params": {"pullups": [
-        {"net": "CS#", "rail": "IOVDD", "min_ohm": 1000, "max_ohm": 10000},
-        {"net": "RESET#", "rail": "IOVDD", "min_ohm": 1000, "max_ohm": 10000}
-      ]},
-      "expected": {"finding": false, "rule": "R-004"}
+      "id": "PRJ-PULLUP-02",
+      "capability": "pullups",
+      "kind": "counterexample",
+      "params": {
+        "pullups": [
+          {
+            "net": "CS#",
+            "rail": "IOVDD",
+            "min_ohm": 1000,
+            "max_ohm": 10000
+          },
+          {
+            "net": "RESET#",
+            "rail": "IOVDD",
+            "min_ohm": 1000,
+            "max_ohm": 10000
+          }
+        ]
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-004"
+      }
     },
     {
-      "id": "PRJ-PULLUP-03", "capability": "pullups", "kind": "unknown",
-      "params": {"pullups": [{"net": "NOT_A_NET", "rail": "IOVDD", "min_ohm": 1000, "max_ohm": 10000}]},
-      "expected": {"finding": false, "rule": "R-004", "unknown_contains": "不在网表"}
+      "id": "PRJ-PULLUP-03",
+      "capability": "pullups",
+      "kind": "unknown",
+      "params": {
+        "pullups": [
+          {
+            "net": "NOT_A_NET",
+            "rail": "IOVDD",
+            "min_ohm": 1000,
+            "max_ohm": 10000
+          }
+        ]
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-004",
+        "unknown_contains": "不在网表"
+      }
     },
     {
-      "id": "PRJ-SEQ-01", "capability": "timing", "kind": "violation",
-      "params": {"timing": {"3V3.valid_ms": [1, 2], "1V8.valid_ms": [4, 6]},
-                 "sequence_requirements": [{"first": "3V3", "second": "1V8", "min_delay_ms": 6}]},
-      "expected": {"finding": true, "rule": "R-009", "severity": "P1", "channel": "deterministic"}
+      "id": "PRJ-SEQ-01",
+      "capability": "timing",
+      "kind": "violation",
+      "params": {
+        "timing": {
+          "3V3.valid_ms": [
+            1,
+            2
+          ],
+          "1V8.valid_ms": [
+            4,
+            6
+          ]
+        },
+        "sequence_requirements": [
+          {
+            "first": "3V3",
+            "second": "1V8",
+            "min_delay_ms": 6
+          }
+        ]
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-009",
+        "severity": "P1",
+        "channel": "deterministic"
+      }
     },
     {
-      "id": "PRJ-SEQ-02", "capability": "timing", "kind": "counterexample",
-      "params": {"timing": {"3V3.valid_ms": [1, 2], "1V8.valid_ms": [4, 6]},
-                 "sequence_requirements": [{"first": "3V3", "second": "1V8", "min_delay_ms": 1.5}]},
-      "expected": {"finding": false, "rule": "R-009"}
+      "id": "PRJ-SEQ-02",
+      "capability": "timing",
+      "kind": "counterexample",
+      "params": {
+        "timing": {
+          "3V3.valid_ms": [
+            1,
+            2
+          ],
+          "1V8.valid_ms": [
+            4,
+            6
+          ]
+        },
+        "sequence_requirements": [
+          {
+            "first": "3V3",
+            "second": "1V8",
+            "min_delay_ms": 1.5
+          }
+        ]
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-009"
+      }
     },
     {
-      "id": "PRJ-SEQ-03", "capability": "timing", "kind": "unknown",
-      "params": {"timing": {"3V3": [1, 2]},
-                 "sequence_requirements": [{"first": "3V3", "second": "1V8", "min_delay_ms": 2}]},
-      "expected": {"finding": false, "rule": "R-009", "unknown_contains": "缺少可解析的时间区间"}
+      "id": "PRJ-SEQ-03",
+      "capability": "timing",
+      "kind": "unknown",
+      "params": {
+        "timing": {
+          "3V3": [
+            1,
+            2
+          ]
+        },
+        "sequence_requirements": [
+          {
+            "first": "3V3",
+            "second": "1V8",
+            "min_delay_ms": 2
+          }
+        ]
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-009",
+        "unknown_contains": "缺少可解析的时间区间"
+      }
     },
     {
-      "id": "PRJ-GEO-01", "capability": "geometry_decap", "kind": "violation",
-      "params": {"geometry": {"decap_max_mm": 1.0}, "roles": {"C1": {"role": "decoupling", "target": "U2.6"}}},
-      "expected": {"finding": true, "rule": "R-015", "severity": "P1", "channel": "deterministic"}
+      "id": "PRJ-GEO-01",
+      "capability": "geometry_decap",
+      "kind": "violation",
+      "params": {
+        "geometry": {
+          "decap_max_mm": 1.0
+        },
+        "roles": {
+          "C1": {
+            "role": "decoupling",
+            "target": "U2.6"
+          }
+        }
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-015",
+        "severity": "P1",
+        "channel": "deterministic"
+      }
     },
     {
-      "id": "PRJ-GEO-02", "capability": "geometry_decap", "kind": "counterexample",
-      "params": {"geometry": {"decap_max_mm": 2.0}, "roles": {"C1": {"role": "decoupling", "target": "U2.6"}}},
-      "expected": {"finding": false, "rule": "R-015"}
+      "id": "PRJ-GEO-02",
+      "capability": "geometry_decap",
+      "kind": "counterexample",
+      "params": {
+        "geometry": {
+          "decap_max_mm": 2.0
+        },
+        "roles": {
+          "C1": {
+            "role": "decoupling",
+            "target": "U2.6"
+          }
+        }
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-015"
+      }
     },
     {
-      "id": "PRJ-GEO-03", "capability": "geometry_decap", "kind": "unknown",
-      "params": {"geometry": {"decap_max_mm": 2.0}, "roles": {"C1": {"role": "decoupling", "target": "U2.8"}}},
-      "expected": {"finding": false, "rule": "R-015", "unknown_contains": "找不到对应引脚"}
+      "id": "PRJ-GEO-03",
+      "capability": "geometry_decap",
+      "kind": "unknown",
+      "params": {
+        "geometry": {
+          "decap_max_mm": 2.0
+        },
+        "roles": {
+          "C1": {
+            "role": "decoupling",
+            "target": "U2.8"
+          }
+        }
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-015",
+        "unknown_contains": "找不到对应引脚"
+      }
     },
     {
-      "id": "PRJ-KEEP-01", "capability": "keepout", "kind": "violation",
-      "params": {"geometry": {"keepouts": [{"name": "track-keepout", "bbox_mm": [5.5, -11.7, 5.8, -11.5], "forbid": ["tracks"], "layers": [1]}]}},
-      "expected": {"finding": true, "rule": "R-017", "severity": "P1", "channel": "deterministic"}
+      "id": "PRJ-KEEP-01",
+      "capability": "keepout",
+      "kind": "violation",
+      "params": {
+        "geometry": {
+          "keepouts": [
+            {
+              "name": "track-keepout",
+              "bbox_mm": [
+                5.5,
+                -11.7,
+                5.8,
+                -11.5
+              ],
+              "forbid": [
+                "tracks"
+              ],
+              "layers": [
+                1
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-017",
+        "severity": "P1",
+        "channel": "deterministic"
+      }
     },
     {
-      "id": "PRJ-KEEP-02", "capability": "keepout", "kind": "counterexample",
-      "params": {"geometry": {"keepouts": [{"name": "empty-keepout", "bbox_mm": [100, 100, 101, 101], "forbid": ["tracks"], "layers": [1]}]}},
-      "expected": {"finding": false, "rule": "R-017"}
+      "id": "PRJ-KEEP-02",
+      "capability": "keepout",
+      "kind": "counterexample",
+      "params": {
+        "geometry": {
+          "keepouts": [
+            {
+              "name": "empty-keepout",
+              "bbox_mm": [
+                100,
+                100,
+                101,
+                101
+              ],
+              "forbid": [
+                "tracks"
+              ],
+              "layers": [
+                1
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-017"
+      }
     },
     {
-      "id": "PRJ-KEEP-03", "capability": "keepout", "kind": "unknown",
-      "params": {"geometry": {"keepouts": [{"name": "missing-source", "component": "NOPE", "forbid": ["tracks"]}]}},
-      "expected": {"finding": false, "rule": "R-017", "unknown_contains": "缺少器件 NOPE 的焊盘几何"}
+      "id": "PRJ-KEEP-03",
+      "capability": "keepout",
+      "kind": "unknown",
+      "params": {
+        "geometry": {
+          "keepouts": [
+            {
+              "name": "missing-source",
+              "component": "NOPE",
+              "forbid": [
+                "tracks"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-017",
+        "unknown_contains": "缺少器件 NOPE 的焊盘几何"
+      }
     },
     {
-      "id": "PRJ-CU-01", "capability": "copper_open", "kind": "violation",
+      "id": "PRJ-CU-01",
+      "capability": "copper_open",
+      "kind": "violation",
       "params": null,
-      "expected": {"finding": true, "rule": "R-018", "severity": "P1", "channel": "inferred", "claim_contains": "DVDD"}
+      "expected": {
+        "finding": true,
+        "rule": "R-018",
+        "severity": "P1",
+        "channel": "inferred",
+        "claim_contains": "DVDD"
+      }
     }
   ]
 }

@@ -255,6 +255,7 @@ def extract_geometry(paths, components, nets):
     errors = []
     duplicate_pads = []
     incomplete_pads = []
+    unparsed_primitives = []
     layers_seen = set()
     for path in paths:
         docs = read_documents(path)
@@ -288,32 +289,63 @@ def extract_geometry(paths, components, nets):
                     comps[item.record.get("id")] = item.attrs
                 elif rtype == "LINE" and "netName" in item.attrs:
                     a = item.attrs
+                    net_name = a.get("netName")
+                    required = ("layerId", "startX", "startY", "endX", "endY")
+                    if any(a.get(k) is None for k in required):
+                        unparsed_primitives.append({
+                            "type": "LINE", "net": net_name,
+                            "reason": "线段缺少坐标或层属性，未纳入铜图",
+                        })
+                        continue
                     if a.get("layerId") is not None:
                         layers_seen.add(a.get("layerId"))
-                    tracks.append({
-                        "net": a.get("netName"),
-                        "layer": a.get("layerId"),
-                        "x1_mm": round(float(a.get("startX", 0)) * MIL_TO_MM, 4),
-                        "y1_mm": round(float(a.get("startY", 0)) * MIL_TO_MM, 4),
-                        "x2_mm": round(float(a.get("endX", 0)) * MIL_TO_MM, 4),
-                        "y2_mm": round(float(a.get("endY", 0)) * MIL_TO_MM, 4),
-                        "width_mm": round(float(a.get("width", 0) or 0) * MIL_TO_MM, 4),
-                    })
+                    try:
+                        track = {
+                            "net": net_name,
+                            "layer": a.get("layerId"),
+                            "x1_mm": round(float(a.get("startX")) * MIL_TO_MM, 4),
+                            "y1_mm": round(float(a.get("startY")) * MIL_TO_MM, 4),
+                            "x2_mm": round(float(a.get("endX")) * MIL_TO_MM, 4),
+                            "y2_mm": round(float(a.get("endY")) * MIL_TO_MM, 4),
+                            "width_mm": round(float(a.get("width") or 0) * MIL_TO_MM, 4),
+                        }
+                    except (TypeError, ValueError):
+                        unparsed_primitives.append({
+                            "type": "LINE", "net": net_name, "reason": "线段数值属性无法解析",
+                        })
+                        continue
+                    tracks.append(track)
                 elif rtype == "VIA" and "netName" in item.attrs:
                     a = item.attrs
-                    vias.append({
-                        "net": a.get("netName"),
-                        "x_mm": round(float(a.get("centerX", 0)) * MIL_TO_MM, 4),
-                        "y_mm": round(float(a.get("centerY", 0)) * MIL_TO_MM, 4),
-                        "diameter_mm": round(float(a.get("viaDiameter", 0) or 0) * MIL_TO_MM, 4),
-                        "hole_mm": round(float(a.get("holeDiameter", 0) or 0) * MIL_TO_MM, 4),
-                        "via_type": a.get("viaType"),
-                    })
+                    net_name = a.get("netName")
+                    if any(a.get(k) is None for k in ("centerX", "centerY")):
+                        unparsed_primitives.append({
+                            "type": "VIA", "net": net_name,
+                            "reason": "过孔缺少中心坐标，未纳入铜图",
+                        })
+                        continue
+                    try:
+                        via = {
+                            "net": net_name,
+                            "x_mm": round(float(a.get("centerX")) * MIL_TO_MM, 4),
+                            "y_mm": round(float(a.get("centerY")) * MIL_TO_MM, 4),
+                            "diameter_mm": round(float(a.get("viaDiameter") or 0) * MIL_TO_MM, 4),
+                            "hole_mm": round(float(a.get("holeDiameter") or 0) * MIL_TO_MM, 4),
+                            "via_type": a.get("viaType"),
+                        }
+                    except (TypeError, ValueError):
+                        unparsed_primitives.append({
+                            "type": "VIA", "net": net_name, "reason": "过孔数值属性无法解析",
+                        })
+                        continue
+                    vias.append(via)
                 elif rtype == "POUR":
                     a = item.attrs or {}
                     if not a or a.get("layerId") is None:
                         # Attribute-less POUR rows are legacy/history records with no geometry.
                         continue
+                    if a.get("layerId") is not None:
+                        layers_seen.add(a.get("layerId"))
                     polygons = parse_pour_path(a.get("path"))
                     if polygons is None:
                         errors.append(f"POUR {a.get('name') or item.record.get('id')}: 边界路径无法解析")
@@ -325,6 +357,11 @@ def extract_geometry(paths, components, nets):
                             errors.append(
                                 f"POUR {a.get('name') or item.record.get('id')}: POURED 填充路径无法解析"
                             )
+                    if polygons is None or (fill_source is not None and fills is None):
+                        unparsed_primitives.append({
+                            "type": "POUR", "net": a.get("netName"),
+                            "reason": f"覆铜 {a.get('name') or item.record.get('id')} 边界/填充路径无法完整解析",
+                        })
                     pours.append({
                         "net": a.get("netName"),
                         "layer": a.get("layerId"),
@@ -340,9 +377,28 @@ def extract_geometry(paths, components, nets):
                 if fp_uuid is None:
                     continue
                 place = placement.get(designator) or {}
-                cx = float(a.get("x", place.get("x") or 0))
-                cy = float(a.get("y", place.get("y") or 0))
-                angle = float(a.get("angle", place.get("angle") or 0))
+                raw_cx = a.get("x", place.get("x"))
+                raw_cy = a.get("y", place.get("y"))
+                if raw_cx is None or raw_cy is None:
+                    for pad in footprints.get(fp_uuid, []):
+                        incomplete_pads.append({
+                            "designator": designator, "pad": pad["num"],
+                            "net": pad_net.get(designator, {}).get(pad["num"]),
+                            "reason": "器件 PCB 坐标缺失，未生成焊盘几何",
+                        })
+                    continue
+                try:
+                    cx = float(raw_cx)
+                    cy = float(raw_cy)
+                    angle = float(a.get("angle", place.get("angle") or 0))
+                except (TypeError, ValueError):
+                    for pad in footprints.get(fp_uuid, []):
+                        incomplete_pads.append({
+                            "designator": designator, "pad": pad["num"],
+                            "net": pad_net.get(designator, {}).get(pad["num"]),
+                            "reason": "器件坐标或角度无法解析，未生成焊盘几何",
+                        })
+                    continue
                 layer_id = a.get("layerId", 1)
                 if layer_id is not None:
                     layers_seen.add(layer_id)
@@ -402,5 +458,7 @@ def extract_geometry(paths, components, nets):
         "layers_seen": sorted(layers_seen),
         "duplicate_pads": duplicate_pads,
         "incomplete_pads": incomplete_pads,
+        "unparsed_primitives": unparsed_primitives,
+        "geometry_complete": not (errors or duplicate_pads or incomplete_pads or unparsed_primitives),
         "errors": errors,
     }

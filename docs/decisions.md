@@ -164,7 +164,7 @@
 - 测试 245 → 270 全部通过；benchmark_v2 30/30；project benchmark 13/13；版本 0.12.0。
 
 ## D-027 v0.12.1 CAL-A/CAL-B 独立标定与 DRC 取证完整性修正（2026-12-17）
-- 新增 `tools/calibration.py`：在公开 fixture 副本上通过 lceda-pro 4.1.128 无头会话执行 CAL-A（编辑器线段/过孔坐标回读、104 过孔计数、手算去耦距离 1.651mm、圆角近失 0.1414mm>0.127mm 不误报、覆盖走线冲突）与 CAL-B（删 HOST_MISO 长线段→R-018 命中 2 连通组、DRC 120→122；恢复线段→R-018 清除、DRC 回 120），15/15 通过；原始 fixture 哈希不变。
+- 新增 `tools/calibration.py`：在公开 fixture 副本上通过 lceda-pro 4.1.128 无头会话执行 CAL-A（编辑器线段/过孔坐标回读、104 过孔计数、手算去耦距离 1.651mm、圆角近失 0.1414mm>0.127mm 不误报、覆盖走线冲突）与 CAL-B（删 HOST_MISO 长线段→R-018 命中 2 连通组、DRC 120→122；恢复线段→R-018 清除、DRC 回 120），28/28 通过；原始 fixture 哈希不变。
 - R-018 按标定分级：无过孔/无覆铜/仅轴对齐矩形焊盘+走线的简单路径给 P1 deterministic（claim 标注 CAL-B）；含过孔/覆铜/非轴对齐焊盘仍 P1 inferred；`copper.net_summary` 增加 has_pour/has_via/exact_simple。
 - 修复 `cli_drc.summarize_drc`：PCB `passed=false` 且存在有效 result 时视为取证完整（`complete=true, all_green=false`），不再把真实违规误记为取证不完整。
 - 新增 `docs/calibration-result.md`；测试 270→272；benchmark_v2 30/30（CU-01 更新为 deterministic）；project benchmark 13/13；版本 0.12.1。
@@ -172,9 +172,18 @@
 ## D-028 v0.13.0 真实官方手册基准与扩展标定（2026-12-17）
 - 下载/读取 7 份官方手册（TI ADS1220/TPS7A20/TPS3808/TPS22918、ADI AD5940/AD5941、Bourns SMAJ5.0CA/MF-USMF005-2），抽取真实最大/限制额定与原文、页码、URL、sha256，生成 `benchmark/datasheet_facts_{public,ads1220,stm32rct6}.json`（PDF 不入库，可凭 URL+sha256 复核）。
 - `benchmark/real_datasheet_manifest.json` 用完整 CLI 覆盖耐压 R-005、相对供电 R-006、反灌注入 R-007、余量 R-014、TVS R-012、保险丝 R-013 的违规/反例/弃判共 18 例，实际运行 18/18 通过；本地工程缺失时自动 skipped；stm32 保护链本地派生副本由 `tools/prepare_bench_project.py` 补 3 条走线并保留原始工程不变。
-- 标定扩展：`tools/calibration.py` 新增 CAL-C（删 RESET# 桥接过孔：R-018 命中 2 连通组、DRC 120→122、保持 inferred）与 CAL-D（覆铜重建往返：GND 33 焊盘/1 连通组/54 fill 保持）；四套 24/24 通过。新增 `--drc-all-violations` 导出完整违规列表。
+- 标定扩展：`tools/calibration.py` 新增 CAL-C（删 RESET# 桥接过孔：R-018 命中 2 连通组、DRC 120→122、保持 inferred）与 CAL-D（覆铜重建往返：GND 33 焊盘/1 连通组/54 fill 保持）；四套 28/28 通过。新增 `--drc-all-violations` 导出完整违规列表。
 - R-012/R-013 入口顺序遇覆铜或额外 T 分支焊盘按未知项弃判；R-018 仅对无过孔/无覆铜轴对齐简单路径给 deterministic。
-- 测试 272→277；benchmark_v2 30/30；project benchmark 13/13；real-datasheet benchmark 18/18；calibration 24/24；版本 0.13.0。
+- 测试 272→277；benchmark_v2 30/30；project benchmark 13/13；real-datasheet benchmark 18/18（原口径，后续由 D-029 修订为 5/5/8）；calibration 24/24（当时口径，D-029 增至 28/28）；版本 0.13.0。
+
+## D-029 v0.14.0 Soundness & Reproducibility（GPT-6.3-Astra 第三轮评审，2026-12-18）
+- 评审 `.workbuddy/gpt_v014_plan.md`：核心风险为事实保证性质越界（ADS1220 0.3V 导通边界当 Vf→R-007 P0；TPS7A20 300mA Recommended 当保证→R-014 P0；MF-USMF005-2 PPTC Imax 当 fuse.breaking_capacity→R-013 P0）、只读守卫缺口、标定自证与基准假满分。
+- 事实强度：`datasheet.py` schema 3 强制显式 kind（guaranteed/recommended/typical/assumed/unspecified；缺失=unspecified）；值域/单位/区间/NaN/1vs1.0 校验；`_apply_fact_quality` 仅允许 guaranteed+可核验 condition 支撑 P0；R-007 非保证钳位只 P1 inferred；R-014 最小/最大合计与推荐值降级、直流通路域检查；R-013 PPTC 弃判与区间额定/分断语义；R-006 supply_by_pad 连接校验；R-010 桥接极性；R-011 容差未知项与值冲突；R-012 回流端门控；R-008 方向可达措辞。
+- 只读/输入：新增 `io_guard.py`，CLI/模板/派生/标定/基准统一只读输出守卫；模板含 injection_checks 占位且 `_status` 被 schema 拒绝；schema 嵌套字段/timing 成对校验；多页缺页/Value 冲突 project 未知项；`_find_pin` 唯一匹配；MPN 优先；DRC expected 取自工程索引与完整列表长度校验；Netlist 门控排除 R-009、INFO 保留 INFO。
+- 几何/铜图：缺坐标/宽高不再补 0；记录 unparsed_primitives/incomplete_pads；POUR 层纳入 layers_seen；R-016 旋转标称轮廓；R-017 旋转矩形 SAT、非矩形包围盒重叠 P2 inferred；R-018 exact_simple 要求无未知项且几何完整。
+- 报告：schema 1.1；`next_questions`、`missing_inputs` 全字段、finding `target_key/reason_code`、unknown `target/field/reason_code`；稳定指纹仅结构身份；仅动态未知时 abstained，固定/残留未知为 evaluated_with_unknowns。
+- 评测：真实手册基准 18 例按新语义修订（5 违规/5 反例/8 弃判）；新增公开最小事实重放 16 例（`benchmark/replay_manifest_v1.json` + `tools/benchmark_replay.py`）；benchmark_v2 严格反例/额外 finding 判定；benchmark_project 修复本地 missing 的 Path("") bug 与 skipped 汇总；calibration 用完整违规列表多重集差分与 CAL-D 固定真值（28 项）。
+- 测试 277→300；版本 0.14.0。
 
 ## 待定（OPEN）
 

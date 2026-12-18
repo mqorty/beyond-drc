@@ -396,10 +396,14 @@ def build_facts(project_path) -> dict:
     files = project_files(project)
 
     override_records = {}
+    parsed_sheets = 0
+    missing_sheets = []
     for sheet in project.sheets:
         sheet_path = project.root / sheet["path"]
         if not sheet_path.is_file():
+            missing_sheets.append(sheet["path"])
             continue
+        parsed_sheets += 1
         for designator, attr in extract_schematic_overrides(sheet_path).items():
             slot = override_records.setdefault(designator, {})
             for key, value in attr.items():
@@ -498,8 +502,12 @@ def build_facts(project_path) -> dict:
             "extra_pads": stats.get("extra_pads", 0),
             "schematic_value_overrides": overrides_applied,
             "value_conflicts": len(value_conflicts),
+            "sheets_declared": len(project.sheets),
+            "sheets_parsed": parsed_sheets,
+            "missing_sheets": len(missing_sheets),
         },
         "value_conflicts": value_conflicts,
+        "missing_sheets": missing_sheets,
     }
 
     geometry = extract_geometry(

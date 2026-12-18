@@ -36,6 +36,7 @@ def make_ds(entries):
             "property": prop,
             "value": value,
             "unit": unit,
+            "kind": "guaranteed",
             "source": {
                 "file": "demo.pdf", "sha256": "a" * 64, "revision": "A",
                 "page": 1, "quote": "demo quote",

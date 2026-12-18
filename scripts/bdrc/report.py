@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -31,6 +32,27 @@ RULE_ACTIONS = {
     "R-016": "add_thermal_vias",
     "R-017": "clear_keepout_objects",
     "R-018": "route_or_repour_copper",
+}
+
+RULE_REASON_CODES = {
+    "R-001": "supply_no_decoupling_cap",
+    "R-002": "floating_control_pin",
+    "R-003": "connector_direct_to_ic",
+    "R-004": "pullup_branch_or_range",
+    "R-005": "abs_max_voltage",
+    "R-006": "relative_supply_offset",
+    "R-007": "backfeed_injection",
+    "R-008": "backfeed_path",
+    "R-009": "power_sequence_delay",
+    "R-010": "enable_interlock",
+    "R-011": "rc_reset_release",
+    "R-012": "tvs_matching",
+    "R-013": "fuse_path_or_rating",
+    "R-014": "power_budget",
+    "R-015": "decap_distance",
+    "R-016": "thermal_via_count",
+    "R-017": "keepout_clearance",
+    "R-018": "copper_open",
 }
 
 VERDICT_TEXT = {
@@ -71,6 +93,71 @@ def _datasheet_meta(datasheet):
     }
 
 
+def _stable_tokens(hit):
+    """Extract path-independent structural identity tokens from evidence."""
+    tokens = set()
+    for ref in hit.get("evidence") or []:
+        locator = str(ref.get("locator") or "")
+        for match in re.findall(r"位号\s+([^\s/]+)", locator):
+            tokens.add("D:" + match)
+        for match in re.findall(r"焊盘\s+([^\s/，,）)]+)", locator):
+            tokens.add("P:" + match)
+        for match in re.findall(r"网络\s+([^\s/，,；;）)]+)", locator):
+            tokens.add("N:" + match)
+        for match in re.findall(r"DS-[A-Za-z0-9-]+", locator):
+            tokens.add("F:" + match)
+        if any(ch in locator for ch in ("[", "/", "params")):
+            normalized = re.sub(r"\[\d+\]", "[]", locator)
+            normalized = re.sub(r"\s+", " ", normalized).strip()
+            tokens.add("L:" + normalized[:140])
+    if not tokens:
+        locators = sorted(
+            re.sub(r"\[\d+\]", "[]", str(ref.get("locator") or ""))
+            for ref in hit.get("evidence") or []
+        )
+        tokens = {"L:" + x[:140] for x in locators}
+    return sorted(tokens)
+
+
+def _reason_slug(about, missing):
+    text = str(missing or "")
+    if "不满足保证条件" in text or "典型值" in text:
+        return "non_guaranteed_fact"
+    if "冲突" in text:
+        return "conflict"
+    if "缺少" in text and ("手册事实" in text or "事实" in text):
+        return "missing_fact"
+    if "未声明" in text or "缺少" in text:
+        return "missing_input"
+    if "不一致" in text or "不在" in text or "找不到" in text:
+        return "reference_mismatch"
+    if "未验证" in text or "无法离线" in text or "层跨度" in text:
+        return "unverified_condition"
+    return "unknown"
+
+
+def _extract_field(text):
+    text = str(text or "")
+    for match in re.findall(r"`([^`]+)`", text):
+        return match[:80]
+    for pattern in (r"[a-z_]+\.[a-z_]+(?:\.[a-z_]+)?", r"params\.[a-z_]+(?:\[\d+\])?"):
+        found = re.search(pattern, text)
+        if found:
+            return found.group(0)[:80]
+    return ""
+
+
+def _extract_target(text, about):
+    text = str(text or "")
+    match = re.search(r"\b([A-Z]{1,4}\d+)\.([A-Za-z0-9_#]+)", text)
+    if match:
+        return f"{match.group(1)}.{match.group(2)}"
+    match = re.search(r"\b([A-Z]{1,4}\d+)\b", text)
+    if match:
+        return match.group(1)
+    return str(about)
+
+
 def build_report(
     facts, runs, hits, loose_unknowns, input_path, command, generated_at=None, drc=None
 ) -> dict:
@@ -98,11 +185,15 @@ def build_report(
         if key not in unknown_index:
             uid = f"U-{len(unknown_list) + 1:03d}"
             unknown_index[key] = uid
+            missing = entry["missing"]
             unknown_list.append(
                 {
                     "id": uid,
                     "about": about,
-                    "missing": entry["missing"],
+                    "target": _extract_target(missing, about),
+                    "field": _extract_field(missing) or entry.get("field") or "unknown",
+                    "reason_code": f"{str(about).lower()}.{_reason_slug(about, missing)}",
+                    "missing": missing,
                     "how_to_get": entry["how_to_get"],
                 }
             )
@@ -132,22 +223,23 @@ def build_report(
 
     findings = []
     for number, hit in enumerate(ordered, 1):
+        tokens = _stable_tokens(hit)
+        target_key = "|".join(tokens)[:240]
         canonical = json.dumps(
-            {
-                "rule": hit["rule"],
-                "locators": sorted(
-                    f"{str(ref.get('source', '')).split(':', 1)[0]}|{ref.get('locator', '')}"
-                    for ref in hit["evidence"]
-                ),
-            },
+            {"rule": hit["rule"], "tokens": tokens},
             ensure_ascii=False,
             sort_keys=True,
         )
         fingerprint = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+        base_reason = RULE_REASON_CODES.get(hit["rule"], hit["rule"].lower())
         findings.append(
             {
                 "id": f"F-{number:03d}",
                 "fingerprint": fingerprint,
+                "target_key": target_key,
+                "reason_code": (
+                    f"{base_reason}.{'violation' if hit['channel'] == 'deterministic' else 'inferred'}"
+                ),
                 "rule": hit["rule"],
                 "class": hit["cls"],
                 "severity": hit["severity"],
@@ -205,12 +297,45 @@ def build_report(
     missing_inputs = [
         {
             "rule": r["rule"],
+            "target": "project",
+            "field": RULE_NEEDS[r["rule"]][0],
+            "reason_code": f"{r['rule'].lower()}.not_configured",
             "need": RULE_NEEDS[r["rule"]][0],
             "how_to_get": RULE_NEEDS[r["rule"]][1],
         }
         for r in rule_runs
         if r["status"] == "not_configured" and r["rule"] in RULE_NEEDS
     ]
+    next_questions = []
+    seen_questions = set()
+    for item in missing_inputs:
+        key = ("missing_input", item["rule"], item["need"])
+        if key in seen_questions:
+            continue
+        seen_questions.add(key)
+        next_questions.append({
+            "id": f"Q-{len(next_questions) + 1:03d}",
+            "rule": item["rule"],
+            "target": item["target"],
+            "field": item["field"],
+            "reason_code": item["reason_code"],
+            "question": f"请提供 {item['need']}：{item['how_to_get']}",
+            "how_to_get": item["how_to_get"],
+        })
+    for item in unknown_list:
+        key = ("unknown", item["about"], item["target"], item["field"], item["missing"])
+        if key in seen_questions:
+            continue
+        seen_questions.add(key)
+        next_questions.append({
+            "id": f"Q-{len(next_questions) + 1:03d}",
+            "rule": item["about"],
+            "target": item["target"],
+            "field": item["field"],
+            "reason_code": item["reason_code"],
+            "question": f"{item['missing']}（获取方式：{item['how_to_get']}）",
+            "how_to_get": item["how_to_get"],
+        })
 
     drc_info = None
     if drc is not None:
@@ -231,7 +356,7 @@ def build_report(
     verdict = "review_required" if actionable else "no_finding_within_scope"
 
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "meta": {
             "skill": "beyond-drc",
             "skill_version": __version__,
@@ -268,6 +393,7 @@ def build_report(
         },
         "rule_runs": rule_runs,
         "missing_inputs": missing_inputs,
+        "next_questions": next_questions,
         "findings": findings,
         "unknowns": unknown_list,
         "evidence": evidence_list,
@@ -399,6 +525,15 @@ def render_markdown(report: dict, facts: dict) -> str:
             f"| {unknown['id']} | {unknown['about']} | {unknown['missing']} | {unknown['how_to_get']} |"
         )
     lines.append("")
+    if report.get("next_questions"):
+        lines.append("## 下一步问题（next_questions）")
+        lines.append("")
+        for question in report["next_questions"]:
+            lines.append(
+                f"- {question['id']} · {question['rule']} · {question['target']} · "
+                f"`{question['reason_code']}`：{question['question']}"
+            )
+        lines.append("")
 
     lines.append("## 验证清单")
     lines.append("")

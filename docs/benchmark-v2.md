@@ -51,3 +51,11 @@ python tools/benchmark_v2.py --out out/benchmark_v2.json
 - 新增 `tools/benchmark_project.py` 与 `benchmark/project_manifest_v1.json`：在公开 fixture 上通过完整 CLI 运行 13 个预登记案例（5 违规 / 4 反例 / 4 缺事实），覆盖上拉、时序、去耦距离、禁布区与铜层开路；执行前后校验工程全部文件 SHA256 不变，清单含独立手算表，结果写 `out/benchmark_project/results.json`。
 - `tools/benchmark_v2.py` 维持 30 个合成样本；TVS 声明允许值超限按 v0.12 语义改为 P1（选型保证缺口），仍 30/30。
 - 独立几何标定副本 CAL-A/CAL-B 的执行流程与能/不能宣称的边界见 `docs/calibration-plan.md`；本轮尚未执行，R-018 与铜层顺序保持 inferred。
+
+
+## v0.14 评测更新（2026-12-18）
+
+- **严格化评估**：`tools/benchmark_v2.py::evaluate` 现在要求违规 finding 精确匹配预期 severity/channel 且该规则无额外同类 finding；counterexample 必须无 finding 且无动态 unknown（只允许 `residual` 标记的顺序/层跨度残留未知项）；unknown 必须命中预登记文本。`ds()` 合成事实显式 `kind=guaranteed`；`PWR-01` 夹具改为最小合计 160>150 以覆盖确定超载 P0。
+- **新增公开重放**：`benchmark/replay_manifest_v1.json` + `tools/benchmark_replay.py`，16 个最小手写事实案例直接加载 `benchmark/datasheet_facts_*.json`（官方公开 PDF 抽取的事实），覆盖 R-005/006/007/009/012/013/014/015/018 的违规（9）、反例（4）、弃判（3），无需任何私有本地工程，实际 16/16 通过。它是语义重放，不是工程级/独立盲测。
+- **真实手册基准修订**：`benchmark/real_datasheet_manifest.json` 18 例按 v0.14 语义改为 5 违规 / 5 反例 / 8 弃判（ADS1220 钳位模型 assumed → P1 inferred；TPS7A20 recommended → 预算上界 P1 inferred；MF-USMF005-2 PPTC → R-013 弃判），详见 `docs/v014-review.md`。
+- **工程基准修复**：`tools/benchmark_project.py` 修复本地根目录缺失时 `Path("")` 被当作存在目录的 bug；跳过/错误结果带 `kind/reasons`，汇总输出 `registered/executed/passed/failed/skipped`；正例要求匹配集合覆盖该规则全部 finding。

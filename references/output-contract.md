@@ -47,10 +47,10 @@ severity 由规则定义，不由模型调整。
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "meta": {
     "skill": "beyond-drc",
-    "skill_version": "0.13.0",
+    "skill_version": "0.14.0",
     "generated_at": "2026-12-16T16:20:00+08:00",
     "command": "python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --out out/review",
     "input": {"path": "tests/fixtures/AD5941-EIS", "hashes": {"pcb/PCB1.epcb2": "<sha256>"}, "params": {"path": "examples/public-case/intent.json", "sha256": "<sha256>"}, "datasheet": null},
@@ -78,12 +78,17 @@ severity 由规则定义，不由模型调整。
     {"rule": "R-014", "class": "FC-P01", "title": "电源轨负载预算超出降额后输出能力", "findings": 0, "unknowns": 0, "configured": false, "status": "not_configured"}
   ],
   "missing_inputs": [
-    {"rule": "R-014", "need": "params.power_budget + datasheet_facts.json", "how_to_get": "声明逐轨负载预算（complete=true）并补充稳压器输出电流手册事实"}
+    {"rule": "R-014", "target": "project", "field": "params.power_budget + datasheet_facts.json", "reason_code": "r-014.not_configured", "need": "params.power_budget + datasheet_facts.json", "how_to_get": "声明逐轨负载预算（complete=true）并补充稳压器输出电流手册事实"}
+  ],
+  "next_questions": [
+    {"id": "Q-001", "rule": "R-014", "target": "project", "field": "params.power_budget + datasheet_facts.json", "reason_code": "r-014.not_configured", "question": "请提供 params.power_budget + datasheet_facts.json：声明逐轨负载预算（complete=true）并补充稳压器输出电流手册事实", "how_to_get": "..."}
   ],
   "findings": [
     {
       "id": "F-001",
       "fingerprint": "sha256:<16 hex>",
+      "target_key": "D:U2|P:4",
+      "reason_code": "floating_control_pin.inferred",
       "rule": "R-002",
       "class": "FC-P03",
       "severity": "P2",
@@ -97,7 +102,7 @@ severity 由规则定义，不由模型调整。
     }
   ],
   "unknowns": [
-    {"id": "U-003", "about": "R-002", "missing": "...", "how_to_get": "..."}
+    {"id": "U-003", "about": "R-002", "target": "U2", "field": "pin", "reason_code": "r-002.missing_fact", "missing": "...", "how_to_get": "..."}
   ],
   "evidence": [
     {"id": "E-001", "source": "pcb/PCB1.epcb2", "locator": "位号 U2 / 焊盘 4 / 引脚 CT / 网络 (未连接)", "excerpt": "PAD_NET designator=U2 pad=4 pin=CT net="}
@@ -105,20 +110,22 @@ severity 由规则定义，不由模型调整。
 }
 ```
 
-- `schema_version`：报告结构版本（当前 `"1.0"`）。
-- `rule_runs[].configured` 表示该规则所需输入（参数段/工程数据）是否提供；`status` 取值：`not_configured`（未配置，规则不执行、不产生发现/未知项）、`evaluated`（已检查且无发现）、`evaluated_with_unknowns`（有发现，或属于 R-001/012/013/016/017 这类带残留未知项的已检查规则）、`abstained`（有输入但无结论、全部落入未知项）。项目型规则 R-001/002/003/018 恒为 configured。
-- `findings[].fingerprint`：`sha256:<16 hex>`，由 `rule` 与排序后的证据定位（去掉数据源前缀路径）规范化 JSON 计算；不包含文案、严重度、F 编号，便于跨报告跟踪同一结构问题。`findings[].suggestion`：`{action, requires_confirmation:true, note}` 只读修改方向，不生成改板指令。
-- `coverage.rules_executed` 仅统计 `configured` 的规则数（与 `rules_configured` 相同），不得把未配置规则宣称为已检查；`rules_evaluated`、`rules_abstained`、`rules_not_configured` 分别计数。`missing_inputs[]` 列出每个未配置规则需要的输入与获取方式。`rules_with_findings` / `rules_with_unknowns` 分别统计有发现、含未知项的规则数（`rule_runs[].unknowns` 按 `about=规则号` 统计，含该规则 finding 关联的未知项；未知项去重键为 `(about, missing, how_to_get)`）。
+- `schema_version`：报告结构版本（当前 `"1.1"`；v1.0→1.1 增加 `next_questions`、finding `target_key/reason_code`、unknown `target/field/reason_code`，并改变指纹为结构身份）。
+- `rule_runs[].configured` 表示所需输入是否提供；`status`：`not_configured`（未配置，规则不执行、不产生发现/未知项）、`evaluated`（已检查且无发现）、`evaluated_with_unknowns`（有发现，或已检查但仅剩固定/残留未知项：R-001 固定去耦容值范围说明、R-016 过孔层跨度说明、R-012/R-013 几何入口顺序残留说明）、`abstained`（有输入但无任何 finding，且所有未知项均为动态缺失/弃判）。项目型规则 R-001/002/003/018 恒为 configured。
+- `findings[].fingerprint`：`sha256:<16 hex>`，由 `rule` 与 `_stable_tokens`（位号 `D:`、焊盘 `P:`、网络 `N:`、手册事实 `DS-*`、去掉数组下标的参数定位 `L:`）规范化 JSON 计算；不含来源文件路径、数组下标、文案、严重度与 F 编号。`target_key` 是这些结构 token 的拼接；`reason_code` 为 `<规则语义>.<violation|inferred>`（规则语义表在 `report.py::RULE_REASON_CODES`）。`suggestion` 仍为只读方向 `{action, requires_confirmation:true, note}`。
+- `unknowns[]`：除 `id/about/missing/how_to_get` 外有 `target`（尽量提取位号或 about）、`field`（反引号/属性名/参数路径）、`reason_code`（`<rule>.<missing_fact|conflict|reference_mismatch|missing_input|non_guaranteed_fact|unverified_condition|unknown>`）；去重键为 `(about, missing, how_to_get)`。
+- `next_questions[]`：由 `missing_inputs` 与 `unknowns` 合并生成 `Q-xxx`，字段 `{id, rule, target, field, reason_code, question, how_to_get}`；Agent 可直接按问题向用户收集参数/手册事实。
+- `coverage` 与 `missing_inputs`：`rules_executed` 只统计 configured 规则；`missing_inputs[]` 含 `target/field/reason_code/need/how_to_get`。`rules_with_findings` / `rules_with_unknowns` 分别统计有发现、含未知项的规则数。
 - `meta.input.params` / `meta.input.datasheet`：未提供时为 `null`；提供时记录路径、sha256（datasheet 另含 `schema_version` 与事实条数）。
-- DRC 联合门控：`summary.drc.netlist_errors` 统计全部 PCB 违规中的 `Netlist Error` 数；`review --drc` 先执行 DRC，发现 Netlist Error 时所有原 deterministic finding 降级为 `P2 inferred`（claim 加“待验证（DRC 报 Netlist Error…）”）并追加 `about=project` 未知项。`rules.py::run_rules` 对 `not_configured` 规则不再调用，也不产生 R-004 等“未提供参数”未知项（改由 `missing_inputs` 表达）。
-- 手册事实 `kind="typical"` 不得支撑 P0：命中时报告会给出 `P2 inferred` 且在 claim 标注“典型值”。
-- `meta.command` 记录实际复核命令（含 `--params`、`--out`、`--drc`；含空格的路径会加双引号）。
+- DRC 联合门控：`summary.drc.netlist_errors` 统计全部 PCB 违规中的 `Netlist Error` 数；发现 Netlist Error 时除 R-009（仅依赖时序参数）外的原 deterministic finding 降级：P0/P1/P2→`P2 inferred`、INFO 保留 INFO 但 channel→inferred，claim 加“待验证（DRC 报 Netlist Error…）”，并追加 `about=project` 未知项。`not_configured` 规则不执行，也不产生 R-004 等“未提供参数”未知项。
+- 手册事实强度：`kind="guaranteed"` 且无未核验环境条件才可支撑 P0；`typical` 降 `P2 inferred`；`recommended/assumed/unspecified` 或条件无法核验把 P0 降为 `P1 inferred`，并在 claim 标注事实 ID 与阻塞原因。缺失 `kind` 按 `unspecified` 处理。
+- `meta.command` 记录实际复核命令（含 `--params`、`--datasheet`、`--out`、`--drc`、`--drc-all-violations`；含空格路径加双引号）。
 
 ## DRC 字段（可选，`review --drc`）
 
 - `summary.drc`：`{all_green, complete, pcb_passed, pcb_violations, sch_errors, sch_warnings, issues, lceda_pro_version}`；未传 `--drc` 时为 `null`，并输出一条 `U-xxx`「DRC 结果未提供」。
 - `meta.external.lceda_pro`：编辑器版本号（未传 `--drc` 时为 `null`）。
-- `meta.external.drc`：完整明细 `{version, expected:{pcb, sch_pages}, pcb:[{name, uuid, passed, result:{state,totalCount,failedItems,violations[≤20]}, error}], sch:[{schematic, page, counts:{fatalError,error,warn,other}, entries[≤20], error}], summary}`。
+- `meta.external.drc`：完整明细 `{version, expected:{pcb, sch_pages}, pcb:[{name, uuid, passed, result:{state,totalCount,failedItems,netlistErrors,allViolations,violationsComplete,violations[≤20 或 --drc-all-violations 全部]}, error}], sch:[{schematic, page, counts:{fatalError,error,warn,other}, entries[≤20], error}], summary}`；`expected` 的数量取自 `.eprj3` 索引而非编辑器自报。
 - 完整性：`complete=true` 要求预期 PCB 文档数/原理图页数与实际条目一致、每个 PCB `passed===true` 且 `result.totalCount` 为整数、每页原理图 `counts` 的三个整数字段齐全且无 `error`。任何不满足记入 `issues`，`complete=false`、`all_green=false`，并新增一条 `about=project` 的未知项。
 - `all_green` 仅在 `complete=true`、`pcb_passed=true`、`pcb_violations==0`、`sch_errors==0` 时为真；`sch_warnings` 单独计数不阻断。未传 `--drc` 时，末尾“覆盖范围与限制”写明未执行 DRC/ERC；传了 `--drc` 时改为说明已在临时副本执行 DRC/ERC、未做仿真/实测。
 - `report.md` 在覆盖与未知项之后插入「## DRC 状态」；`all_green=false` 时 verdict 强制 `review_required`。
@@ -130,12 +137,13 @@ severity 由规则定义，不由模型调整。
 3. DRC 状态（仅 `--drc`）：来源与版本、`all_green`、`complete`、不完整时的 `issues`、每个 PCB 的 `state`/违规数、每页原理图 error/warn 数
 4. 发现：按 P0 → P1 → P2 → INFO 排序，每条含 claim、证据编号与定位、影响、验证方法、关联未知项
 5. 未知项表：编号、关联对象、缺失信息、获取方式
-6. 验证清单：无 finding 且有未知项时写明“无 finding 待处理项；以下为未知项核实路径”，不写“无待验证项”；仅当 finding 与未知项都为空时才写“无待验证项”
-7. 证据索引：编号、来源、定位、摘录
-8. 覆盖范围与限制：数据来源、是否提供 params/datasheet（路径与 sha256 前缀，按实际输入生成说明）、是否执行了 DRC/ERC/仿真/实测
+6. 下一步问题（`next_questions`）：`Q-xxx · rule · target · reason_code · question`
+7. 验证清单：无 finding 且有未知项时写明“无 finding 待处理项；以下为未知项核实路径”；仅当 finding 与未知项都为空时才写“无待验证项”
+8. 证据索引：编号、来源、定位、摘录
+9. 覆盖范围与限制：数据来源、是否提供 params/datasheet（路径与 sha256 前缀，按实际输入生成说明）、是否执行了 DRC/ERC/仿真/实测
 
 ## 措辞约定
 
 - 结论使用“发现 / 待验证 / 验证方法”三类表述。
-- `inferred` finding 的 claim 保留“待验证”前缀；`INFO` 条目按观察陈述。
+- `inferred` finding 的 claim 保留“待验证”前缀；`INFO` 条目按观察陈述。R-007 钳位模型为 assumed 时只报“模型假设”P1 inferred，不称保证下限；R-014 仅预算上界超额定为 P1 inferred 保证缺口，最小合计超额定才 P0。
 - 不出现超出规则覆盖范围的保证性结论（如“保证安全”“确保可制造”）；R-001/R-002/R-003 的 claim 只陈述由网表/位号前缀得到的事实，不判定器件手册参数、器件类型或保护效果。

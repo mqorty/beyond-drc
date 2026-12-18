@@ -1,0 +1,1094 @@
+{
+  "schema_version": 1,
+  "name": "public_datasheet_replay_v1",
+  "scope_note": "16 个公开最小事实重放案例：直接使用 benchmark/ 中公开的官方手册事实 JSON 与手写最小元件/几何字典，覆盖 R-005/006/007/009/012/013/014/015/018 的违规、反例与弃判；不含任何本地私有工程文件，不冒充工程级复现。",
+  "cases": [
+    {
+      "id": "RPL-ABS-01",
+      "capability": "abs_max",
+      "kind": "violation",
+      "function": "rule_abs_max_voltage",
+      "datasheet": "benchmark/datasheet_facts_ads1220.json",
+      "components": [
+        {
+          "designator": "U1",
+          "device": "ADS1220IPWR",
+          "manufacturer_part": "ADS1220IPWR",
+          "value": null,
+          "pins": [
+            {
+              "pad": "12",
+              "pin": "AVDD",
+              "net": "AVDD",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "AVDD": []
+      },
+      "geometry": {},
+      "params": {
+        "rails": {
+          "AVDD": {
+            "voltage_v": [
+              7.5,
+              8.0
+            ]
+          }
+        }
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-005",
+        "severity": "P0",
+        "channel": "deterministic"
+      }
+    },
+    {
+      "id": "RPL-ABS-02",
+      "capability": "abs_max",
+      "kind": "counterexample",
+      "function": "rule_abs_max_voltage",
+      "datasheet": "benchmark/datasheet_facts_ads1220.json",
+      "components": [
+        {
+          "designator": "U1",
+          "device": "ADS1220IPWR",
+          "manufacturer_part": "ADS1220IPWR",
+          "value": null,
+          "pins": [
+            {
+              "pad": "12",
+              "pin": "AVDD",
+              "net": "AVDD",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "AVDD": []
+      },
+      "geometry": {},
+      "params": {
+        "rails": {
+          "AVDD": {
+            "voltage_v": [
+              4.5,
+              5.5
+            ]
+          }
+        }
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-005"
+      }
+    },
+    {
+      "id": "RPL-ABS-03",
+      "capability": "abs_max",
+      "kind": "unknown",
+      "function": "rule_abs_max_voltage",
+      "datasheet": "benchmark/datasheet_facts_ads1220.json",
+      "components": [
+        {
+          "designator": "U1",
+          "device": "ADS1220IPWR",
+          "manufacturer_part": "ADS1220IPWR",
+          "value": null,
+          "pins": [
+            {
+              "pad": "99",
+              "pin": "NC",
+              "net": "AVDD",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "AVDD": []
+      },
+      "geometry": {},
+      "params": {
+        "rails": {
+          "AVDD": {
+            "voltage_v": [
+              7.5,
+              8.0
+            ]
+          }
+        }
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-005",
+        "unknown_contains": "pin.abs_max_voltage"
+      }
+    },
+    {
+      "id": "RPL-REL-01",
+      "capability": "relative_supply",
+      "kind": "violation",
+      "function": "rule_relative_supply_limit",
+      "datasheet": "benchmark/datasheet_facts_ads1220.json",
+      "components": [
+        {
+          "designator": "U1",
+          "device": "ADS1220IPWR",
+          "manufacturer_part": "ADS1220IPWR",
+          "value": null,
+          "pins": [
+            {
+              "pad": "2",
+              "pin": "CS#",
+              "net": "CS",
+              "type": null,
+              "net_known": true
+            },
+            {
+              "pad": "13",
+              "pin": "DVDD",
+              "net": "DVDD",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "CS": [],
+        "DVDD": []
+      },
+      "geometry": {},
+      "params": {
+        "rails": {
+          "DVDD": {
+            "voltage_v": [
+              3.0,
+              3.3
+            ]
+          }
+        },
+        "signals": {
+          "CS": {
+            "high_v": [
+              3.8,
+              4.0
+            ]
+          }
+        },
+        "roles": {
+          "U1": {
+            "supply_pin": "13"
+          }
+        }
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-006",
+        "severity": "P0",
+        "channel": "deterministic"
+      }
+    },
+    {
+      "id": "RPL-REL-02",
+      "capability": "relative_supply",
+      "kind": "counterexample",
+      "function": "rule_relative_supply_limit",
+      "datasheet": "benchmark/datasheet_facts_ads1220.json",
+      "components": [
+        {
+          "designator": "U1",
+          "device": "ADS1220IPWR",
+          "manufacturer_part": "ADS1220IPWR",
+          "value": null,
+          "pins": [
+            {
+              "pad": "2",
+              "pin": "CS#",
+              "net": "CS",
+              "type": null,
+              "net_known": true
+            },
+            {
+              "pad": "13",
+              "pin": "DVDD",
+              "net": "DVDD",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "CS": [],
+        "DVDD": []
+      },
+      "geometry": {},
+      "params": {
+        "rails": {
+          "DVDD": {
+            "voltage_v": [
+              3.0,
+              3.3
+            ]
+          }
+        },
+        "signals": {
+          "CS": {
+            "high_v": [
+              2.7,
+              3.1
+            ]
+          }
+        },
+        "roles": {
+          "U1": {
+            "supply_pin": "13"
+          }
+        }
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-006"
+      }
+    },
+    {
+      "id": "RPL-INJ-01",
+      "capability": "backfeed_injection",
+      "kind": "violation",
+      "function": "rule_backfeed_injection",
+      "datasheet": "benchmark/datasheet_facts_ads1220.json",
+      "components": [
+        {
+          "designator": "U1",
+          "device": "ADS1220IPWR",
+          "manufacturer_part": "ADS1220IPWR",
+          "value": null,
+          "pins": [
+            {
+              "pad": "11",
+              "pin": "AIN0/REFP1",
+              "net": "AIN0",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "AIN0": []
+      },
+      "geometry": {},
+      "params": {
+        "injection_checks": [
+          {
+            "net": "AIN0",
+            "victim": "U1.11",
+            "off_voltage_v": [
+              0.0,
+              0.2
+            ],
+            "driver_voltage_v": [
+              5.0,
+              5.2
+            ],
+            "total_resistance_ohm": 100
+          }
+        ]
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-007",
+        "severity": "P1",
+        "channel": "inferred",
+        "claim_contains": "模型假设"
+      }
+    },
+    {
+      "id": "RPL-INJ-02",
+      "capability": "backfeed_injection",
+      "kind": "counterexample",
+      "function": "rule_backfeed_injection",
+      "datasheet": "benchmark/datasheet_facts_ads1220.json",
+      "components": [
+        {
+          "designator": "U1",
+          "device": "ADS1220IPWR",
+          "manufacturer_part": "ADS1220IPWR",
+          "value": null,
+          "pins": [
+            {
+              "pad": "11",
+              "pin": "AIN0/REFP1",
+              "net": "AIN0",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "AIN0": []
+      },
+      "geometry": {},
+      "params": {
+        "injection_checks": [
+          {
+            "net": "AIN0",
+            "victim": "U1.11",
+            "off_voltage_v": [
+              0.0,
+              0.2
+            ],
+            "driver_voltage_v": [
+              1.0,
+              1.2
+            ],
+            "total_resistance_ohm": 1000
+          }
+        ]
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-007"
+      }
+    },
+    {
+      "id": "RPL-PWR-01",
+      "capability": "power_budget",
+      "kind": "violation",
+      "function": "rule_power_budget",
+      "datasheet": "benchmark/datasheet_facts_ads1220.json",
+      "components": [
+        {
+          "designator": "U1",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "VDD",
+              "net": "3V3",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "U3",
+          "device": "TPS7A2033PDBVR",
+          "manufacturer_part": "TPS7A2033PDBVR",
+          "value": null,
+          "pins": [
+            {
+              "pad": "5",
+              "pin": "OUT",
+              "net": "3V3",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "3V3": []
+      },
+      "geometry": {},
+      "params": {
+        "power_budget": {
+          "3V3": {
+            "source": "U3",
+            "source_pin": "5",
+            "loads_ma": {
+              "U1": [
+                250,
+                350
+              ]
+            },
+            "reserve_ratio": 0.2,
+            "complete": true
+          }
+        }
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-014",
+        "severity": "P1",
+        "channel": "inferred",
+        "claim_contains": "不等同于确定超载"
+      }
+    },
+    {
+      "id": "RPL-PWR-02",
+      "capability": "power_budget",
+      "kind": "violation",
+      "function": "rule_power_budget",
+      "datasheet": "benchmark/datasheet_facts_ads1220.json",
+      "components": [
+        {
+          "designator": "U1",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "VDD",
+              "net": "3V3",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "U3",
+          "device": "TPS7A2033PDBVR",
+          "manufacturer_part": "TPS7A2033PDBVR",
+          "value": null,
+          "pins": [
+            {
+              "pad": "5",
+              "pin": "OUT",
+              "net": "3V3",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "3V3": []
+      },
+      "geometry": {},
+      "params": {
+        "power_budget": {
+          "3V3": {
+            "source": "U3",
+            "source_pin": "5",
+            "loads_ma": {
+              "U1": [
+                310,
+                350
+              ]
+            },
+            "reserve_ratio": 0.2,
+            "complete": true
+          }
+        }
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-014",
+        "severity": "P1",
+        "channel": "inferred",
+        "claim_contains": "kind=recommended"
+      }
+    },
+    {
+      "id": "RPL-PWR-03",
+      "capability": "power_budget",
+      "kind": "counterexample",
+      "function": "rule_power_budget",
+      "datasheet": "benchmark/datasheet_facts_ads1220.json",
+      "components": [
+        {
+          "designator": "U1",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "VDD",
+              "net": "3V3",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "U3",
+          "device": "TPS7A2033PDBVR",
+          "manufacturer_part": "TPS7A2033PDBVR",
+          "value": null,
+          "pins": [
+            {
+              "pad": "5",
+              "pin": "OUT",
+              "net": "3V3",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "3V3": []
+      },
+      "geometry": {},
+      "params": {
+        "power_budget": {
+          "3V3": {
+            "source": "U3",
+            "source_pin": "5",
+            "loads_ma": {
+              "U1": [
+                50,
+                120
+              ]
+            },
+            "reserve_ratio": 0.2,
+            "complete": true
+          }
+        }
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-014"
+      }
+    },
+    {
+      "id": "RPL-PTC-01",
+      "capability": "protection_fuse",
+      "kind": "unknown",
+      "function": "rule_fuse_protection",
+      "datasheet": "benchmark/datasheet_facts_stm32rct6.json",
+      "components": [
+        {
+          "designator": "J1",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "1",
+              "net": "VIN",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "F1",
+          "device": "MF-USMF005-2",
+          "manufacturer_part": "MF-USMF005-2",
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "1",
+              "net": "VIN",
+              "type": null,
+              "net_known": true
+            },
+            {
+              "pad": "2",
+              "pin": "2",
+              "net": "VOUT",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "U2",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "1",
+              "net": "VOUT",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "VIN": [],
+        "VOUT": []
+      },
+      "geometry": {},
+      "params": {
+        "fuses": [
+          {
+            "device": "F1",
+            "input": "J1.1",
+            "output": "U2.1",
+            "circuit_voltage_v": [
+              4.75,
+              5.25
+            ],
+            "short_circuit_current_a": 5
+          }
+        ]
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-013",
+        "unknown_contains": "PPTC"
+      }
+    },
+    {
+      "id": "RPL-TVS-01",
+      "capability": "protection_tvs",
+      "kind": "violation",
+      "function": "rule_tvs_protection",
+      "datasheet": "benchmark/datasheet_facts_stm32rct6.json",
+      "components": [
+        {
+          "designator": "J1",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "1",
+              "net": "VBUS",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "U2",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "VBUS",
+              "net": "VBUS",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "D1",
+          "device": "SMAJ5.0CA",
+          "manufacturer_part": "SMAJ5.0CA",
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "1",
+              "net": "VBUS",
+              "type": null,
+              "net_known": true
+            },
+            {
+              "pad": "2",
+              "pin": "2",
+              "net": "GND",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "VBUS": [],
+        "GND": []
+      },
+      "geometry": {},
+      "params": {
+        "rails": {
+          "VBUS": {
+            "voltage_v": [
+              4.5,
+              4.9
+            ]
+          }
+        },
+        "protection": [
+          {
+            "net": "VBUS",
+            "entry": "J1.1",
+            "victim": "U2.1",
+            "device": "D1",
+            "pulse": "10/1000us",
+            "peak_a": 43.5,
+            "allow_transient_v": 7.0
+          }
+        ]
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-012",
+        "severity": "P1",
+        "channel": "deterministic"
+      }
+    },
+    {
+      "id": "RPL-TVS-02",
+      "capability": "protection_tvs",
+      "kind": "unknown",
+      "function": "rule_tvs_protection",
+      "datasheet": "benchmark/datasheet_facts_stm32rct6.json",
+      "components": [
+        {
+          "designator": "J1",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "1",
+              "net": "VBUS",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "U2",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "VBUS",
+              "net": "VBUS",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "D1",
+          "device": "SMAJ5.0CA",
+          "manufacturer_part": "SMAJ5.0CA",
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "1",
+              "net": "VBUS",
+              "type": null,
+              "net_known": true
+            },
+            {
+              "pad": "2",
+              "pin": "2",
+              "net": "GND",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "VBUS": [],
+        "GND": []
+      },
+      "geometry": {},
+      "params": {
+        "rails": {
+          "VBUS": {
+            "voltage_v": [
+              4.5,
+              4.9
+            ]
+          }
+        },
+        "protection": [
+          {
+            "net": "VBUS",
+            "entry": "J1.1",
+            "victim": "U2.1",
+            "device": "D1",
+            "pulse": "8/20us",
+            "peak_a": 100,
+            "allow_transient_v": 15.0
+          }
+        ]
+      },
+      "expected": {
+        "finding": false,
+        "rule": "R-012",
+        "unknown_contains": "未覆盖声明峰值"
+      }
+    },
+    {
+      "id": "RPL-SEQ-01",
+      "capability": "timing",
+      "kind": "violation",
+      "function": "rule_power_sequence",
+      "datasheet": null,
+      "components": [],
+      "nets": {},
+      "geometry": {},
+      "params": {
+        "timing": {
+          "3V3": [
+            1,
+            2
+          ],
+          "1V8": [
+            4,
+            6
+          ]
+        },
+        "sequence_requirements": [
+          {
+            "first": "3V3",
+            "second": "1V8",
+            "min_delay_ms": 6
+          }
+        ]
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-009",
+        "severity": "P1",
+        "channel": "deterministic"
+      }
+    },
+    {
+      "id": "RPL-GEO-01",
+      "capability": "geometry_decap",
+      "kind": "violation",
+      "function": "rule_decap_distance",
+      "datasheet": null,
+      "components": [
+        {
+          "designator": "C1",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "1",
+              "net": "GND",
+              "type": null,
+              "net_known": true
+            },
+            {
+              "pad": "2",
+              "pin": "2",
+              "net": "3V3",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "U2",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "8",
+              "pin": "VDD",
+              "net": "3V3",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "GND": [],
+        "3V3": []
+      },
+      "geometry": {
+        "pads": {
+          "C1": {
+            "2": {
+              "x_mm": 10,
+              "y_mm": 10,
+              "net": "3V3",
+              "width_mm": 1.0,
+              "height_mm": 1.0,
+              "nominal_width_mm": 1.0,
+              "nominal_height_mm": 1.0,
+              "shape": "RECT",
+              "rotation_deg": 0.0,
+              "layer": 1,
+              "layers": [
+                1
+              ],
+              "through": false,
+              "hole": false,
+              "plated": true
+            }
+          },
+          "U2": {
+            "8": {
+              "x_mm": 14,
+              "y_mm": 10,
+              "net": "3V3",
+              "width_mm": 1.0,
+              "height_mm": 1.0,
+              "nominal_width_mm": 1.0,
+              "nominal_height_mm": 1.0,
+              "shape": "RECT",
+              "rotation_deg": 0.0,
+              "layer": 1,
+              "layers": [
+                1
+              ],
+              "through": false,
+              "hole": false,
+              "plated": true
+            }
+          }
+        },
+        "tracks": [],
+        "vias": [],
+        "pours": []
+      },
+      "params": {
+        "geometry": {
+          "decap_max_mm": 2.0
+        },
+        "roles": {
+          "C1": {
+            "role": "decoupling",
+            "target": "U2.8"
+          }
+        }
+      },
+      "expected": {
+        "finding": true,
+        "rule": "R-015",
+        "severity": "P1",
+        "channel": "deterministic"
+      }
+    },
+    {
+      "id": "RPL-CU-01",
+      "capability": "copper_open",
+      "kind": "violation",
+      "function": "rule_copper_open",
+      "datasheet": null,
+      "components": [
+        {
+          "designator": "A",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "1",
+              "net": "N",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        },
+        {
+          "designator": "B",
+          "device": "PART",
+          "manufacturer_part": null,
+          "value": null,
+          "pins": [
+            {
+              "pad": "1",
+              "pin": "1",
+              "net": "N",
+              "type": null,
+              "net_known": true
+            }
+          ]
+        }
+      ],
+      "nets": {
+        "N": [
+          {
+            "designator": "A",
+            "pad": "1"
+          },
+          {
+            "designator": "B",
+            "pad": "1"
+          }
+        ]
+      },
+      "geometry": {
+        "pads": {
+          "A": {
+            "1": {
+              "x_mm": 0,
+              "y_mm": 0,
+              "net": "N",
+              "width_mm": 1.0,
+              "height_mm": 1.0,
+              "nominal_width_mm": 1.0,
+              "nominal_height_mm": 1.0,
+              "shape": "RECT",
+              "rotation_deg": 0.0,
+              "layer": 1,
+              "layers": [
+                1
+              ],
+              "through": false,
+              "hole": false,
+              "plated": true
+            }
+          },
+          "B": {
+            "1": {
+              "x_mm": 5,
+              "y_mm": 0,
+              "net": "N",
+              "width_mm": 1.0,
+              "height_mm": 1.0,
+              "nominal_width_mm": 1.0,
+              "nominal_height_mm": 1.0,
+              "shape": "RECT",
+              "rotation_deg": 0.0,
+              "layer": 1,
+              "layers": [
+                1
+              ],
+              "through": false,
+              "hole": false,
+              "plated": true
+            }
+          }
+        },
+        "tracks": [
+          {
+            "net": "N",
+            "layer": 1,
+            "x1_mm": 0,
+            "y1_mm": 0,
+            "x2_mm": 3,
+            "y2_mm": 0,
+            "width_mm": 0.2
+          }
+        ],
+        "vias": [],
+        "pours": []
+      },
+      "params": {},
+      "expected": {
+        "finding": true,
+        "rule": "R-018",
+        "severity": "P1",
+        "channel": "deterministic"
+      }
+    }
+  ]
+}

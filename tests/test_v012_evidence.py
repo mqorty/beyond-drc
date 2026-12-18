@@ -42,7 +42,7 @@ def comp(designator, pins, mpn=None, value=None):
     }
 
 
-def make_ds(entries, kind=None):
+def make_ds(entries, kind="guaranteed"):
     facts = []
     for index, entry in enumerate(entries, 1):
         mpn, pin, prop, value, unit = entry[:5]
@@ -295,7 +295,7 @@ class ReportAndDrcGateV012Tests(unittest.TestCase):
         r1 = build_report(self._facts(), runs, [dict(hit)], [], "p", "c", generated_at="2026-12-17T00:00:00+08:00")
         hit2 = dict(hit, claim="claim rewritten")
         r2 = build_report(self._facts(), runs, [hit2], [], "p", "c", generated_at="2026-12-17T00:00:00+08:00")
-        self.assertEqual(r1["schema_version"], "1.0")
+        self.assertEqual(r1["schema_version"], "1.1")
         self.assertEqual(r1["findings"][0]["fingerprint"], r2["findings"][0]["fingerprint"])
         self.assertEqual(r1["findings"][0]["suggestion"]["action"], "adjust_pullup_branch")
         self.assertTrue(r1["findings"][0]["suggestion"]["requires_confirmation"])
@@ -333,7 +333,10 @@ class ToolingV012Tests(unittest.TestCase):
         from bdrc.eprj3 import build_facts
         f = build_facts(ROOT / "tests" / "fixtures" / "AD5941-EIS")
         params, datasheet = mod.build_templates(f)
-        validate_params(params)
+        with self.assertRaises(ValueError):
+            validate_params(params)  # template status must be rejected as unconfirmed
+        confirmed = {k: v for k, v in params.items() if k != "_status"}
+        validate_params(confirmed)
         self.assertEqual(params["pullups"], [])
         self.assertEqual(params["rails"], {})
         self.assertTrue(params["_candidates"]["supply_nets"])
@@ -369,7 +372,7 @@ class RealDatasheetBenchmarkTests(unittest.TestCase):
                 self.assertEqual(len(fact["source"]["sha256"]), 64)
                 self.assertTrue(fact["source"].get("url", "").startswith("https://"))
                 self.assertTrue(fact["source"]["quote"])
-            self.assertEqual(ds["schema_version"], 2)
+            self.assertEqual(ds["schema_version"], 3)
 
     def test_real_datasheet_manifest_valid(self):
         manifest = json.loads((ROOT / "benchmark" / "real_datasheet_manifest.json").read_text(encoding="utf-8"))

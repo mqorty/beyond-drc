@@ -1,6 +1,6 @@
 {
-  "schema_version": 2,
-  "_note": "Real datasheet facts for SMAJ5.0CA (Bourns SMAJ series) and MF-USMF005-2 (Bourns MF-USMF series), downloaded 2026-12-17.",
+  "schema_version": 3,
+  "_note": "Real datasheet facts for SMAJ5.0CA (TVS) and MF-USMF005-2 (resettable PPTC), from Bourns official PDFs downloaded 2026-12-17. PPTC Imax is recorded as ptc.max_fault_current, not fuse.breaking_capacity; R-013 one-shot fuse breaking-capacity semantics do not apply to PPTC.",
   "facts": [
     {
       "id": "DS-STM-001",
@@ -16,7 +16,8 @@
         "page": 2,
         "quote": "SMAJ5.0A HE SMAJ5.0CA TE 6.40 7.00 10 5.0 800 9.2 43.5 12.0 217.5",
         "url": "https://www.bourns.com/docs/Product-Datasheets/SMAJ.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-STM-002",
@@ -36,7 +37,8 @@
       "condition": {
         "pulse": "10/1000us",
         "current_a": 43.5
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-STM-003",
@@ -56,13 +58,14 @@
       "condition": {
         "pulse": "8/20us",
         "current_a": 217.5
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-STM-004",
       "mpn": "MF-USMF005-2",
       "pin": null,
-      "property": "fuse.rated_voltage",
+      "property": "ptc.rated_voltage",
       "value": 30,
       "unit": "V",
       "source": {
@@ -75,13 +78,14 @@
       },
       "condition": {
         "parameter": "Vmax"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-STM-005",
       "mpn": "MF-USMF005-2",
       "pin": null,
-      "property": "fuse.breaking_capacity",
+      "property": "ptc.max_fault_current",
       "value": 10,
       "unit": "A",
       "source": {
@@ -94,7 +98,8 @@
       },
       "condition": {
         "parameter": "Imax"
-      }
+      },
+      "kind": "guaranteed"
     }
   ]
 }

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "real_datasheet_benchmark_v1",
   "project": "tests/fixtures/AD5941-EIS",
-  "scope_note": "真实官方手册事实驱动的规则基准：public fixture 使用 AD5941/TPS3808 官方手册；本地 ADS1220 与 stm32f103rct6 工程使用 ADS1220/TPS7A20、SMAJ5.0CA/MF-USMF005-2 官方手册（本地工程不随仓库分发，缺失时跳过并计入 skipped）。数值均取手册最大/限制额定；典型值标注 typical；所有案例均为参数场景，不宣称实板实测。",
+  "scope_note": "真实官方手册事实驱动的参数场景基准（2026-12-18 v0.14 修订）：public fixture 使用 AD5941/TPS3808/TPS22918 官方手册；本地 ADS1220 与派生 stm32f103rct6 工程使用 ADS1220/TPS7A20、SMAJ5.0CA/MF-USMF005-2 官方手册（本地工程不随仓库分发，缺失时跳过并计入 skipped）。预期为 5 违规 / 5 反例 / 8 弃判：ADS1220 钳位模型为 assumed（R-007 P1 inferred）、TPS7A20 300mA 为 recommended（R-014 预算上界 P1 inferred）、MF-USMF005-2 为 PPTC（R-013 弃判）。不宣称实板实测。",
   "cases": [
     {
       "id": "RD-ABS-01",
@@ -201,8 +201,9 @@
       "expected": {
         "finding": true,
         "rule": "R-007",
-        "severity": "P0",
-        "channel": "deterministic"
+        "severity": "P1",
+        "channel": "inferred",
+        "claim_contains": "模型假设"
       }
     },
     {
@@ -287,8 +288,9 @@
       "expected": {
         "finding": true,
         "rule": "R-014",
-        "severity": "P0",
-        "channel": "deterministic"
+        "severity": "P1",
+        "channel": "inferred",
+        "claim_contains": "不等同于确定超载"
       }
     },
     {
@@ -451,7 +453,7 @@
     {
       "id": "RD-FUSE-01",
       "capability": "protection_fuse",
-      "kind": "violation",
+      "kind": "unknown",
       "project": "out/benchmark_projects/stm32_protection",
       "datasheet": "benchmark/datasheet_facts_stm32rct6.json",
       "params": {
@@ -472,17 +474,16 @@
         ]
       },
       "expected": {
-        "finding": true,
+        "finding": false,
         "rule": "R-013",
-        "severity": "P0",
-        "channel": "deterministic"
+        "unknown_contains": "PPTC"
       },
       "_project_note": "本地派生副本：由 tools/prepare_bench_project.py 将 stm32f103rct6 保护链焊盘用走线连接后生成（仅本地存在，缺失时跳过）。"
     },
     {
       "id": "RD-FUSE-02",
       "capability": "protection_fuse",
-      "kind": "counterexample",
+      "kind": "unknown",
       "project": "out/benchmark_projects/stm32_protection",
       "datasheet": "benchmark/datasheet_facts_stm32rct6.json",
       "params": {
@@ -504,7 +505,8 @@
       },
       "expected": {
         "finding": false,
-        "rule": "R-013"
+        "rule": "R-013",
+        "unknown_contains": "PPTC"
       },
       "_project_note": "本地派生副本：由 tools/prepare_bench_project.py 将 stm32f103rct6 保护链焊盘用走线连接后生成（仅本地存在，缺失时跳过）。"
     },
@@ -530,9 +532,10 @@
       "expected": {
         "finding": false,
         "rule": "R-013",
-        "unknown_contains": "short_circuit_current_a"
+        "unknown_contains": "PPTC"
       },
       "_project_note": "本地派生副本：由 tools/prepare_bench_project.py 将 stm32f103rct6 保护链焊盘用走线连接后生成（仅本地存在，缺失时跳过）。"
     }
-  ]
+  ],
+  "_revision_note": "2026-12-18 revised after soundness audit: ADS1220 clamp model is assumed (R-007 -> P1 inferred); TPS7A20 300mA is recommended (R-014 budget upper bound -> P1 inferred, not P0); MF-USMF005-2 is PPTC (R-013 abstains, all 3 fuse cases unknown). Original v0.13 manifest kept in git history."
 }

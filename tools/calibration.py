@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from bdrc.cli_drc import _parse_json_output, find_cli, run_drc  # noqa: E402
 from bdrc.eprj3 import build_facts  # noqa: E402
+from bdrc.io_guard import ensure_output_safe  # noqa: E402
 from bdrc.rules import rule_copper_open, rule_keepout_clearance  # noqa: E402
 
 FIXTURE = ROOT / "tests" / "fixtures" / "AD5941-EIS"
@@ -39,6 +40,27 @@ MIL_TO_MM = 0.0254
 TARGET_NET = "HOST_MISO"
 TARGET_LAYER = 1
 HAND_DECAP_MM = 1.651
+EXPECTED_GND_PADS = 33
+EXPECTED_GND_GROUPS = 1
+EXPECTED_GND_UNKNOWN = 0
+EXPECTED_PARSED_FILLS = 54
+
+
+def _violation_signatures(drc):
+    """Full DRC violation multiset (not just total count) for diffing."""
+    sigs = []
+    for item in drc.get("pcb") or []:
+        res = item.get("result") or {}
+        for v in res.get("violations") or []:
+            sigs.append((
+                str(v.get("errorType") or ""),
+                str(v.get("ruleName") or ""),
+                str(v.get("obj1Type") or ""),
+                str(v.get("obj1") or ""),
+                str(v.get("obj2Type") or ""),
+                str(v.get("obj2") or ""),
+            ))
+    return sorted(sigs)
 
 _READ_JS = r"""
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -135,6 +157,14 @@ def invoke(project: Path, js_text: str) -> dict:
 
 def copy_fixture(dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
+    fixture_files = {
+        p.relative_to(FIXTURE).as_posix() for p in FIXTURE.rglob("*") if p.is_file()
+    }
+    if dest.exists():
+        # remove stale files from earlier calibration runs (only inside out/calibration)
+        for path in sorted(dest.rglob("*")):
+            if path.is_file() and path.relative_to(dest).as_posix() not in fixture_files:
+                path.unlink()
     # copy over without deleting the directory (filesystem-safe in sandboxes)
     shutil.copytree(FIXTURE, dest, dirs_exist_ok=True)
     return dest
@@ -251,9 +281,10 @@ def run_cal_b(out_dir: Path) -> dict:
     if not target:
         return {"ok": False, "error": "target line not found"}
     line = target[0]
-    baseline = run_drc(project)
+    baseline = run_drc(project, all_violations=True)
     baseline_total = baseline["summary"]["pcb_violations"]
     baseline_complete = baseline["summary"]["complete"]
+    baseline_sigs = _violation_signatures(baseline)
     ops = {"net": TARGET_NET, "layer": TARGET_LAYER, "ids": [line["id"]]}
     deleted = invoke(project, _DELETE_JS.replace("__OPS__", json.dumps(ops)))
     readback = invoke(project, _READ_JS)
@@ -264,8 +295,10 @@ def run_cal_b(out_dir: Path) -> dict:
     facts_open = build_facts(project)
     hits_open, _ = rule_copper_open(facts_open)
     target_claim = next((h["claim"] for h in hits_open if TARGET_NET in h["claim"]), None)
-    drc_open = run_drc(project)
+    drc_open = run_drc(project, all_violations=True)
     open_total = drc_open["summary"]["pcb_violations"]
+    open_sigs = _violation_signatures(drc_open)
+    new_signatures = [sig for sig in open_sigs if sig not in baseline_sigs]
     checks = [
         {"id": "CAL-B-01", "check": "editor_deleted_line_saved", "pass": deleted.get("deleted") is True and deleted.get("saved") is True,
          "remaining_after": deleted.get("remainingAfter")},
@@ -275,6 +308,8 @@ def run_cal_b(out_dir: Path) -> dict:
          "claim": target_claim},
         {"id": "CAL-B-04", "check": "drc_violations_increase_after_delete", "pass": open_total > baseline_total,
          "baseline_total": baseline_total, "open_total": open_total, "delta": open_total - baseline_total},
+        {"id": "CAL-B-04b", "check": "drc_new_violation_signatures_after_delete",
+         "pass": len(new_signatures) > 0, "new_signature_count": len(new_signatures)},
     ]
     restore_ops = {
         "net": TARGET_NET, "layer": TARGET_LAYER,
@@ -287,18 +322,22 @@ def run_cal_b(out_dir: Path) -> dict:
         if l.get("net") == TARGET_NET and l.get("layer") == TARGET_LAYER
     ]
     facts_restored = build_facts(project)
-    hits_restored, _ = rule_copper_open(facts_restored)
+    hits_restored, unknowns_restored = rule_copper_open(facts_restored)
     still_open = any(TARGET_NET in h["claim"] for h in hits_restored)
-    drc_restored = run_drc(project)
+    still_unknown = any(TARGET_NET in str(u.get("missing", "")) for u in unknowns_restored)
+    drc_restored = run_drc(project, all_violations=True)
     restored_total = drc_restored["summary"]["pcb_violations"]
+    restored_sigs = _violation_signatures(drc_restored)
     checks += [
         {"id": "CAL-B-05", "check": "editor_restored_line_saved", "pass": restored.get("saved") is True and restored.get("remainingAfter") == 2,
          "remaining_after": restored.get("remainingAfter"), "created": restored.get("created")},
         {"id": "CAL-B-06", "check": "readback_confirms_two_lines", "pass": len(remaining_ids2) == 2,
          "remaining_ids": remaining_ids2},
-        {"id": "CAL-B-07", "check": "rule_r018_clears_after_restore", "pass": not still_open},
-        {"id": "CAL-B-08", "check": "drc_violations_return_to_baseline", "pass": restored_total == baseline_total,
-         "restored_total": restored_total, "baseline_total": baseline_total},
+        {"id": "CAL-B-07", "check": "rule_r018_clears_after_restore", "pass": not still_open and not still_unknown},
+        {"id": "CAL-B-08", "check": "drc_violation_signatures_return_to_baseline",
+         "pass": restored_total == baseline_total and restored_sigs == baseline_sigs,
+         "restored_total": restored_total, "baseline_total": baseline_total,
+         "signatures_match": restored_sigs == baseline_sigs},
         {"id": "CAL-B-09", "check": "drc_complete_even_when_violations_exist", "pass": baseline_complete is True and open_total is not None},
     ]
     truth_path_b = out_dir / "CAL-B_truth.csv"
@@ -317,7 +356,8 @@ def run_cal_b(out_dir: Path) -> dict:
         writer.writerow(["r018_open_claim", target_claim or ""])
         writer.writerow(["restored_line_id", (restored.get("created") or {}).get("primitiveId", "")])
     return {
-        "ok": all(c["pass"] for c in checks), "checks": checks,
+        "ok": all(c["pass"] for c in checks) and original_before == project_hashes(FIXTURE),
+        "checks": checks,
         "truth_csv": str(truth_path_b.as_posix()),
         "project_original_unchanged": original_before == project_hashes(FIXTURE),
     }
@@ -354,8 +394,9 @@ def run_cal_c(out_dir: Path) -> dict:
     if not vias:
         return {"ok": False, "error": "RESET# bridge via not found in editor"}
     via = vias[0]
-    baseline = run_drc(project)
+    baseline = run_drc(project, all_violations=True)
     baseline_total = baseline["summary"]["pcb_violations"]
+    baseline_sigs = _violation_signatures(baseline)
     ops = {"net": "RESET#", "ids": [via["id"]]}
     deleted = invoke(project, _DELETE_VIA_JS.replace("__OPS__", json.dumps(ops)))
     readback = invoke(project, _READ_JS)
@@ -363,8 +404,9 @@ def run_cal_c(out_dir: Path) -> dict:
     facts_open = build_facts(project)
     hits_open, _ = rule_copper_open(facts_open)
     target_claim = next((h["claim"] for h in hits_open if "RESET#" in h["claim"]), None)
-    drc_open = run_drc(project)
+    drc_open = run_drc(project, all_violations=True)
     open_total = drc_open["summary"]["pcb_violations"]
+    new_signatures = [sig for sig in _violation_signatures(drc_open) if sig not in baseline_sigs]
     checks = [
         {"id": "CAL-C-01", "check": "editor_deleted_via_saved", "pass": deleted.get("deleted") is True and deleted.get("saved") is True,
          "remaining_after": deleted.get("remainingAfter")},
@@ -374,6 +416,8 @@ def run_cal_c(out_dir: Path) -> dict:
          "pass": target_claim is not None and "2 个连通组" in (target_claim or ""), "claim": target_claim},
         {"id": "CAL-C-04", "check": "drc_violations_increase_after_via_delete", "pass": open_total > baseline_total,
          "baseline_total": baseline_total, "open_total": open_total, "delta": open_total - baseline_total},
+        {"id": "CAL-C-04b", "check": "drc_new_violation_signatures_after_via_delete",
+         "pass": len(new_signatures) > 0, "new_signature_count": len(new_signatures)},
         {"id": "CAL-C-05", "check": "r018_remains_inferred_with_via_present",
          "pass": target_claim is not None and "待验证" in (target_claim or "")},
     ]
@@ -408,11 +452,14 @@ return out;
 
 
 def run_cal_d(out_dir: Path) -> dict:
-    """Rebuild copper pours in editor and confirm parsed islands/pad connectivity are preserved."""
+    """Rebuild copper pours in editor and verify exact expected GND/layout facts."""
     from bdrc.copper import get_copper_graph
+    fixture_before = project_hashes(FIXTURE)
     project = copy_fixture(out_dir / "CAL-D")
     before_facts = build_facts(project)
     before_summary = get_copper_graph(before_facts).net_summary("GND")
+    before_pours = before_facts.get("geometry", {}).get("pours") or []
+    before_fills = sum(len(p.get("fills") or []) for p in before_pours if p.get("fills"))
     result = invoke(project, _REBUILD_POUR_JS)
     after_facts = build_facts(project)
     after_summary = get_copper_graph(after_facts).net_summary("GND")
@@ -421,25 +468,39 @@ def run_cal_d(out_dir: Path) -> dict:
     checks = [
         {"id": "CAL-D-01", "check": "editor_rebuilt_pours_and_saved",
          "pass": result.get("rebuilt") is True and result.get("saved") is True},
-        {"id": "CAL-D-02", "check": "gnd_pad_count_preserved",
-         "pass": before_summary["pad_count"] == after_summary["pad_count"],
-         "before": before_summary["pad_count"], "after": after_summary["pad_count"]},
-        {"id": "CAL-D-03", "check": "gnd_connected_group_count_preserved",
-         "pass": before_summary["connected_groups"] == after_summary["connected_groups"],
-         "before": before_summary["connected_groups"], "after": after_summary["connected_groups"]},
-        {"id": "CAL-D-04", "check": "poured_fills_still_parsed",
-         "pass": parsed_fills > 0, "parsed_fills": parsed_fills,
+        {"id": "CAL-D-02", "check": "gnd_exact_pad_count_preserved",
+         "pass": before_summary["pad_count"] == EXPECTED_GND_PADS == after_summary["pad_count"],
+         "expected": EXPECTED_GND_PADS, "before": before_summary["pad_count"], "after": after_summary["pad_count"]},
+        {"id": "CAL-D-03", "check": "gnd_exact_connected_groups_preserved",
+         "pass": before_summary["connected_groups"] == EXPECTED_GND_GROUPS == after_summary["connected_groups"],
+         "expected": EXPECTED_GND_GROUPS, "before": before_summary["connected_groups"],
+         "after": after_summary["connected_groups"]},
+        {"id": "CAL-D-03b", "check": "gnd_related_unknowns_zero",
+         "pass": len(before_summary["unknown"]) == EXPECTED_GND_UNKNOWN == len(after_summary["unknown"]),
+         "expected": EXPECTED_GND_UNKNOWN, "before": before_summary["unknown"], "after": after_summary["unknown"]},
+        {"id": "CAL-D-04", "check": "poured_fills_exact_after_rebuild",
+         "pass": before_fills == EXPECTED_PARSED_FILLS == parsed_fills,
+         "expected": EXPECTED_PARSED_FILLS, "before": before_fills, "after": parsed_fills,
          "pour_records": len(pours)},
     ]
+    after_original = project_hashes(FIXTURE)
+    checks.append({
+        "id": "CAL-D-05", "check": "original_fixture_unchanged",
+        "pass": fixture_before == after_original,
+    })
     truth_path = out_dir / "CAL-D_truth.csv"
     with truth_path.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["item", "before", "after"])
-        writer.writerow(["gnd_pad_count", before_summary["pad_count"], after_summary["pad_count"]])
-        writer.writerow(["gnd_connected_groups", before_summary["connected_groups"], after_summary["connected_groups"]])
-        writer.writerow(["gnd_unknown", len(before_summary["unknown"]), len(after_summary["unknown"])])
-        writer.writerow(["poured_fills_parsed", "", parsed_fills])
-    return {"ok": all(c["pass"] for c in checks), "checks": checks, "truth_csv": truth_path.as_posix()}
+        writer.writerow(["item", "expected", "before", "after"])
+        writer.writerow(["gnd_pad_count", EXPECTED_GND_PADS, before_summary["pad_count"], after_summary["pad_count"]])
+        writer.writerow(["gnd_connected_groups", EXPECTED_GND_GROUPS, before_summary["connected_groups"], after_summary["connected_groups"]])
+        writer.writerow(["gnd_unknown", EXPECTED_GND_UNKNOWN, len(before_summary["unknown"]), len(after_summary["unknown"])])
+        writer.writerow(["poured_fills_parsed", EXPECTED_PARSED_FILLS, before_fills, parsed_fills])
+    return {
+        "ok": all(c["pass"] for c in checks), "checks": checks,
+        "truth_csv": truth_path.as_posix(),
+        "project_original_unchanged": fixture_before == after_original,
+    }
 
 
 def main(argv=None) -> int:
@@ -449,6 +510,13 @@ def main(argv=None) -> int:
     out_dir = Path(args.out)
     if not out_dir.is_absolute():
         out_dir = ROOT / out_dir
+    try:
+        ensure_output_safe(FIXTURE, out_dir, ("results.json", "CAL-A_truth.csv", "CAL-B_truth.csv",
+                                              "CAL-C_truth.csv", "CAL-D_truth.csv"))
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        return 2
+    fixture_before = project_hashes(FIXTURE)
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
         cal_a = run_cal_a(out_dir)
@@ -460,8 +528,16 @@ def main(argv=None) -> int:
         (out_dir / "results.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(payload, ensure_ascii=False))
         return 2
-    payload = {"ok": bool(cal_a.get("ok") and cal_b.get("ok") and cal_c.get("ok") and cal_d.get("ok")),
-               "CAL-A": cal_a, "CAL-B": cal_b, "CAL-C": cal_c, "CAL-D": cal_d}
+    fixture_after = project_hashes(FIXTURE)
+    payload = {
+        "ok": bool(
+            cal_a.get("ok") and cal_b.get("ok") and cal_c.get("ok") and cal_d.get("ok")
+            and fixture_before == fixture_after
+        ),
+        "fixture_unchanged": fixture_before == fixture_after,
+        "fixture_sha256": hashlib.sha256(json.dumps(fixture_before, sort_keys=True).encode("utf-8")).hexdigest(),
+        "CAL-A": cal_a, "CAL-B": cal_b, "CAL-C": cal_c, "CAL-D": cal_d,
+    }
     (out_dir / "results.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps({
         "ok": payload["ok"],

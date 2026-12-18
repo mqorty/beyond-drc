@@ -345,7 +345,10 @@ class CopperGraph:
         has_pour = bool(node_types & {"pour", "pour_stroke"})
         has_via = "via" in node_types
         approx_pad = any(self.nodes[nid].get("approx_pad") for nid in pad_ids)
-        exact_simple = not has_pour and not has_via and not approx_pad
+        unknown_list = sorted(set(unknown))
+        exact_simple = (
+            not has_pour and not has_via and not approx_pad and not unknown_list
+        )
         for nid in pad_ids:
             node = self.nodes[nid]
             pads_out.append({
@@ -371,7 +374,7 @@ class CopperGraph:
                 for nid in pad_ids
                 if group_sizes[self.uf.find(nid)] == 1 and len(pad_ids) > 1
             ],
-            "unknown": sorted(set(unknown)),
+            "unknown": unknown_list,
             "node_count": len(node_ids),
             "has_pour": has_pour,
             "has_via": has_via,
@@ -586,6 +589,11 @@ def build_copper_graph(geometry):
             graph.unknown_nets[item["net"]].append(
                 f"焊盘 {item.get('designator')}.{item.get('pad')} 几何不完整：{item.get('reason') or '尺寸/坐标缺失'}"
             )
+    for item in geometry.get("unparsed_primitives") or []:
+        if isinstance(item, dict) and item.get("net"):
+            graph.unknown_nets[item["net"]].append(
+                f"{item.get('type') or '图元'} 未完整解析：{item.get('reason') or '属性缺失'}"
+            )
 
     if unsupported_layers:
         reason = f"工程包含未标定层 {unsupported_layers}（当前仅支持双层 1/2）"
@@ -621,7 +629,9 @@ def build_copper_graph(geometry):
             shape = pad.get("shape")
             approx_pad = (
                 (rotation is not None and abs(float(rotation) % 90.0) > 1e-6)
-                or (shape is not None and str(shape).upper() not in ("RECT",))
+                or (shape is None or str(shape).upper() not in ("RECT",))
+                or float(pad.get("width_mm") or 0) <= 0
+                or float(pad.get("height_mm") or 0) <= 0
             )
             node = {
                 "type": "pad", "net": net, "designator": designator, "pad": str(pad_num),

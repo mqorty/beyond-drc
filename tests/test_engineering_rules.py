@@ -36,7 +36,7 @@ def make_ds(entries):
     for index, (mpn, pin, prop, value, unit) in enumerate(entries, 1):
         facts.append({
             "id": f"DS-{index:03d}", "mpn": mpn, "pin": pin, "property": prop,
-            "value": value, "unit": unit,
+            "value": value, "unit": unit, "kind": "guaranteed",
             "source": {"file": "demo.pdf", "sha256": "a" * 64, "revision": "A", "page": 1, "quote": "demo quote"},
         })
     return {"path": "demo-facts.json", "sha256": "b" * 64, "facts": facts}
@@ -119,19 +119,30 @@ class PowerSequenceTests(unittest.TestCase):
 
 class PowerBudgetTests(unittest.TestCase):
     def _f(self, rating, unit="mA", complete=True):
-        comps = [comp("U1", []), comp("U2", []), comp("U3", [(1, "VOUT", "3V3")], device="REG", mpn="R1")]
+        comps = [comp("U1", [(1, "VDD", "3V3")]), comp("U2", [(1, "VDD", "3V3")]), comp("U3", [(1, "VOUT", "3V3")], device="REG", mpn="REG")]
         ds = make_ds([("REG", None, "regulator.output_current_max", rating, unit)])
         params = {"power_budget": {"3V3": {
             "source": "U3", "loads_ma": {"U1": [50, 100], "U2": [20, 60]},
             "reserve_ratio": 0.2, "complete": complete}}}
         return comps, ds, params
 
-    def test_exceed_rating_is_p0(self):
+    def test_min_total_exceeding_rating_is_p0(self):
+        comps, ds, params = self._f(150)
+        params["power_budget"]["3V3"]["loads_ma"] = {"U1": [111, 120], "U2": [40, 50]}
+        hits, unknowns = rule_power_budget(facts(comps, ds=ds), params)
+        self.assertEqual(unknowns, [])
+        self.assertEqual((hits[0]["severity"], hits[0]["channel"]), ("P0", "deterministic"))
+        self.assertIn("151", hits[0]["claim"])
+        self.assertIn("170", hits[0]["claim"])
+
+    def test_upper_bound_only_exceeding_rating_is_p1_inferred(self):
         comps, ds, params = self._f(150)
         hits, unknowns = rule_power_budget(facts(comps, ds=ds), params)
         self.assertEqual(unknowns, [])
-        self.assertEqual(hits[0]["severity"], "P0")
+        self.assertEqual((hits[0]["severity"], hits[0]["channel"]), ("P1", "inferred"))
         self.assertIn("160", hits[0]["claim"])
+        self.assertIn("最小合计 70", hits[0]["claim"])
+        self.assertIn("不等同于确定超载", hits[0]["claim"])
 
     def test_exceed_derated_is_p1(self):
         comps, ds, params = self._f(180)

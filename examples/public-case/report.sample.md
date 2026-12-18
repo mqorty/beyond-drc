@@ -2,7 +2,7 @@
 
 - 结论：`review_required` — 发现需处理或核对的事项，详见下文。（P0 0 / P1 2 / P2 1 / INFO 2，发现 5 项，未知项 4 项）
 - 输入：`tests/fixtures/AD5941-EIS`（元件 42 个，网络 36 个）
-- 生成：2026-12-17T15:40:08+08:00；beyond-drc 0.12.1；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/v0121-case`
+- 生成：2026-12-18T11:17:52+08:00；beyond-drc 0.14.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/v014-case`
 - 输入哈希：`AD5941-EIS.eprj3` sha256 `ea0e435db6b4…`
 - 输入哈希：`pcb/PCB1.epcb2` sha256 `59f05642cf68…`
 - 输入哈希：`sch/Schematic1/AD5941 Front End.esch2` sha256 `3a1e90a584d0…`
@@ -123,6 +123,26 @@
 | U-002 | project | lceda-pro DRC/ERC 结果未提供，本报告不复核 DRC 状态 | 在 lceda-pro 中运行 DRC/ERC，或用 review --drc 在临时副本上执行 |
 | U-003 | R-002 | U2（TPS3808G33DBVR）手册中 CT 引脚悬空时的行为定义 | 器件手册引脚功能表与应用信息 |
 | U-004 | R-003 | 所列器件类型（是否 ESD/保护器件）、接口外露程度与引脚绝对最大额定值 | 器件手册应用信息 + 接口规格说明 |
+
+## 下一步问题（next_questions）
+
+- Q-001 · R-005 · project · `r-005.not_configured`：请提供 params.rails/signals + datasheet_facts.json：声明网络电压区间并在 datasheet_facts.json 中补充引脚绝对最大额定
+- Q-002 · R-006 · project · `r-006.not_configured`：请提供 params.rails + params.signals + datasheet_facts.json (+ roles.supply_pin/supply_net/supply_by_pad)：声明供电轨与信号高电平区间，绑定信号参考的本地供电域，并补充 pin.max_offset_from_supply 手册事实
+- Q-003 · R-007 · project · `r-007.not_configured`：请提供 params.injection_checks + datasheet_facts.json：声明断电轨电压、驱动电压与串联电阻，并补充钳位/注入电流手册事实
+- Q-004 · R-008 · project · `r-008.not_configured`：请提供 params.roles(diode/mos) + params.states：为二极管/功率 MOS 声明方向模型与上电/断电状态
+- Q-005 · R-009 · project · `r-009.not_configured`：请提供 params.timing + params.sequence_requirements：声明事件时间区间与最小上电间隔要求
+- Q-006 · R-010 · project · `r-010.not_configured`：请提供 params.interlocks：声明 PG→EN 互锁引脚对与有效电平
+- Q-007 · R-011 · project · `r-011.not_configured`：请提供 params.rc_models：声明 RC 复位回路、阶跃/阈值区间与释放时间要求
+- Q-008 · R-012 · project · `r-012.not_configured`：请提供 params.protection + datasheet_facts.json：声明接口/TVS 保护条目与脉冲条件，并补充 TVS 手册事实
+- Q-009 · R-013 · project · `r-013.not_configured`：请提供 params.fuses + datasheet_facts.json：声明保险丝路径与电路条件，并补充保险丝手册事实
+- Q-010 · R-014 · project · `r-014.not_configured`：请提供 params.power_budget + datasheet_facts.json：声明逐轨负载预算（complete=true）并补充稳压器输出电流手册事实
+- Q-011 · R-015 · project · `r-015.not_configured`：请提供 params.geometry.decap_max_mm + params.roles(decoupling)：声明去耦距离阈值并将去耦电容映射到目标引脚
+- Q-012 · R-016 · project · `r-016.not_configured`：请提供 params.roles(thermal_pad) + geometry：声明散热焊盘角色、最少过孔数并确保焊盘/过孔几何可解析
+- Q-013 · R-017 · project · `r-017.not_configured`：请提供 params.geometry.keepouts + geometry：声明禁布区区域/源器件与禁止对象类别
+- Q-014 · R-001 · R-001 · `r-001.unknown`：各供电轨的器件手册去耦容值/数量要求（当前仅核对跨接电容存在性）（获取方式：查阅器件手册推荐去耦网络与容值，核对对应 C 位号取值）
+- Q-015 · project · project · `project.unknown`：lceda-pro DRC/ERC 结果未提供，本报告不复核 DRC 状态（获取方式：在 lceda-pro 中运行 DRC/ERC，或用 review --drc 在临时副本上执行）
+- Q-016 · R-002 · U2 · `r-002.unknown`：U2（TPS3808G33DBVR）手册中 CT 引脚悬空时的行为定义（获取方式：器件手册引脚功能表与应用信息）
+- Q-017 · R-003 · R-003 · `r-003.unknown`：所列器件类型（是否 ESD/保护器件）、接口外露程度与引脚绝对最大额定值（获取方式：器件手册应用信息 + 接口规格说明）
 
 ## 验证清单
 

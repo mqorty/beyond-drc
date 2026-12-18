@@ -29,7 +29,7 @@
 - 机制：同一电源轨上所有负载电流之和超过前级额定输出（含降额）。
 - DRC 盲区：DRC 不做电流计算。
 - 所需数据：`params.power_budget`（源器件、逐负载电流区间、降额比例、`complete=true`）、手册 `regulator.output_current_max`。
-- 判定：负载最大合计 > 额定 → P0；> 额定 × (1−reserve_ratio) → P1；预算不完整、缺源/缺手册事实/单位不符 → `U-xxx`。
+- 判定：累计各负载最小/最大区间，仅最小合计 > 额定上限（且事实 guaranteed）→ P0；仅最大合计 > 额定 → P1 inferred（预算上界/选型保证缺口，不称确定超载）；最小合计 > 额定×(1−reserve_ratio) → P1，仅上界越降额 → P1 inferred；负值/不完整/负载未接该轨/推荐值或假设值不得 P0；PPTC 事实不适用。缺源/缺手册事实/单位不符 → `U-xxx`。
 - 规则实现：`R-014`。
 
 ### FC-P02 多电源域上电/掉电反灌（已实现：R-007 / R-008）
@@ -37,25 +37,25 @@
 - DRC 盲区：需要器件内部结构与电源域关系，DRC 只看网络连通。
 - 所需数据：`injection_checks`（victim、`off_voltage_v`、驱动电压区间、总串联电阻）、手册 `pin.clamp_model` / `pin.injection_current_max` / `pin.power_off_tolerant`；`states`（各轨 on/off）与 `roles` 中二极管/功率 MOS 的引脚方向。
 - 判定：
-  - R-007：`Iinj = max(0,(Vdriver−Voff−Vf)/Rtotal)` 按区间计算；下限 > 允许注入电流 → P0 deterministic；上限可能超限 → P1 inferred。钳位模型缺失、断电电压未声明（不默认 0V）、电阻缺失或非正 → `U-xxx`。
-  - R-008：按声明的二极管（anode→cathode）与 MOS 体二极管（NMOS source→drain、PMOS drain→source）建图，从 on 轨搜索到 off 轨的路径 → P1 inferred（未建模栅极/内部开关/负载电流）。方向或状态未声明 → `U-xxx`。
+  - R-007：`Iinj = max(0,(Vdriver−Voff−Vf)/Rtotal)` 按区间计算；仅 `kind=guaranteed` 钳位事实且钳位模型有保证时，下限 > 允许注入电流 → P0 deterministic；`assumed/typical` 钳位模型（如把 ESD 导通边界当 vf）只输出 P1 inferred“模型假设”，不称保证下限；上限可能超限 → P1 inferred。钳位模型缺失、断电电压未声明（不默认 0V）、电阻缺失或非正、victim 网络不一致 → `U-xxx`。
+  - R-008：按声明的二极管（anode→cathode）与 MOS 体二极管方向建图，从 on 轨搜索到 off 轨的路径 → P1 inferred；措辞为“方向可达路径”，不表示实际导通（未建模压降/偏置/栅极/负载）。方向或状态未声明 → `U-xxx`。
 - 规则实现：`R-007`（FC-I01 相关注入限值复用）、`R-008`。
 
 ### FC-P03 控制类命名引脚孤立（已实现：R-002）
 - 机制：EN、RESET、CT、BOOT、CS 等名称的引脚未连接其他器件（网络为空或网络仅含该引脚），或仅靠内部上下拉工作，上电与延时行为可能不确定。
 - DRC 盲区：ERC 通常只给泛化的悬空引脚 warn，不区分控制语义与默认行为；DRC 不做逻辑判断。
 - 所需数据：引脚连接（网表）、引脚名、器件手册对该引脚悬空行为的定义。
-- 判定：引脚名分词命中控制关键词，且其焊盘网络为空或仅含该引脚（`net_known=false` 的缺失字段跳过）→ `inferred` finding（P2），claim 以“待验证”开头并注明引脚方向未判定；手册行为写入未知项。
+- 判定：引脚名分词命中控制关键词，且其焊盘网络为空或仅含该引脚 → `inferred` finding（P2），claim 以“待验证”开头并注明引脚方向未判定；`net_known=false` 的缺失 PAD_NET 字段记未知项而不是跳过；手册行为写入未知项。
 - 规则实现：`R-002`；关键词集合（按名称，不判定输入/输出方向）`EN, ENABLE, ON, OFF, RESET, NRST, RST, MR, BOOT, BOOT0, CT, DELAY, SS, SHDN, WDI, CE, CS`；状态输出 `PG, PGOOD, POK, FAULT` 不参与（悬空常见且合理）。
 
 ### FC-P04 保护器件选型与位置（部分实现：R-012）
 - 机制：TVS/ESD 位于限流元件之后、反接保护 MOS 的 Vgs 超限、保险丝不在总入口、TVS 工作电压与电源轨不匹配。
 - DRC 盲区：DRC 不解析保护链顺序与器件参数。
 - 所需数据：`protection`（net、entry、victim、device、pulse、peak_a、可选 `allow_transient_v`）、手册 `tvs.vrwm`、`tvs.clamping_voltage`（condition: pulse/current_a）、victim `pin.abs_max_voltage`。
-- 判定：保护器件不在声明网络 → P1 deterministic；正常电压上限 > VRWM → P1 deterministic；指定脉冲/峰值下 Vc > 声明的 `allow_transient_v` → P0 deterministic，未声明时用 victim abs max 近似 → P1 inferred。缺手册事实、峰值未被手册曲线覆盖、脉冲条件不匹配、entry/victim 不同网 → `U-xxx`。
-- 未实现：入口→TVS→victim 的走线顺序验证（每次检查记一条未知项）、反接保护 Vgs 等。
+- 判定：保护器件不在声明网络 → P1 deterministic；正常电压下限 > VRWM → P1 deterministic（事实 guaranteed），区间跨界 → P2 inferred；仅同脉冲同电流条件点 Vc 超限：声明允许值 → P1 deterministic（手册最大保证值选型缺口，不称实际必然过压），victim abs max 近似 → P1 inferred；回流端未确认接地时停止依赖端压的判定并记未知项。缺手册事实、更高/更低电流点未覆盖、脉冲条件不匹配、entry/victim 不同网、TVS 回流端非地 → `U-xxx`。
+- 未实现：入口→TVS→victim 的走线顺序精算（铜图/覆铜/T 分支时按残留未知项弃判）、反接保护 Vgs 等。
 - 规则实现：`R-012`、`R-013`（保险丝：见下）。
-- 补充 R-013 保险丝：params `fuses`（device/input/output、`circuit_voltage_v`、`short_circuit_current_a`、可选 `max_clear_ms`）+ 手册 `fuse.rated_voltage` / `fuse.breaking_capacity` / `fuse.trip_time`（condition `{current_a}`）。输入输出同网或保险丝未跨接 → P1 deterministic；存在其他器件同时连接输入/输出网络（并联旁路）→ P1 deterministic；电路电压上限 > 额定电压 → P0 deterministic；预期短路电流下限 > 分断能力 → P0 deterministic、上限越界 → P1 inferred；时间-电流曲线点（电流 ≤ 声明短路电流下限，取最慢）> `max_clear_ms` → P1 inferred；缺电路电压/短路电流/手册事实/覆盖曲线点 → `U-xxx`；物理入口顺序记未知项。
+- 补充 R-013 保险丝：params `fuses`（device/input/output、`circuit_voltage_v`、`short_circuit_current_a`、可选 `max_clear_ms`）+ 手册 `fuse.rated_voltage` / `fuse.breaking_capacity` / `fuse.trip_time`（condition `{current_a}`）。仅一次性保险丝适用；手册事实为 `ptc.max_fault_current`/`ptc.rated_voltage`（PPTC）时直接弃判并说明模型不适用。输入输出同网或未跨接 → P1 deterministic；仅 ≤1Ω 电阻/电感/磁珠计为直流通路旁路（电容不计；方向未建模 D/Q 记未知）→ P1 deterministic；电路电压区间下限 > 额定电压区间上限 → P0 deterministic（guaranteed），区间交叉 → P2 inferred；预期短路电流区间下限 > 分断能力区间上限 → P0，区间交叉 → P1 inferred；时间-电流曲线点（电流 ≤ 声明短路电流下限，取最慢）> `max_clear_ms` → P1 inferred（预熔/曲线时间 ≠ 总切断时间）；缺电路电压/短路电流/手册事实/覆盖曲线点 → `U-xxx`；物理入口顺序记残留未知项。
 
 ### FC-P05 稳压器与去耦配置（已实现：R-001）
 - 机制：LDO/DC-DC 输入输出电容缺失或不满足手册稳定条件；去耦电容距引脚过远。
@@ -142,22 +142,22 @@
 
 ### FC-G02 散热焊盘缺少过孔 / 铜连接不足（已实现：R-016）
 - 机制：带 EP 的封装无过孔或铜面积过小。
-- 判定：按 `roles` 中 `thermal_pad` 的焊盘号、`min_vias`/`min_hole_mm`（或 `geometry.thermal_via_min`），在焊盘轴向包围盒内统计同网络且孔径达标的过孔；不足 → P1 deterministic；过孔层跨度无法从记录确认 → 记未知项；缺几何/过孔属性不全 → `U-xxx`。
+- 判定：按 `roles` 中 `thermal_pad` 的焊盘号、`min_vias`/`min_hole_mm`（或 `geometry.thermal_via_min`），用焊盘自身旋转与标称尺寸判断过孔是否位于真实轮廓内（非轴向包围盒），统计同网络且孔径达标的过孔；不足 → P1 deterministic；过孔层跨度/铜层直连无法从记录确认 → 记残留未知项；缺几何/异形焊盘/过孔属性不全 → `U-xxx`。
 - 规则实现：`R-016`。
 
 ### FC-G03 晶振 / 天线 / 高频区净空不足（已实现：R-017）
 - 机制：敏感区域走线、铺铜或器件过近。
 - 所需数据：`geometry.keepouts`（`component` 或 `bbox_mm`、可选 `margin_mm` / `layers` / `forbid` / `exempt_components` / `exempt_nets`）与离线几何（走线中心线+线宽、过孔外径、POURED 填充多边形+孔洞/描边连接条、其他器件焊盘）。
-- 判定：禁布区按轴向包围盒（源器件焊盘合并或显式 bbox）外扩 margin 后，检查被禁对象：走线线段与矩形相交（含线宽）、过孔圆与矩形相交、覆铜填充区域与矩形相交（奇偶判定孔洞：仅进入孔洞内部不算铜，边界接触算铜；描边连接条按线宽）、其他器件焊盘包围盒重叠；任一相交 → P1 deterministic，证据列出对象、网络、层与坐标。
-- 缺数据：缺源器件焊盘几何/区域定义、工程无任何走线/过孔/覆铜几何、覆铜填充/边界无法解析、非法 margin/layers/forbid → `U-xxx`。
-- 近似说明：焊盘按轴向包围盒近似，未做旋转轮廓布尔；覆铜用 POURED 填充多边形（外环+孔洞奇偶）与描边连接条，ARC 以 ≤15° 弦采样近似；无 POURED 的旧几何退回 POUR 边界并记录来源。
+- 判定：禁布区（源器件焊盘合并包围盒或显式 bbox 外扩 margin）检查：走线线段到矩形精确距离（含线宽）、过孔圆、覆铜填充（POURED 外环+孔洞奇偶）/描边连接条、其他器件焊盘——旋转 RECT 焊盘用 SAT 精确判定；非矩形焊盘仅包围盒重叠降为 P2 inferred。精确相交 → P1 deterministic，证据列出对象、网络、层与坐标；仅包围盒重叠 → P2 inferred。
+- 缺数据：缺源器件焊盘几何/区域定义、工程无任何走线/过孔/覆铜几何、覆铜填充/边界无法解析（仅跳过该条并继续其他对象）、非法 margin/layers/forbid → `U-xxx`。
+- 近似说明：非矩形/异形焊盘仍用包围盒；覆铜用 POURED 多边形（多外环/孔洞奇偶）+ 描边折线，ARC 按弦高 ≤0.01mm 自适应采样；无 POURED 的旧几何退回 POUR 边界。
 - 规则实现：`R-017`。
 
 ### FC-I08 同网络焊盘在铜层未连通（已实现：R-018）
 - 机制：网表声明同属一个网络的焊盘在 PCB 铜层分成多个连通组（未布线、断线、仅鼠线连接或覆铜孤岛）。
 - DRC 盲区：DRC 通常只报未布线/间距，不给出按铜几何重建的连通组；跨层/覆铜/描边连接需要几何连通图。
 - 所需数据：`geometry.json` 的焊盘坐标/尺寸/层与通孔属性、走线（线宽）、过孔（外径、viaType）、POURED 填充（外环+孔洞）与描边连接条；`nets.json` 提供期望焊盘集合。
-- 判定：同网络、同层的焊盘/走线/过孔/覆铜填充/描边按真实接触建边（Union-Find）；通孔焊盘与 NORMAL 过孔跨层；焊盘分组 >1 或存在孤立焊盘 → P1 deterministic。缺焊盘几何、覆铜填充不可解析、过孔类型非 NORMAL 且无层跨度 → 该网络记 `U-xxx`，不误报开路。
+- 判定：同网络、同层的焊盘/走线/过孔/覆铜填充/描边按近似接触建边（Union-Find）；通孔焊盘与 NORMAL 过孔跨层；焊盘分组 >1 或存在孤立焊盘 → finding。分级：仅当无过孔/覆铜/近似焊盘/未知项且几何完整（无未解析 LINE/VIA/POUR/缺失焊盘）时给 P1 deterministic`exact_simple`（CAL-B 标定）；否则 P1 inferred（待验证）。缺焊盘几何、覆铜填充不可解析、过孔类型非 NORMAL 且无层跨度、未解析图元 → 该网络记 `U-xxx`，不误报开路。
 - 坐标校准：底面器件按 `component + R(angle)·local` 计算（经 lceda-pro 4.1.128 对 ADS1220 L4/L5/L6 与 AD5941 C1 实测校准，底面不再额外镜像）。
 - 规则实现：`R-018`（`bdrc.copper.build_copper_graph`）；R-012/R-013 复用该图检查入口→保护器件→负载的铜层连通与最短路顺序。
 

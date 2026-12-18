@@ -22,6 +22,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "scripts" / "beyond_drc.py"
+sys.path.insert(0, str(ROOT / "scripts"))
+from bdrc.io_guard import ensure_output_safe  # noqa: E402
 
 
 def _sha(path: Path) -> str:
@@ -36,10 +38,10 @@ def _project_hashes(project: Path) -> dict:
     }
 
 
-def resolve_project(value: str, local_projects_root: Path | None) -> Path:
+def resolve_project(value: str, local_projects_root: Path | None) -> Path | None:
     if value.startswith("local:"):
         if local_projects_root is None:
-            return Path("")
+            return None
         return local_projects_root / value[len("local:"):]
     path = Path(value)
     return path if path.is_absolute() else ROOT / path
@@ -47,11 +49,18 @@ def resolve_project(value: str, local_projects_root: Path | None) -> Path:
 
 def run_case(case: dict, default_project: str, out_root: Path, local_projects_root: Path | None) -> dict:
     project_value = case.get("project") or default_project
+    target_rule = case.get("expected", {}).get("rule", "")
     project = resolve_project(project_value, local_projects_root)
-    if not project.exists():
+    if project is None or not project.exists():
+        reason = (
+            f"local project not available: {project_value}"
+            if project_value.startswith("local:")
+            else f"project not found: {project_value}"
+        )
         return {
-            "id": case["id"], "capability": case["capability"], "kind": case["kind"],
-            "skipped": True, "pass": True, "skip_reason": f"project not found: {project_value}",
+            "id": case["id"], "capability": case.get("capability"), "kind": case.get("kind"),
+            "target_rule": target_rule, "skipped": True, "pass": True,
+            "skip_reason": reason, "reasons": [reason],
         }
     work = out_root / case["id"]
     work.mkdir(parents=True, exist_ok=True)
@@ -71,7 +80,11 @@ def run_case(case: dict, default_project: str, out_root: Path, local_projects_ro
     cmd += ["--out", (work / "review").as_posix()]
     proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8")
     if proc.returncode != 0:
-        return {"id": case["id"], "pass": False, "error": proc.stdout.strip() or proc.stderr.strip()}
+        error = proc.stdout.strip() or proc.stderr.strip()
+        return {
+            "id": case["id"], "capability": case.get("capability"), "kind": case.get("kind"),
+            "target_rule": target_rule, "pass": False, "reasons": [f"CLI failed: {error}"], "error": error,
+        }
     report = json.loads((work / "review" / "report.json").read_text(encoding="utf-8"))
     exp = case["expected"]
     rule = exp["rule"]
@@ -88,7 +101,16 @@ def run_case(case: dict, default_project: str, out_root: Path, local_projects_ro
         ]
         if not match:
             ok = False
-            reasons.append(f"expected finding {exp} not matched: {[(f['severity'], f['channel'], f['claim'][:60]) for f in findings]}")
+            reasons.append(
+                f"expected finding {exp} not matched: "
+                f"{[(f['severity'], f['channel'], f['claim'][:60]) for f in findings]}"
+            )
+        elif len(match) != len(findings):
+            ok = False
+            reasons.append(
+                f"unexpected extra findings for target rule {rule}: "
+                f"{[(f['severity'], f['channel'], f['claim'][:60]) for f in findings if f not in match]}"
+            )
     else:
         if findings:
             ok = False
@@ -96,12 +118,15 @@ def run_case(case: dict, default_project: str, out_root: Path, local_projects_ro
         if exp.get("unknown_contains"):
             if not any(exp["unknown_contains"] in u["missing"] for u in unknown_about):
                 ok = False
-                reasons.append(f"unknown containing {exp['unknown_contains']!r} not found: {[u['missing'][:80] for u in unknown_about]}")
+                reasons.append(
+                    f"unknown containing {exp['unknown_contains']!r} not found: "
+                    f"{[u['missing'][:80] for u in unknown_about]}"
+                )
         elif run["status"] not in ("evaluated", "evaluated_with_unknowns"):
             ok = False
             reasons.append(f"counterexample target rule was not evaluated (status={run['status']})")
     return {
-        "id": case["id"], "capability": case["capability"], "kind": case["kind"], "pass": ok,
+        "id": case["id"], "capability": case.get("capability"), "kind": case.get("kind"), "pass": ok,
         "reasons": reasons, "target_rule": rule, "rule_status": run["status"],
         "verdict": report["summary"]["verdict"],
         "counts": report["summary"]["counts"],
@@ -130,13 +155,19 @@ def main(argv=None) -> int:
     out_root = Path(args.out)
     if not out_root.is_absolute():
         out_root = ROOT / out_root
-    out_root.mkdir(parents=True, exist_ok=True)
     project_paths = {}
     for case in manifest["cases"]:
         value = case.get("project") or default_project
         path = resolve_project(value, local_root)
-        if path.exists():
+        if path is not None and path.exists():
             project_paths[str(path.resolve())] = path
+    for path in project_paths.values():
+        try:
+            ensure_output_safe(path, out_root, ("results.json",))
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            return 2
+    out_root.mkdir(parents=True, exist_ok=True)
     before = {key: _project_hashes(path) for key, path in project_paths.items()}
     results = [run_case(case, default_project, out_root, local_root) for case in manifest["cases"]]
     after = {key: _project_hashes(path) for key, path in project_paths.items()}
@@ -152,6 +183,8 @@ def main(argv=None) -> int:
         }
     summary = {
         "suite": manifest.get("name"),
+        "registered": len(results),
+        "executed": len(results) - skipped,
         "cases": len(results),
         "passed": passed,
         "failed": sum(1 for r in results if not r["pass"] and not r.get("skipped")),

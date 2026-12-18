@@ -1,6 +1,6 @@
 {
-  "schema_version": 2,
-  "_note": "Real datasheet facts extracted from official PDFs on 2026-12-17 for public fixture parts AD5941BCPZ and TPS3808G33DBVR. Values are maximum/limit ratings unless stated; typical values are marked kind=typical.",
+  "schema_version": 3,
+  "_note": "Real datasheet facts for AD5941BCPZ, TPS3808G33DBVR and TPS22918DBVR, extracted from official TI/ADI PDFs on 2026-12-17. All entries are guaranteed absolute-maximum/limit ratings; kind is explicit and schema_version is 3.",
   "facts": [
     {
       "id": "DS-PUB-001",
@@ -16,7 +16,8 @@
         "page": 18,
         "quote": "DVDD to DGND −0.3 V to +3.9 V",
         "url": "https://www.analog.com/media/en/technical-documentation/data-sheets/AD5940.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-002",
@@ -32,7 +33,8 @@
         "page": 18,
         "quote": "IOVDD to DGND −0.3 V to +3.9 V",
         "url": "https://www.analog.com/media/en/technical-documentation/data-sheets/AD5940.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-003",
@@ -48,7 +50,8 @@
         "page": 18,
         "quote": "AVDD to AGND −0.3 V to +3.9 V",
         "url": "https://www.analog.com/media/en/technical-documentation/data-sheets/AD5940.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-004",
@@ -64,7 +67,8 @@
         "page": 18,
         "quote": "AVDD to AGND −0.3 V to +3.9 V",
         "url": "https://www.analog.com/media/en/technical-documentation/data-sheets/AD5940.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-005",
@@ -80,7 +84,8 @@
         "page": 5,
         "quote": "VDD –0.3 7 V",
         "url": "https://www.ti.com/lit/ds/symlink/tps3808.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-006",
@@ -96,7 +101,8 @@
         "page": 5,
         "quote": "VRESET, VMR, VSENSE –0.3 7 V",
         "url": "https://www.ti.com/lit/ds/symlink/tps3808.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-007",
@@ -112,7 +118,8 @@
         "page": 5,
         "quote": "VRESET, VMR, VSENSE –0.3 7 V",
         "url": "https://www.ti.com/lit/ds/symlink/tps3808.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-008",
@@ -128,7 +135,8 @@
         "page": 5,
         "quote": "VRESET, VMR, VSENSE –0.3 7 V",
         "url": "https://www.ti.com/lit/ds/symlink/tps3808.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-009",
@@ -144,7 +152,8 @@
         "page": 5,
         "quote": "VCT –0.3 VDD + 0.3 V",
         "url": "https://www.ti.com/lit/ds/symlink/tps3808.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-010",
@@ -160,7 +169,8 @@
         "page": 4,
         "quote": "VIN Input voltage –0.3 6 V",
         "url": "https://www.ti.com/lit/ds/symlink/tps22918.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-011",
@@ -176,7 +186,8 @@
         "page": 4,
         "quote": "VOUT Output voltage –0.3 6 V",
         "url": "https://www.ti.com/lit/ds/symlink/tps22918.pdf"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-PUB-012",
@@ -192,7 +203,8 @@
         "page": 4,
         "quote": "VON ON voltage –0.3 6 V",
         "url": "https://www.ti.com/lit/ds/symlink/tps22918.pdf"
-      }
+      },
+      "kind": "guaranteed"
     }
   ]
 }

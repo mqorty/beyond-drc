@@ -1,6 +1,6 @@
 {
-  "schema_version": 2,
-  "_note": "示例文件：器件型号、数值与来源均为虚构演示，仅用于展示字段格式；实际使用时每条事实必须来自你核对过的器件手册并填写真实 file/sha256/revision/page/quote。",
+  "schema_version": 3,
+  "_note": "示例文件：器件型号、数值与来源均为虚构演示，仅用于展示字段格式（schema_version 3）。每条事实必须显式声明 kind：guaranteed/typical/recommended/assumed/unspecified；仅 kind=guaranteed 且条件可离线核验的事实才能支撑 P0。实际使用时请核对真实手册并填写真实 file/sha256/revision/page/quote。",
   "facts": [
     {
       "id": "DS-001",
@@ -21,7 +21,8 @@
         "revision": "A",
         "page": 7,
         "quote": "Absolute maximum ratings: Voltage on any pin ... 3.6 V"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-002",
@@ -36,7 +37,8 @@
         "revision": "A",
         "page": 7,
         "quote": "Input voltage ... VDD + 0.3 V"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-003",
@@ -54,6 +56,10 @@
         "revision": "A",
         "page": 9,
         "quote": "Input pins have protection diodes to VDD"
+      },
+      "kind": "assumed",
+      "condition": {
+        "model_note": "示意：保护二极管钳位模型为建模假设，非手册保证正向压降"
       }
     },
     {
@@ -69,7 +75,8 @@
         "revision": "A",
         "page": 7,
         "quote": "Input current into any pin ... ±5 mA"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-005",
@@ -79,10 +86,7 @@
       "value": 300,
       "unit": "mA",
       "condition": {
-        "temperature_c": [
-          -40,
-          85
-        ]
+        "table": "Recommended Operating Conditions"
       },
       "source": {
         "file": "demo-ldo.pdf",
@@ -90,7 +94,8 @@
         "revision": "C",
         "page": 5,
         "quote": "Output current ... 300 mA"
-      }
+      },
+      "kind": "recommended"
     },
     {
       "id": "DS-006",
@@ -105,7 +110,8 @@
         "revision": "B",
         "page": 2,
         "quote": "Reverse stand-off voltage VRWM 5.5 V"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-007",
@@ -124,7 +130,8 @@
         "revision": "B",
         "page": 2,
         "quote": "Clamping voltage VC ... 12 V at IPP = 5 A (8/20 us)"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-008",
@@ -139,7 +146,8 @@
         "revision": "A",
         "page": 1,
         "quote": "Rated voltage 32 V DC"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-009",
@@ -154,7 +162,8 @@
         "revision": "A",
         "page": 1,
         "quote": "Interrupting rating 50 A at 32 V DC"
-      }
+      },
+      "kind": "guaranteed"
     },
     {
       "id": "DS-010",

@@ -22,7 +22,7 @@ from .eprj3 import ProjectError, load_project
 _JS = r"""
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const includeAllViolations = __INCLUDE_ALL__;
-const out = { version: null, pcb: [], sch: [], expected: { pcb: 0, sch_pages: 0 } };
+const out = { version: null, pcb: [], sch: [], expected: { pcb: __EXPECTED_PCB__, sch_pages: __EXPECTED_SCH_PAGES__ } };
 try { out.version = eda.sys_Environment.getEditorCurrentVersion(); } catch (e) { out.versionError = String(e); }
 
 let ready = false;
@@ -34,7 +34,6 @@ for (let i = 0; i < 80; i++) {
 if (!ready) throw new Error("project not ready in headless editor");
 
 const pcbList = (await eda.dmt_Pcb.getAllPcbsInfo()) || [];
-out.expected.pcb = pcbList.length;
 for (const p of pcbList) {
   const item = { name: p.name, uuid: p.uuid, passed: null, result: null, error: null };
   try {
@@ -58,6 +57,8 @@ for (const p of pcbList) {
         totalCount: r.totalCount,
         failedItems: r.failedItems,
         netlistErrors: netlistErrors,
+        allViolations: includeAllViolations,
+        violationsComplete: includeAllViolations ? allViolations.length === r.totalCount : true,
         violations: includeAllViolations ? allViolations : allViolations.slice(0, 20)
       };
     }
@@ -66,10 +67,8 @@ for (const p of pcbList) {
 }
 
 const schs = (await eda.dmt_Schematic.getAllSchematicsInfo()) || [];
-let pageCount = 0;
 for (const s of schs) {
   const pages = Array.isArray(s.page) ? s.page : [];
-  pageCount += pages.length;
   for (const page of pages) {
     const item = { schematic: s.name, page: page.name, counts: null, entries: [], error: null };
     try {
@@ -98,7 +97,6 @@ for (const s of schs) {
     out.sch.push(item);
   }
 }
-out.expected.sch_pages = pageCount;
 return out;
 """
 
@@ -194,6 +192,11 @@ def summarize_drc(value) -> dict:
                     1 for v in (res.get("violations") or [])
                     if isinstance(v, dict) and "netlist" in str(v.get("errorType") or "").lower()
                 )
+            if res.get("allViolations") and res.get("violationsComplete") is False:
+                issues.append(
+                    f"PCB {name}: 完整违规列表长度与 totalCount={res['totalCount']} 不一致"
+                )
+                pcb_results_valid = False
             if res.get("state") != "passed" and passed is True:
                 issues.append(f"PCB {name}: state={res.get('state')} 与 passed=true 不一致")
             if res.get("state") == "passed" and res["totalCount"] > 0 and passed is not False:
@@ -288,8 +291,15 @@ def run_drc(project_path, timeout: int = 300, all_violations: bool = False) -> d
         if not session_id:
             raise ProjectError("lceda-pro open returned no sessionId")
 
+        expected_pcb = sum(1 for entry in project.pcbs if (project.root / entry["path"]).is_file())
+        expected_sch = sum(1 for entry in project.sheets if (project.root / entry["path"]).is_file())
+        js_text = (
+            _JS.replace("__INCLUDE_ALL__", "true" if all_violations else "false")
+            .replace("__EXPECTED_PCB__", str(expected_pcb))
+            .replace("__EXPECTED_SCH_PAGES__", str(expected_sch))
+        )
         js_path = Path(tmp) / "drc.js"
-        js_path.write_text(_JS.replace("__INCLUDE_ALL__", "true" if all_violations else "false"), encoding="utf-8")
+        js_path.write_text(js_text, encoding="utf-8")
         try:
             res = _run(
                 [

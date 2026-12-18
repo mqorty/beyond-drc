@@ -21,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from bdrc.cli_drc import _parse_json_output, find_cli  # noqa: E402
+from bdrc.io_guard import ensure_output_safe  # noqa: E402
 
 DEFAULT_SOURCE = Path.home() / "Documents" / "LCEDA-Pro" / "projects" / "stm32f103rct6电路板（附带stlink下载器）"
 
@@ -66,6 +67,11 @@ def main(argv=None) -> int:
         dest = ROOT / dest
     if not source.exists():
         print(json.dumps({"ok": False, "error": f"source not found: {source}"}, ensure_ascii=False))
+        return 2
+    try:
+        ensure_output_safe(source, dest)
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2
     shutil.copytree(source, dest, dirs_exist_ok=True)
     index = next(dest.glob("*.eprj3"))

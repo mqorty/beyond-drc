@@ -57,7 +57,7 @@ def ds(entries):
         condition = entry[5] if len(entry) > 5 else None
         fact = {
             "id": f"DS-{index:03d}", "mpn": mpn, "pin": pin, "property": prop,
-            "value": value, "unit": unit,
+            "value": value, "unit": unit, "kind": "guaranteed",
             "source": {"file": "bench.pdf", "sha256": "a" * 64, "revision": "A", "page": 1, "quote": "bench"},
         }
         if condition is not None:
@@ -78,7 +78,9 @@ def facts(components, nets=None, geo=None, datasheet=None):
 
 def pad(x, y, net="N", w=1.0, h=1.0, layer=1):
     return {"x_mm": x, "y_mm": y, "net": net, "width_mm": w, "height_mm": h,
-            "layer": layer, "layers": [layer], "through": False}
+            "nominal_width_mm": w, "nominal_height_mm": h, "shape": "RECT",
+            "rotation_deg": 0.0, "layer": layer, "layers": [layer],
+            "through": False, "hole": False, "plated": True}
 
 
 def track(x1, y1, x2, y2, net="N", layer=1, width=0.2):
@@ -227,7 +229,7 @@ def build_cases():
         comp("U2", [(1, "VDD", "3V3")]),
         comp("U3", [(1, "VOUT", "3V3")], mpn="REG"),
     ], {"3V3": []}, datasheet=ds([("REG", None, "regulator.output_current_max", 150, "mA")]))
-    pb_params = {"power_budget": {"3V3": {"source": "U3", "loads_ma": {"U1": [50, 100], "U2": [20, 60]},
+    pb_params = {"power_budget": {"3V3": {"source": "U3", "loads_ma": {"U1": [90, 100], "U2": [70, 80]},
                                           "reserve_ratio": 0.2, "complete": True}}}
     add("PWR-01", "power_budget", "violation", {"finding": True, "rule": "R-014", "severity": "P0", "channel": "deterministic"},
         rule_power_budget, f_pb, pb_params)
@@ -286,20 +288,28 @@ def build_cases():
 def evaluate(case):
     hits, unknowns = case["func"](case["facts"], case["params"])
     expect = case["expect"]
-    ok = True
-    detail = {}
+    dynamic_unknowns = [u for u in unknowns if not (isinstance(u, dict) and u.get("residual"))]
+    detail = {"hits": [(h["rule"], h["severity"], h["channel"]) for h in hits],
+              "unknowns": len(dynamic_unknowns),
+              "residual_unknowns": len(unknowns) - len(dynamic_unknowns)}
     if expect.get("finding"):
-        match = [h for h in hits if h["rule"] == expect["rule"]]
-        ok = bool(match) and any(
-            h["severity"] == expect["severity"] and h["channel"] == expect["channel"] for h in match
-        )
-        detail["hits"] = [(h["rule"], h["severity"], h["channel"]) for h in hits]
-    else:
-        ok = not hits
-        if expect.get("unknown"):
-            ok = ok and bool(unknowns)
-        detail["hits"] = [(h["rule"], h["severity"], h["channel"]) for h in hits]
-    detail["unknowns"] = len(unknowns)
+        match = [
+            h for h in hits
+            if h["rule"] == expect["rule"]
+            and h["severity"] == expect["severity"]
+            and h["channel"] == expect["channel"]
+        ]
+        extras = [
+            h for h in hits
+            if h["rule"] == expect["rule"] and h not in match
+        ]
+        ok = bool(match) and not extras
+    elif case["kind"] == "counterexample":
+        ok = not hits and len(dynamic_unknowns) == 0
+    else:  # unknown / abstention
+        ok = not hits and len(dynamic_unknowns) > 0
+        if expect.get("unknown_contains"):
+            ok = ok and any(expect["unknown_contains"] in str(u.get("missing", "")) for u in dynamic_unknowns)
     return {"id": case["id"], "capability": case["capability"], "kind": case["kind"],
             "expect": expect, "pass": ok, "observed": detail}
 

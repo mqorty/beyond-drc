@@ -138,8 +138,9 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 | `scripts/bdrc/eprj3.py` | 工程索引解析、PCB 事实抽取、Value 来源/冲突、facts 写盘 |
 | `scripts/bdrc/schema.py` | `--params` 全量 schema 校验（类型/必填/有限值/区间顺序/枚举/引用格式），错误路径精确到字段 |
 | `scripts/bdrc/interval.py` | 区间归一化（拒绝逆序/非有限）与 `compare_upper/compare_lower` 判定语义 |
-| `scripts/bdrc/rules.py` | 规则规格 `RuleSpec`、`validate_params`（委托 schema）、R-001 ~ R-018、阻容值解析、规则级未知项、`rule_configured` 状态 |
-| `scripts/bdrc/datasheet.py` | `datasheet_facts.json` v2 加载（id 唯一/sha256 格式/schema_version）、pin 精确匹配、value/unit/condition/kind 冲突检测、typical 标记 |
+| `scripts/bdrc/rules.py` | 规则规格 `RuleSpec`、`validate_params`（委托 schema）、R-001 ~ R-018、事实强度门控 `_apply_fact_quality/_fact_blockers`、阻容解析、规则级未知项、`rule_configured`/`run_rules` 状态 |
+| `scripts/bdrc/datasheet.py` | `datasheet_facts.json` v1/2/3 加载、显式 kind（缺失为 unspecified）、属性/单位/区间值域校验、1 与 1.0 归一签名、pin 精确匹配与冲突检测 |
+| `scripts/bdrc/io_guard.py` | 只读输出守卫（工程内输出/符号链接/输出文件回指工程一律拒绝），CLI/模板/基准工具共用 |
 | `scripts/bdrc/geometry.py` | 离线焊盘坐标变换与旋转后轴向尺寸、走线/过孔/覆铜边界与 POURED 填充（自适应 ARC 采样、描边）抽取、重复/不完整焊盘记账 |
 | `scripts/bdrc/copper.py` | 铜连通图（同网同层接触建边、通孔/过孔跨层、Union-Find）、焊盘/覆铜多边形布尔与孔洞奇偶、代表点最短路 |
 | `scripts/bdrc/report.py` | 编号分配、证据/未知项去重、DRC 状态段、JSON 与 Markdown 渲染 |

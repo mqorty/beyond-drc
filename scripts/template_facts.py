@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -24,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from bdrc.eprj3 import ProjectError, build_facts  # noqa: E402
+from bdrc.io_guard import ensure_output_safe  # noqa: E402
 from bdrc.rules import is_ground_net, is_supply_pin  # noqa: E402
 
 _DATASHEET_HINTS = [
@@ -59,10 +61,14 @@ def build_templates(facts: dict) -> tuple[dict, dict]:
                 "resistor": comp["designator"], "value": comp.get("value"), "nets": pin_nets,
             })
     control_pins = []
+    control_tokens = {
+        "EN", "ENABLE", "RESET", "NRST", "RST", "MR", "CT", "PG", "PGOOD",
+        "POK", "BOOT", "BOOT0", "FB", "ON", "OFF", "CS", "CE", "SS", "SHDN",
+    }
     for comp in components:
         for pin in comp.get("pins", []):
-            name = str(pin.get("pin") or "").upper()
-            if any(tok in name for tok in ("EN", "RESET", "NRST", "CT", "PG", "PGOOD", "BOOT", "FB")):
+            tokens = {part for part in re.split(r"[^A-Za-z0-9]+", str(pin.get("pin") or "").upper()) if part}
+            if tokens & control_tokens:
                 control_pins.append({
                     "ref": f"{comp['designator']}.{pin.get('pin') or pin.get('pad')}",
                     "designator": comp["designator"], "pad": str(pin.get("pad")),
@@ -81,24 +87,29 @@ def build_templates(facts: dict) -> tuple[dict, dict]:
             "pins": [
                 {"pad": str(p.get("pad")), "pin": p.get("pin"), "net": p.get("net")}
                 for p in comp.get("pins", [])
-            ][:64],
+            ],
         })
     params = {
         "schema_version": 2,
         "_status": "unconfirmed_template",
-        "_note": "由工程 facts 生成候选，不含任何经过确认的数值/手册事实；请用户逐项确认后再用于 review。",
+        "_note": "由工程 facts 生成候选，不含任何经过确认的数值/手册事实；请用户逐项确认、删除 _status 后再用于 review（validate_params 会拒绝未确认模板）。",
         "_candidates": {
             "supply_nets": supply_nets,
-            "signal_nets": signal_nets[:80],
+            "signal_nets": signal_nets[:300],
+            "signal_nets_total": len(signal_nets),
+            "signal_nets_truncated": len(signal_nets) > 300,
             "pullup_candidates": pullup_candidates,
             "control_pins": control_pins,
-            "active_components": ic_candidates,
+            "active_components": ic_candidates[:200],
+            "active_components_total": len(ic_candidates),
+            "active_components_truncated": len(ic_candidates) > 200,
         },
         "pullups": [],
         "rails": {},
         "signals": {},
         "states": {},
         "roles": {},
+        "injection_checks": [],
         "interlocks": [],
         "rc_models": [],
         "protection": [],
@@ -111,7 +122,7 @@ def build_templates(facts: dict) -> tuple[dict, dict]:
     datasheet = {
         "schema_version": 2,
         "_status": "unconfirmed_template",
-        "_note": "facts 为空。请从器件手册逐条填写 value/unit/condition/kind 与 source{file,sha256,revision,page,quote}；kind=typical 不能支撑 P0。",
+        "_note": "facts 为空。请从器件手册逐条填写 value/unit/condition/kind 与 source{file,sha256,revision,page,quote}；缺失 kind 按 unspecified 处理，仅 kind=guaranteed 且条件可核验的事实才能支撑 P0。",
         "_property_hints": _DATASHEET_HINTS,
         "_candidates": ic_candidates,
         "facts": [],
@@ -124,13 +135,16 @@ def main(argv=None) -> int:
     parser.add_argument("project", help=".eprj3 folder or index file")
     parser.add_argument("--out", default="out/templates", help="output directory")
     args = parser.parse_args(argv)
+    out = Path(args.out)
     try:
+        ensure_output_safe(
+            args.project, out, ("params.template.json", "datasheet_facts.template.json")
+        )
         facts = build_facts(args.project)
     except (ProjectError, OSError, ValueError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2
     params, datasheet = build_templates(facts)
-    out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     params_path = out / "params.template.json"
     ds_path = out / "datasheet_facts.template.json"

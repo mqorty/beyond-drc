@@ -76,7 +76,7 @@ def make_ds(entries):
         condition = entry[5] if len(entry) > 5 else None
         item = {
             "id": f"DS-{index:03d}", "mpn": mpn, "pin": pin, "property": prop,
-            "value": value, "unit": unit,
+            "value": value, "unit": unit, "kind": "guaranteed",
             "source": {"file": "demo.pdf", "sha256": "a" * 64, "revision": "A", "page": 1, "quote": "demo"},
         }
         if condition is not None:

@@ -1,9 +1,9 @@
 ---
 name: beyond-drc
-description: 面向嘉立创EDA专业版 .eprj3 工程的只读复核（DRC 之后、打板之前）。离线解析元件/网表/焊盘几何，运行 18 条规则：供电去耦存在性、控制类命名引脚孤立、连接器-IC 位号直连、声明上拉支路与阻值；并在提供 --params 设计意图与 --datasheet 手册事实时核对耐压/相对供电偏移、断电钳位注入与二极管/MOS 反灌路径、上电顺序、PG→EN 互锁、RC 复位释放、TVS/保险丝选型匹配、电源负载余量、去耦距离、散热过孔、禁布区净空与同网络铜层连通性（开路检查）。输出带证据编号的 JSON/Markdown 报告与未知项；可选 --drc 无头调用 lceda-pro 取 PCB DRC 与逐页 ERC。当用户问“这块板 DRC 过了能不能打样”“帮我看看 .eprj3 的耐压/反灌/时序/保护/电源余量/布局”“读一下这个 .eprj3 工程”时使用。缺参数或手册事实时只给未知项，不做仿真或实测。
+description: 面向嘉立创EDA专业版 .eprj3 工程的只读复核（DRC 之后、打板之前）。离线解析元件/网表/焊盘几何，运行 18 条规则：供电去耦存在性、控制类命名引脚孤立、连接器-IC 位号直连、声明上拉支路与阻值；并在提供 --params 设计意图与 --datasheet 手册事实时核对耐压/相对供电偏移、断电钳位注入与二极管/MOS 反灌路径、上电顺序、PG→EN 互锁、RC 复位释放、TVS/保险丝选型匹配、电源负载余量、去耦距离、散热过孔、禁布区净空与同网络铜层连通性（开路检查）。输出带证据编号的 JSON/Markdown 报告与未知项；可选 --drc 无头调用 lceda-pro 取 PCB DRC 与逐页 ERC。当用户问“这块板 DRC 过了能不能打样”“帮我看看 .eprj3 的耐压/反灌/时序/保护/电源余量/布局”“读一下这个 .eprj3 工程”时使用。缺参数或手册事实时只给未知项，不做仿真或实测；手册事实按 kind 区分保证/推荐/典型/模型假设，仅 guarantee+条件可核验事实支撑 P0。
 license: Apache-2.0
 metadata:
-  version: 0.13.0
+  version: 0.14.0
 ---
 
 # beyond-drc
@@ -36,16 +36,19 @@ python scripts/beyond_drc.py review <工程目录或 .eprj3 文件> --drc --out 
 python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/facts
 ```
 
-- `--out` 不能位于工程目录内，否则返回 `ok:false`（退出码 2）。
-- `--params` 支持 `pullups` 与 v0.11 的 `rails/states/signals/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（`geometry.keepouts` 定义禁布区）；格式见 `examples/constraints.example.json`。**所有参数段都在启动时做严格 schema 校验**（未知顶层字段、类型错误、逆序/非有限区间、非法枚举、缺失必填字段均返回 `ok:false`、退出码 2，不会崩溃或静默跳过）；语义层面的位号/引脚/网络名不在工程中则在对应规则里转为未知项。未提供某段时，对应规则在 `rule_runs` 中标记 `not_configured`（不产生发现与未知项）。
-- `--datasheet` 读入 `datasheet_facts.json`（schema_version 1/2），每条事实必须带 `source{file,sha256(64位十六进制),revision,page,quote}`；`id` 唯一、`pin` 精确匹配（带引脚的事实不会匹配其他引脚或元件级查询）；事实的 value/unit/condition/kind 任一不同即按冲突记未知项。`kind="typical"` 的典型值/估算值**不得支撑 P0**，命中时自动降级为 `P2 inferred` 并在 claim 标注“典型值”；缺事实、冲突、单位不符、条件不匹配一律记未知项，不猜测。
-- `scripts/template_facts.py <工程> --out out/templates` 可从工程 facts 生成**未确认**的 `params.template.json` 与 `datasheet_facts.template.json`：只列候选位号/MPN/引脚/网络，所有电气数值与手册来源留空。Agent 必须先向用户逐项确认，不得把模板当作有效事实或已确认参数填入 review。
-- `--drc-all-violations`（配合 `--drc`）：把每个 PCB 的完整违规列表写入 `meta.external.drc.pcb[].result.violations`（默认只保留前 20 条），供标定/差分工作流使用。
-- `--drc` 在工程临时副本上启动 `lceda-pro` 无头会话（实测 4.1.128），逐个 PCB 与逐页原理图取 DRC/ERC。只有全部预期文档都成功返回有效结果、PCB 0 违规且原理图 0 error/fatalError 时 `all_green=true`；任何缺页、打开失败、结果格式异常都会使 `complete=false`、`all_green=false`，并新增一条未知项。本机没有 `lceda-pro` 或调用失败返回 `ok:false`（退出码 2）。**DRC 联合门控**：`--drc` 先于规则运行；若 DRC 报 `Netlist Error`（原理图与 PCB 网表不一致），所有依赖网表/元件属性的 deterministic finding 统一降级为 `P2 inferred` 并加“待验证（DRC 报 Netlist Error…）”，同时新增一条 `about=project` 未知项要求重新同步网表。
+- `--out` 不能位于工程目录内（含符号链接/输出文件回指工程），否则返回 `ok:false`（退出码 2）；`scripts/template_facts.py` 与 `tools/` 派生输出共用同一只读守卫。
+- `--params` 支持 `pullups/rails/signals/states/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（`geometry.keepouts` 定义禁布区）；格式见 `examples/constraints.example.json`。**所有参数段都在启动时做严格 schema 校验**：未知顶层/嵌套字段、类型错误、逆序或非有限区间、非法枚举、缺失必填字段、`timing` 只给 `min_ms` 或互斥的 `min_ms`/`max_ms` 逆序均返回 `ok:false`、退出码 2；`_status="unconfirmed_template"` 的模板会被拒绝。语义层面的位号/引脚/网络名不在工程中则在对应规则里转为未知项。未提供某段时规则标记 `not_configured`（不产生发现与未知项）；`--drc-all-violations` 必须与 `--drc` 同时使用。
+- `--datasheet` 读入 `datasheet_facts.json`（schema_version 1/2/3；v3 要求每条显式 kind），每条事实必须带 `source{file,sha256(64位十六进制),revision,page,quote}`；`id` 唯一、`pin` 精确匹配、1 与 1.0 归一后比较；`value/unit/condition/kind` 任一不同即冲突记未知项。`kind` 取值：`guaranteed`（手册保证的绝对最大/限制额定）、`recommended`（推荐工作范围）、`typical`（典型值）、`assumed`（建模假设，如把 ESD 二极管导通边界当作钳位模型）、`unspecified`（未声明，默认）。**只有 `kind="guaranteed"` 且无无法离线核验的 condition 键的事实才能支撑 P0**；`typical` 降级 P2 inferred，`recommended/assumed/unspecified` 或带未核验环境条件把 P0 降为 P1 inferred，并在 claim 说明依据哪条事实。
+- 手册事实按属性校验值域/单位：电压属性必须 V、电流属性 A/mA、模型必须带 type 与有限 vf_v；倒置/NaN 范围、错误单位、非法 schema 直接拒绝。器件 MPN 优先：有 manufacturer_part 时只用该 MPN 匹配手册，不退回库标题 device。
+- `scripts/template_facts.py <工程> --out out/templates` 从工程 facts 生成**未确认**的 `params.template.json` 与 `datasheet_facts.template.json`：只列候选位号/MPN/引脚/网络（已含 `injection_checks` 占位），所有数值/来源留空并带 `_status`；Agent 必须先逐项向用户确认并删除 `_status`，模板本身不能通过校验。
+- `--drc-all-violations`（配合 `--drc`）：把每个 PCB 的完整违规列表写入 `meta.external.drc.pcb[].result.violations` 并校验长度与 `totalCount` 一致（默认只保留前 20 条）。
+- `--drc` 在工程临时副本上启动 `lceda-pro` 无头会话（实测 4.1.128），预期 PCB/原理图页数取自 `.eprj3` 索引并逐个打开，任何缺页/打开失败/结果结构异常/完整列表长度不符都会使 `complete=false`、`all_green=false` 并新增未知项。**DRC 联合门控**：`--drc` 先于规则运行；若 DRC 报 `Netlist Error`，依赖网表/元件属性的 deterministic finding（除仅依赖参数的 R-009）降级：P0/P1/P2→`P2 inferred`，INFO 保留 INFO 但 channel 改 inferred，并新增 `about=project` 未知项要求重新同步网表。
 - 缺少工程文件或脚本不存在：直接说明，不得编造带 `E-` 编号的结论，也不得引用旧报告。
 
-输出：`report.json`（`schema_version` / `meta` / `summary` / `rule_runs` / `missing_inputs` / `findings` / `unknowns` / `evidence`）与 `report.md`（结论、覆盖、DRC 状态、发现、未知项、验证清单、证据索引、覆盖范围）。
-- `rule_runs[]` 每条规则含 `configured` 与 `status`：`not_configured`（未提供所需参数，规则**不会被执行**，也不产生未知项）、`evaluated`（已检查且无发现）、`evaluated_with_unknowns`（有发现或存在残留未知项，如 R-001/012/013/016/017）、`abstained`（有输入但无结论、全部落入未知项）。每条 finding 另有稳定结构指纹 `fingerprint` 与只读建议 `suggestion{action,requires_confirmation,note}`（不会自动修改工程）。`summary.coverage` 给出 `rules_configured/rules_evaluated/rules_abstained/rules_not_configured` 等计数；`missing_inputs[]` 列出未配置规则还缺什么输入，Agent 应据此向用户提出最小补充问题，而不是笼统说“都检查过了”。
+输出：`report.json`（`schema_version="1.1"` / `meta` / `summary` / `rule_runs` / `missing_inputs` / `next_questions` / `findings` / `unknowns` / `evidence`）与 `report.md`（结论、覆盖、DRC 状态、发现、未知项、下一步问题、验证清单、证据索引、覆盖范围）。
+- `rule_runs[]`：`not_configured`（未提供输入，不执行、不产生未知）、`evaluated`（已检查无发现）、`evaluated_with_unknowns`（有发现，或仅剩固定/残留未知项如 R-001 固定范围说明、R-016 层跨度说明）、`abstained`（有输入但未形成任何 finding，仅由动态缺失项构成）。
+- `findings[]`：`fingerprint` 仅由规则与结构身份（位号/焊盘/网络/事实 ID/归一化参数定位，不含文件路径与数组下标）生成，参数文件名或数组重排不改变指纹；`target_key`、`reason_code`（如 `abs_max_voltage.violation`）与只读 `suggestion{action,requires_confirmation=true,note}`。
+- `unknowns[]`：`id/about/target/field/reason_code/missing/how_to_get`；`next_questions[]` 把未配置输入和未知项汇总成 `{id, rule, target, field, reason_code, question, how_to_get}`，Agent 应直接逐条向用户提问并据答复补参数/手册事实，而不是笼统说“都检查过了”。
 
 ## Agent 决策流程
 
@@ -63,7 +66,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 4. 单列未知项 `U-xxx`：缺什么、怎么补；最后给验证清单与证据索引。
 5. 覆盖表必须如实：`rules_configured` 才表示规则有输入；未配置的规则（`not_configured`）不得说成“已检查”或“通过”，应结合 `missing_inputs` 向用户说明还缺哪些参数/手册事实；`abstained` 表示因缺数据未下结论。
 
-## 规则表（v0.11）
+## 规则表（v0.14）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 | 输入 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -73,18 +76,18 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 | R-004 | FC-I04 | 声明的上拉网络缺少至声明电源轨的电阻支路，或并联等效阻值超出声明范围 | deterministic | P1 / P2 | facts + params |
 | R-005 | FC-I01 | 网络电压区间超过引脚手册绝对最大额定 | deterministic/inferred | P0 / P2 | facts + params + datasheet |
 | R-006 | FC-I01 | 信号相对本地供电偏移区间超过手册允许值（多电源域必须用 `roles.supply_pin/supply_net` 绑定；下限确定越界 P0，区间跨界 P2 inferred） | deterministic/inferred | P0 / P2 | facts + params + datasheet |
-| R-007 | FC-P02 | 断电钳位注入电流区间超过引脚允许注入电流 | deterministic/inferred | P0 / P1 | facts + params + datasheet |
-| R-008 | FC-P02 | 声明状态下已上电轨到断电轨存在模型化反灌路径 | inferred | P1 | facts + params |
-| R-009 | FC-P07 | 声明上电顺序区间不满足最小间隔 | deterministic/inferred | P1 / P2 | params |
-| R-010 | FC-P07 | 声明的 PG→EN 硬件互锁缺失或连接不符 | deterministic/inferred | P1 | facts + params |
-| R-011 | FC-P07 | RC 复位释放时间估算超出声明范围（理想阶跃一阶 RC） | inferred | P1 / P2 | facts + params |
-| R-012 | FC-P04 | TVS 的 VRWM/Vc 与正常电压或允许瞬态不匹配（Vc 仅按同脉冲同电流（μs/us 归一）条件点判断；手册最大保证值超限为 P1 选型保证缺口，不宣称实际必然过压；更高电流点记未知项；回流端须接地） | deterministic/inferred | P1 / P2 | facts + params + datasheet |
-| R-013 | FC-P04 | 保险丝未串联/被直流通路旁路（仅 ≤1Ω 电阻/电感/磁珠；电容与未建模方向的 D/Q 不计）/额定电压或分断能力不足/预熔-切断时间超限（区间跨界降级为 inferred） | deterministic/inferred | P0 / P1 / P2 | facts + params + datasheet |
-| R-014 | FC-P01 | 按声明负载最大合计（假设同时工作）超出源器件额定/降额能力（要求 `complete=true`、`source_pin` 或输出类引脚名确认输出端、负载位号存在且非负） | deterministic/inferred | P0 / P1 / P2 | facts + params + datasheet |
-| R-015 | FC-G01 | 去耦电容焊盘中心距超过声明阈值 | deterministic | P1 | facts + params + geometry |
-| R-016 | FC-G02 | 散热焊盘区域同网络过孔数少于声明要求 | deterministic | P1 | facts + params + geometry |
-| R-017 | FC-G03 | 禁布区内存在被禁止的走线/过孔/覆铜/器件（POURED 填充+孔洞奇偶） | deterministic | P1 | facts + params + geometry |
-| R-018 | FC-I08 | 同网络焊盘在铜层未连通/疑似未连通（分成多个连通组）：无过孔、无覆铜、仅轴对齐矩形焊盘与走线的简单路径已通过 CAL-B 标定，可给 P1 deterministic；含过孔/覆铜/非轴对齐焊盘仍为 P1 inferred | deterministic/inferred | P1 | facts + geometry |
+| R-007 | FC-P02 | 断电钳位注入电流区间超过引脚允许值；钳位模型仅为 `assumed/typical` 时只能给 P1 inferred（“模型假设”），不称保证下限 | deterministic/inferred | P0 / P1 | facts + params + datasheet |
+| R-008 | FC-P02 | 声明状态下已上电轨到断电轨存在模型化方向可达路径（方向可达≠实际导通，未建模压降/偏置/负载） | inferred | P1 | facts + params |
+| R-009 | FC-P07 | 声明上电顺序区间不满足最小间隔（拒绝 first==second、空 timing、别名冲突） | deterministic/inferred | P1 / P2 | params |
+| R-010 | FC-P07 | 声明的 PG→EN 硬件互锁缺失或连接不符；桥接电阻也检查有效极性 | deterministic/inferred | P1 | facts + params |
+| R-011 | FC-P07 | RC 复位释放时间估算超出声明范围（理想阶跃一阶 RC；未声明容差时列未知项，阻容多页值冲突弃判） | inferred | P1 / P2 | facts + params |
+| R-012 | FC-P04 | TVS VRWM/Vc 匹配；回流端未确认接地时停止依赖端压的判定；Vc 只认同脉冲同电流条件点，声明允许值超限为 P1 选型保证缺口 | deterministic/inferred | P1 / P2 | facts + params + datasheet |
+| R-013 | FC-P04 | 一次性保险丝串联/直流通路旁路/额定电压与分断能力区间/预熔-切断时间；PPTC 事实（`ptc.*`）不适用，直接弃判 | deterministic/inferred | P0 / P1 / P2 | facts + params + datasheet |
+| R-014 | FC-P01 | 同时工作负载预算：最小合计>额定才 P0；仅预算上界超额定为 P1 inferred 保证缺口；需 `complete=true`、输出脚、负载确实经直流通路接该轨 | deterministic/inferred | P0 / P1 / P2 | facts + params + datasheet |
+| R-015 | FC-G01 | 去耦电容焊盘中心距超过声明阈值（重复焊盘号/目标不唯一/电容未接地弃判） | deterministic | P1 | facts + params + geometry |
+| R-016 | FC-G02 | 散热焊盘区域同网络过孔数少于声明要求（按旋转后标称轮廓判断，非轴向包围盒；层跨度残留未知项） | deterministic | P1 | facts + params + geometry |
+| R-017 | FC-G03 | 禁布区内走线/过孔/覆铜/器件：走线与旋转矩形焊盘精确相交；非矩形焊盘仅包围盒重叠为 P2 inferred | deterministic/inferred | P1 / P2 | facts + params + geometry |
+| R-018 | FC-I08 | 同网络焊盘在铜层未连通/疑似未连通：仅当无过孔/覆铜/近似焊盘且无未解析图元/未知项时给 P1 deterministic（CAL-B 标定）；含过孔/覆铜/非轴对齐焊盘/缺几何/未解析图元为 inferred 或未知项 | deterministic/inferred | P1 | facts + geometry |
 
 ## 边界
 
@@ -93,9 +96,10 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 - 器件手册参数不凭记忆填写：未知即 `U-xxx`，获取方式写入未知项与 finding 的验证字段。
 - 规则按失效类别组织，不绑定具体位号或芯片型号；设计意图来自 `--params`，手册事实来自 `--datasheet`。
 - 数值一律区间化：仅当区间下限确定越界时才 deterministic P0；区间跨阈值记 inferred（P1/P2），不使用经验默认值（如“去耦必须 <2mm”）。
-- 手册事实分保证值/典型值：`kind="typical"` 不得支撑 P0；同条件/引脚/单位/条件冲突一律弃判。
-- 独立标定：`tools/calibration.py` 在公开 fixture 副本上通过 lceda-pro 读回坐标、手算距离与 DRC 差分验证 CAL-A/B/C/D（24/24，见 `docs/calibration-result.md`）；R-018 仅对简单路径给 deterministic，含过孔/覆铜仍为 inferred；R-012/R-013 入口顺序遇覆铜或额外 T 分支焊盘按未知项弃判。
-- 几何能力限定为已标定的双层正片板（层 1/2）：焊盘用旋转后的轴向包围盒，POURED 填充按外环+孔洞奇偶拆分独立铜岛、描边按折线拆分，ARC 按误差 ≤0.01mm 自适应采样；多层/负片内电层/盲埋孔（层跨度未知）、重复焊盘号、非金属化孔带网络、不可解析覆铜均记未知项，不硬下结论。R-018 铜层开路为近似几何结论（P1 inferred）。
+- 手册事实分保证/推荐/典型/假设/未声明：只有 `guaranteed` 且条件可核验才可支撑 P0；缺失 kind 按 unspecified 处理，`typical` 降 P2 inferred，`recommended/assumed/unspecified` 或环境条件无法核验降 P1 inferred；同条件/引脚/单位冲突一律弃判。
+- 多页原理图缺失页或 Value/MPN 冲突会进入 `about=project` 未知项；R-004/R-011 对应冲突器件弃判。
+- 独立标定：`tools/calibration.py` 在公开 fixture 副本上通过 lceda-pro 坐标回读、手算距离与完整违规列表差分验证 CAL-A/B/C/D（结果见 `docs/calibration-result.md`）；R-018 仅对无过孔/覆铜/近似焊盘且几何完整的简单路径给 deterministic；R-012/R-013 入口顺序遇覆铜/额外分支焊盘按未知项弃判。
+- 几何能力限定为已标定的双层正片板（层 1/2）：焊盘轮廓按旋转后标称尺寸（R-016 精确、R-017 SAT；非矩形仅包围盒并降 P2 inferred），POURED 多铜岛/孔洞奇偶与描边拆分，ARC 弦高 ≤0.01mm；缺坐标/缺失宽高/不可解析图元记未知项并阻断 `exact_simple`。
 - 结论限定在本版本规则与已读取数据范围内；单工程只支持一个有效（非空）PCB 板，多个非空 PCB 板直接报错。
 
 ## 参考

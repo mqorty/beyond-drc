@@ -111,6 +111,12 @@ def _scalar_or_range(value, path: str, *, positive=False, nonneg=False):
     return number, number
 
 
+def _check_keys(obj: dict, allowed, path: str) -> None:
+    unknown = sorted(k for k in obj if k not in allowed and not str(k).startswith("_") and k not in ("note", "description", "name"))
+    if unknown:
+        _err(path, f"含未知字段 {unknown}；允许字段：{sorted(allowed)}")
+
+
 def _dict(value, path: str) -> dict:
     if not isinstance(value, dict):
         _err(path, "必须是对象")
@@ -127,6 +133,7 @@ def _check_pullups(value):
     for index, spec in enumerate(_list(value, "pullups")):
         where = f"pullups[{index}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"net", "rail", "min_ohm", "max_ohm"}, where)
         for key in ("net", "rail"):
             if key not in spec:
                 _err(f"{where}.{key}", "缺少必填字段")
@@ -143,6 +150,7 @@ def _check_rails(value):
     for net, spec in _dict(value, "rails").items():
         where = f"rails[{net}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"voltage_v"}, where)
         if "voltage_v" not in spec:
             _err(f"{where}.voltage_v", "缺少必填字段（电压区间 [min,max] V）")
         _range(spec["voltage_v"], f"{where}.voltage_v")
@@ -152,6 +160,7 @@ def _check_signals(value):
     for net, spec in _dict(value, "signals").items():
         where = f"signals[{net}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"high_v", "low_v", "active_states"}, where)
         if "high_v" not in spec:
             _err(f"{where}.high_v", "缺少必填字段（高电平区间 [min,max] V）")
         _range(spec["high_v"], f"{where}.high_v")
@@ -181,6 +190,9 @@ def _check_roles(value):
     for designator, role in _dict(value, "roles").items():
         where = f"roles[{designator}]"
         role = _dict(role, where)
+        _check_keys(role, {"role", "supply_net", "supply_pin", "supply_by_pad", "target", "pad",
+                           "min_vias", "min_hole_mm", "net", "anode", "cathode", "source",
+                           "drain", "channel"}, where)
         kind = role.get("role")
         if kind is not None:
             _text(kind, f"{where}.role")
@@ -235,6 +247,7 @@ def _check_injection_checks(value):
     for index, spec in enumerate(_list(value, "injection_checks")):
         where = f"injection_checks[{index}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"net", "victim", "off_voltage_v", "driver_voltage_v", "total_resistance_ohm"}, where)
         _ref(spec.get("victim"), f"{where}.victim")
         if spec.get("net") is not None:
             _text(spec["net"], f"{where}.net")
@@ -252,6 +265,7 @@ def _check_interlocks(value):
     for index, spec in enumerate(_list(value, "interlocks")):
         where = f"interlocks[{index}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"pg", "en", "pg_active_level", "en_active_level"}, where)
         _ref(spec.get("pg"), f"{where}.pg")
         _ref(spec.get("en"), f"{where}.en")
         for key in ("pg_active_level", "en_active_level"):
@@ -265,6 +279,8 @@ def _check_rc_models(value):
     for index, spec in enumerate(_list(value, "rc_models")):
         where = f"rc_models[{index}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"name", "target", "resistor", "capacitor", "vstep_v", "vth_v",
+                           "r_tolerance", "c_tolerance", "min_release_ms", "max_release_ms"}, where)
         _ref(spec.get("target"), f"{where}.target")
         _text(spec.get("resistor"), f"{where}.resistor")
         _text(spec.get("capacitor"), f"{where}.capacitor")
@@ -294,6 +310,7 @@ def _check_protection(value):
     for index, spec in enumerate(_list(value, "protection")):
         where = f"protection[{index}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"net", "entry", "victim", "device", "pulse", "peak_a", "allow_transient_v"}, where)
         _text(spec.get("net"), f"{where}.net")
         _ref(spec.get("entry"), f"{where}.entry")
         _ref(spec.get("victim"), f"{where}.victim")
@@ -310,6 +327,8 @@ def _check_fuses(value):
     for index, spec in enumerate(_list(value, "fuses")):
         where = f"fuses[{index}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"device", "input", "output", "circuit_voltage_v",
+                           "short_circuit_current_a", "max_clear_ms"}, where)
         _text(spec.get("device"), f"{where}.device")
         _ref(spec.get("input"), f"{where}.input")
         _ref(spec.get("output"), f"{where}.output")
@@ -325,13 +344,22 @@ def _check_timing(value):
     for event, raw in _dict(value, "timing").items():
         where = f"timing[{event}]"
         if isinstance(raw, dict):
-            matched = False
-            for key in ("valid_ms", "time_ms", "delay_ms", "min_ms", "max_ms", "min", "max"):
-                if key in raw:
-                    matched = True
-                    _scalar_or_range(raw[key], f"{where}.{key}", nonneg=True)
-            if not matched:
-                _err(where, "时间对象必须包含 valid_ms/time_ms/min_ms/max_ms 等时间区间字段")
+            _check_keys(raw, {"valid_ms", "time_ms", "delay_ms", "min_ms", "max_ms", "min", "max"}, where)
+            range_keys = [k for k in ("valid_ms", "time_ms", "delay_ms") if k in raw]
+            if len(range_keys) > 1:
+                _err(where, f"同时给出多个等效区间字段 {range_keys}，无法确定采用哪一个")
+            if range_keys:
+                _scalar_or_range(raw[range_keys[0]], f"{where}.{range_keys[0]}", nonneg=True)
+            if ("min_ms" in raw) != ("max_ms" in raw):
+                _err(where, "min_ms 与 max_ms 必须同时给出")
+            if ("min" in raw) != ("max" in raw):
+                _err(where, "min 与 max 必须同时给出")
+            if "min_ms" in raw:
+                _range([raw["min_ms"], raw["max_ms"]], f"{where}.min_ms/max_ms", nonneg=True)
+            if "min" in raw:
+                _range([raw["min"], raw["max"]], f"{where}.min/max", nonneg=True)
+            if not (range_keys or "min_ms" in raw or "min" in raw or "max_ms" in raw or "max" in raw):
+                _err(where, "时间对象必须包含 valid_ms/time_ms/delay_ms 或成对 min_ms/max_ms、min/max")
         else:
             _scalar_or_range(raw, where, nonneg=True)
 
@@ -340,6 +368,7 @@ def _check_sequence_requirements(value):
     for index, spec in enumerate(_list(value, "sequence_requirements")):
         where = f"sequence_requirements[{index}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"first", "second", "min_delay_ms"}, where)
         _text(spec.get("first"), f"{where}.first")
         _text(spec.get("second"), f"{where}.second")
         if "min_delay_ms" not in spec:
@@ -351,6 +380,7 @@ def _check_power_budget(value):
     for rail, spec in _dict(value, "power_budget").items():
         where = f"power_budget[{rail}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"source", "source_pin", "loads_ma", "reserve_ratio", "complete"}, where)
         _text(spec.get("source"), f"{where}.source")
         if spec.get("source_pin") is not None:
             value = spec["source_pin"]
@@ -375,6 +405,7 @@ _KEEPOUT_FORBID = ("tracks", "vias", "pours", "components")
 
 def _check_geometry(value):
     geo = _dict(value, "geometry")
+    _check_keys(geo, {"decap_max_mm", "thermal_via_min", "keepouts"}, "geometry")
     if geo.get("decap_max_mm") is not None:
         _number(geo["decap_max_mm"], "geometry.decap_max_mm", positive=True)
     if geo.get("thermal_via_min") is not None:
@@ -384,6 +415,8 @@ def _check_geometry(value):
     for index, spec in enumerate(_list(geo["keepouts"], "geometry.keepouts")):
         where = f"geometry.keepouts[{index}]"
         spec = _dict(spec, where)
+        _check_keys(spec, {"name", "bbox_mm", "component", "margin_mm", "layers", "forbid",
+                           "exempt_components", "exempt_nets"}, where)
         has_bbox = spec.get("bbox_mm") is not None
         has_comp = spec.get("component") is not None
         if has_bbox:
@@ -450,6 +483,8 @@ def validate_params(params) -> None:
     unknown = sorted(k for k in set(params) - TOP_LEVEL_KEYS if not str(k).startswith("_"))
     if unknown:
         raise ValueError(f"params 含未知顶层字段：{', '.join(unknown)}")
+    if params.get("_status") == "unconfirmed_template":
+        raise ValueError("params._status=unconfirmed_template：这是未确认模板，不能直接用于 review；请先逐项确认并填写数值后删除 _status")
     if "schema_version" in params and params["schema_version"] is not None:
         version = params["schema_version"]
         if isinstance(version, bool) or not isinstance(version, int) or version not in (1, 2):

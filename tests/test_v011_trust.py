@@ -40,7 +40,7 @@ def comp(designator, pins, device="PART", mpn=None, value=None):
     }
 
 
-def make_ds(entries, kind=None):
+def make_ds(entries, kind="guaranteed"):
     facts = []
     for index, entry in enumerate(entries, 1):
         mpn, pin, prop, value, unit = entry[:5]

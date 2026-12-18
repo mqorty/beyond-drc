@@ -55,6 +55,7 @@ def make_ds(entries):
             "property": prop,
             "value": value,
             "unit": unit,
+            "kind": "guaranteed",
             "source": {
                 "file": "demo.pdf", "sha256": "a" * 64, "revision": "A",
                 "page": 1, "quote": "demo quote",
@@ -275,7 +276,17 @@ class EnableInterlockTests(unittest.TestCase):
         params = {"interlocks": [{"pg": "U1.PG", "en": "U2.EN"}]}
         self.assertEqual(rule_enable_interlock(f, params), ([], []))
 
-    def test_bridging_resistor_passes(self):
+    def test_bridging_resistor_with_same_polarity_passes(self):
+        comps = [
+            comp("U1", [(4, "PG", "PG")]),
+            comp("U2", [(5, "EN", "EN")]),
+            comp("R7", [(1, "1", "PG"), (2, "2", "EN")]),
+        ]
+        f = facts(comps, nets_of(comps))
+        params = {"interlocks": [{"pg": "U1.PG", "en": "U2.EN", "pg_active_level": "high", "en_active_level": "high"}]}
+        self.assertEqual(rule_enable_interlock(f, params), ([], []))
+
+    def test_bridging_resistor_without_polarity_is_unknown(self):
         comps = [
             comp("U1", [(4, "PG", "PG")]),
             comp("U2", [(5, "EN", "EN")]),
@@ -283,7 +294,21 @@ class EnableInterlockTests(unittest.TestCase):
         ]
         f = facts(comps, nets_of(comps))
         params = {"interlocks": [{"pg": "U1.PG", "en": "U2.EN"}]}
-        self.assertEqual(rule_enable_interlock(f, params), ([], []))
+        hits, unknowns = rule_enable_interlock(f, params)
+        self.assertEqual(hits, [])
+        self.assertTrue(any("无法核对桥接极性" in u["missing"] for u in unknowns))
+
+    def test_bridging_resistor_with_opposite_polarity_is_p1(self):
+        comps = [
+            comp("U1", [(4, "PG", "PG")]),
+            comp("U2", [(5, "EN", "EN")]),
+            comp("R7", [(1, "1", "PG"), (2, "2", "EN")]),
+        ]
+        f = facts(comps, nets_of(comps))
+        params = {"interlocks": [{"pg": "U1.PG", "en": "U2.EN", "pg_active_level": "high", "en_active_level": "low"}]}
+        hits, _ = rule_enable_interlock(f, params)
+        self.assertEqual(len(hits), 1)
+        self.assertIn("相反", hits[0]["claim"])
 
     def test_disconnected_interlock_is_inferred(self):
         params = {"interlocks": [{"pg": "U1.PG", "en": "U2.EN"}]}
@@ -347,7 +372,7 @@ class RcResetReleaseTests(unittest.TestCase):
 
     def test_release_too_fast_is_p1(self):
         hits, unknowns = rule_rc_reset_release(self._facts(), self._params(min_release_ms=1.0))
-        self.assertEqual(unknowns, [])
+        self.assertTrue(any("r_tolerance" in u["missing"] for u in unknowns))
         self.assertEqual(len(hits), 1)
         self.assertEqual((hits[0]["rule"], hits[0]["severity"], hits[0]["channel"]), ("R-011", "P1", "inferred"))
         self.assertIn("理想阶跃一阶 RC 估算", hits[0]["claim"])
@@ -399,7 +424,7 @@ class RcResetReleaseTests(unittest.TestCase):
     def test_missing_requirement_is_unknown(self):
         hits, unknowns = rule_rc_reset_release(self._facts(), self._params())
         self.assertEqual(hits, [])
-        self.assertIn("min_release_ms", unknowns[0]["missing"])
+        self.assertTrue(any("min_release_ms" in u["missing"] for u in unknowns))
 
     def test_capacitor_not_to_ground_is_unknown(self):
         f = self._facts()
