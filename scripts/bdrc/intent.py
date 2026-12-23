@@ -352,6 +352,37 @@ def build_intent_plan(facts, bf) -> dict:
             if not any(item["net"] == net for item in hs_candidates):
                 hs_candidates.append({"net": net, "why": f"时钟 {clock['designator']}"})
 
+    length_group_candidates = []
+    seen_groups = set()
+
+    def add_group(why, group_nets):
+        key = frozenset(group_nets)
+        if len(group_nets) >= 2 and key not in seen_groups:
+            seen_groups.add(key)
+            length_group_candidates.append({"why": why, "nets": list(group_nets)})
+
+    for interface in bf.get("interfaces") or []:
+        base = [
+            signal["net"]
+            for signal in (interface.get("signals") or [])
+            if signal.get("role") in hs_roles
+        ]
+        if len(base) >= 2:
+            add_group(f"接口 {interface['designator']} 的 {len(base)} 个高速信号（连接器侧）", base)
+            base_set = set(base)
+            far = []
+            for item in series:
+                nets = item.get("nets") or []
+                if len(nets) != 2:
+                    continue
+                a, b = nets
+                if a in base_set and b not in far:
+                    far.append(b)
+                elif b in base_set and a not in far:
+                    far.append(a)
+            if len(far) >= 2:
+                add_group(f"接口 {interface['designator']} 信号经串阻后的网络", far)
+
     candidates = {
         "roles_supply": roles_supply,
         "decoupling_targets": decoupling,
@@ -366,10 +397,11 @@ def build_intent_plan(facts, bf) -> dict:
                 {"p": item["pair"][0], "n": item["pair"][1]}
                 for item in (bf.get("differential_pairs") or [])
             ],
+            "length_group_candidates": length_group_candidates,
             "note": (
                 "routing 约束（max_length_mm/max_vias/layers/线宽/max_skew_mm/coupled/"
-                "reference_nets/max_plane_gap_mm）必须由用户声明数值，本工具不自动填写；"
-                "格式见 examples/routing.example.json"
+                "reference_nets/max_plane_gap_mm/max_stub_mm/topology/length_groups 的 max_delta_mm）"
+                "必须由用户声明数值，本工具不自动填写；格式见 examples/routing.example.json"
             ),
         },
         "rc_reset": [
@@ -629,7 +661,8 @@ def render_intent_draft_markdown(plan: dict) -> str:
     routing = candidates.get("routing") or {}
     lines.append(
         f"- routing 高速/差分（需用户声明约束）：高速候选 {len(routing.get('high_speed_candidates') or [])} 个网，"
-        f"差分对 {len(routing.get('differential_pairs') or [])} 对（格式见 examples/routing.example.json）"
+        f"差分对 {len(routing.get('differential_pairs') or [])} 对，"
+        f"等长组候选 {len(routing.get('length_group_candidates') or [])} 组（格式见 examples/routing.example.json）"
     )
     lines.append("")
     lines.append(
@@ -701,7 +734,8 @@ def render_intent_markdown(result: dict) -> str:
     routing = candidates.get("routing") or {}
     lines.append(
         f"- routing 高速/差分（需用户声明约束）：高速候选 {len(routing.get('high_speed_candidates') or [])} 个网，"
-        f"差分对 {len(routing.get('differential_pairs') or [])} 对"
+        f"差分对 {len(routing.get('differential_pairs') or [])} 对，"
+        f"等长组候选 {len(routing.get('length_group_candidates') or [])} 组"
     )
     lines.append("")
     return "\n".join(lines)

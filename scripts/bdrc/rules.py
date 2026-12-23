@@ -24,6 +24,12 @@ from .routing import (
     rule_high_speed_routing,
     rule_reference_plane,
 )
+from .topology import (
+    length_groups_configured,
+    rule_length_group,
+    rule_routing_topology,
+    topology_configured,
+)
 
 
 @dataclass(frozen=True)
@@ -56,6 +62,8 @@ RULES = (
     RuleSpec("R-019", "FC-G04", "差分对走线不同层/长度差/过孔/线宽/耦合比例不满足声明", "rule_diff_pair_routing"),
     RuleSpec("R-020", "FC-G05", "高速网走线长度/过孔/层/线宽不满足声明", "rule_high_speed_routing"),
     RuleSpec("R-021", "FC-G06", "高速/差分走线下方参考平面存在超过声明的缺口", "rule_reference_plane"),
+    RuleSpec("R-022", "FC-G07", "高速/差分网存在超过声明的桩线/分支或违反点到点拓扑", "rule_routing_topology"),
+    RuleSpec("R-023", "FC-G08", "等长组内走线长度差超过声明 max_delta_mm", "rule_length_group"),
 )
 
 RULE_UNKNOWNS = {
@@ -102,6 +110,28 @@ RULE_UNKNOWNS = {
                 "未计算实际特征阻抗、载流与端接（.eprj3 不含叠层/介质参数）"
             ),
             "how_to_get": "按叠层与介质参数复核阻抗；载流与端接按器件手册核对",
+            "residual": True,
+        }
+    ],
+    "R-022": [
+        {
+            "about": "R-022",
+            "missing": (
+                "拓扑仅由走线中心线/端点、过孔与焊盘中心构建（端点容差 0.02mm），"
+                "未建模焊盘内走线、器件内部连接与鼠线；桩线长度为铜中心线长度"
+            ),
+            "how_to_get": "结合原理图与实际走线复核分支/桩线；关键高速网建议点到点布线",
+            "residual": True,
+        }
+    ],
+    "R-023": [
+        {
+            "about": "R-023",
+            "missing": (
+                "等长仅按走线中心线总长比较（不含过孔垂直段），未折算叠层介质传播延迟与过孔延时；"
+                "未核对组内拓扑（串联端接/分支）"
+            ),
+            "how_to_get": "按叠层与介质参数复核实际传播延迟差；必要时用 SI 工具核对组内匹配",
             "residual": True,
         }
     ],
@@ -4244,6 +4274,10 @@ def rule_configured(rule_id, params):
             hs = routing.get("high_speed") if isinstance(routing.get("high_speed"), dict) else {}
             return isinstance(hs.get("nets"), dict) and bool(hs.get("nets"))
         return reference_plane_configured(params)
+    if rule_id == "R-022":
+        return topology_configured(params)
+    if rule_id == "R-023":
+        return length_groups_configured(params)
     return False
 
 

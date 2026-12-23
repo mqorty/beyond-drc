@@ -215,6 +215,14 @@
 - 测试 342→379（`tests/test_v017_routing.py` 37 项）；全量通过；benchmark_v2 30/30、重放 16/16、工程基准 13/13、公开复现 OK；版本 0.17.0。
 - 下一步候选：R-019~21 的边界补齐（高速网拓扑/分支桩线、等长组内匹配、更精细的耦合段判定、多层/内电层参考平面）；其余 B 类（线宽/过孔载流、爬电距离、ESD 路径、ESD/晶振走线区）；以及断言的“阻抗数值”需叠层参数文件输入。
 
+## D-033 v0.18.0 高速网桩线/分支拓扑（R-022）与等长组匹配（R-023）（2026-12-23）
+- 承 D-032 的下一步（用户拍板“先做高速网桩线/分支拓扑和等长组内匹配”）：新增 `scripts/bdrc/topology.py` 与两条规则，`rules.py` 注册 RULES/RULE_UNKNOWNS/rule_configured，`report.py` 补 action/reason_code/缺输入，`schema.py` 扩 `max_stub_mm`/`topology`/`length_groups` 校验。
+- R-022（FC-G07）：对声明 `max_stub_mm` 或 `topology` 的高速网/差分对成员网建铜层拓扑树（走线中心线端点 0.02mm 容差切分、过孔、焊盘中心；通孔焊盘按标签去重终端计数）；`point_to_point` 要求恰 2 个焊盘终端且无分支；`max_stub_mm` 限制偏离直径主路径的分支长度与悬空桩线长度；环路/多连通/终端不足记未知；长度口径=中心线，几何不完备降 inferred。
+- R-023（FC-G08）：`routing.length_groups[]`（nets≥2 不重复，max_delta_mm 正数）比较组内中心线总长，最长−最短超限 → P1 deterministic（不完备降 inferred）；成员无走线 → 未知并放弃该组。
+- 测试 379→402（`tests/test_v018_topology.py` 23 项）；同步 test_rules/test_report/test_v011/test_v017 计数与 public-case expected（23 规则，R-022/R-023 not_configured）；fixture + routing.example（新增 SCLK point_to_point/max_stub_mm 与 SPI 等长组）实测：R-022 0 发现通过、R-023 1 条 deterministic（CS# 14.025 vs MISO 13.173，差 0.852mm > 0.2）；XTALI 声明 point_to_point 命中 3 个焊盘终端（C20.1/U1.XTALI/Y1.OSC1）。
+- 验证：402 测试全过；benchmark_v2 30/30、重放 16/16、工程基准 13/13、公开复现 OK；发布包 dist/beyond-drc-0.18.0.zip（40 文件，sha256 105f9f9b…）；版本 0.18.0。
+- 仍未做：蛇形等长几何质量、等长相对目标长度/tolerance、桩线到过孔残桩的精确建模、多层/内电层、载流/爬电/ESD、欧姆级阻抗（需叠层参数）。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

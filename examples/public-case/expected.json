@@ -10,12 +10,12 @@
     "unknowns": 4
   },
   "coverage": {
-    "rules_total": 21,
+    "rules_total": 23,
     "rules_configured": 5,
     "rules_executed": 5,
     "rules_evaluated": 5,
     "rules_abstained": 0,
-    "rules_not_configured": 16,
+    "rules_not_configured": 18,
     "rules_with_findings": 4,
     "rules_with_unknowns": 3,
     "components": 42,
@@ -144,6 +144,18 @@
     },
     {
       "rule": "R-021",
+      "findings": 0,
+      "unknowns": 0,
+      "status": "not_configured"
+    },
+    {
+      "rule": "R-022",
+      "findings": 0,
+      "unknowns": 0,
+      "status": "not_configured"
+    },
+    {
+      "rule": "R-023",
       "findings": 0,
       "unknowns": 0,
       "status": "not_configured"

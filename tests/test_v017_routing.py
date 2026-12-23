@@ -134,10 +134,10 @@ class RoutingSchemaTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=str(bad)):
                 validate_params(bad)
 
-    def test_rule_registry_has_three_new_rules(self):
+    def test_rule_registry_has_routing_rules(self):
         ids = [spec.id for spec in RULES]
-        self.assertEqual(len(ids), 21)
-        self.assertEqual(ids[-3:], ["R-019", "R-020", "R-021"])
+        self.assertEqual(len(ids), 23)
+        self.assertEqual(ids[-5:], ["R-019", "R-020", "R-021", "R-022", "R-023"])
 
 
 # --------------------------------------------------------------------------- #
@@ -502,7 +502,7 @@ class RoutingCliTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             report = json.loads((Path(tmp) / "report.json").read_text(encoding="utf-8"))
             runs = {r["rule"]: r for r in report["rule_runs"]}
-            self.assertEqual(report["summary"]["coverage"]["rules_total"], 21)
+            self.assertEqual(report["summary"]["coverage"]["rules_total"], 23)
             self.assertEqual(runs["R-019"]["status"], "not_configured")
             self.assertEqual(runs["R-020"]["status"], "evaluated_with_unknowns")
             self.assertEqual(runs["R-021"]["status"], "evaluated_with_unknowns")

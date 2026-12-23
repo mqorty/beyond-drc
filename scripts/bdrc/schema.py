@@ -475,6 +475,11 @@ def _routing_constraints(spec, where):
     for key in ("max_length_mm", "max_skew_mm"):
         if spec.get(key) is not None:
             _number(spec[key], f"{where}.{key}", positive=True)
+    if spec.get("max_stub_mm") is not None:
+        _number(spec["max_stub_mm"], f"{where}.max_stub_mm", nonneg=True)
+    if spec.get("topology") is not None:
+        if spec["topology"] not in ("point_to_point",):
+            _err(f"{where}.topology", "当前仅支持 'point_to_point'")
     if spec.get("max_vias") is not None:
         _int(spec["max_vias"], f"{where}.max_vias", nonneg=True)
     if spec.get("layers") is not None:
@@ -502,7 +507,7 @@ def _routing_constraints(spec, where):
 
 def _check_routing(value):
     routing = _dict(value, "routing")
-    _check_keys(routing, {"reference_nets", "max_plane_gap_mm", "high_speed", "diff_pairs"}, "routing")
+    _check_keys(routing, {"reference_nets", "max_plane_gap_mm", "high_speed", "diff_pairs", "length_groups"}, "routing")
     if routing.get("reference_nets") is not None:
         _routing_net_list(routing["reference_nets"], "routing.reference_nets")
     if routing.get("max_plane_gap_mm") is not None:
@@ -516,7 +521,8 @@ def _check_routing(value):
                 _text(net, "routing.high_speed.nets 的键")
                 spec = _dict(spec, where)
                 _check_keys(spec, {"max_length_mm", "max_vias", "layers", "min_width_mm",
-                                   "max_width_mm", "reference_nets", "max_plane_gap_mm"}, where)
+                                   "max_width_mm", "reference_nets", "max_plane_gap_mm",
+                                   "max_stub_mm", "topology"}, where)
                 _routing_constraints(spec, where)
     if routing.get("diff_pairs") is not None:
         for index, spec in enumerate(_list(routing["diff_pairs"], "routing.diff_pairs")):
@@ -524,7 +530,7 @@ def _check_routing(value):
             spec = _dict(spec, where)
             _check_keys(spec, {"name", "p", "n", "max_skew_mm", "max_vias", "layers",
                                "min_width_mm", "max_width_mm", "coupled", "reference_nets",
-                               "max_plane_gap_mm"}, where)
+                               "max_plane_gap_mm", "max_stub_mm", "topology"}, where)
             for key in ("p", "n"):
                 if key not in spec:
                     _err(f"{where}.{key}", "缺少必填字段（网络名）")
@@ -545,6 +551,25 @@ def _check_routing(value):
                 ratio = _number(coupled["min_ratio"], f"{where}.coupled.min_ratio", positive=True)
                 if ratio > 1:
                     _err(f"{where}.coupled.min_ratio", "必须在 0<r≤1 之间")
+    if routing.get("length_groups") is not None:
+        for index, spec in enumerate(_list(routing["length_groups"], "routing.length_groups")):
+            where = f"routing.length_groups[{index}]"
+            spec = _dict(spec, where)
+            _check_keys(spec, {"name", "nets", "max_delta_mm"}, where)
+            if spec.get("name") is not None:
+                _text(spec["name"], f"{where}.name")
+            nets = _list(spec.get("nets"), f"{where}.nets")
+            if len(nets) < 2:
+                _err(f"{where}.nets", "至少声明 2 个网络")
+            seen = set()
+            for i, net in enumerate(nets):
+                _text(net, f"{where}.nets[{i}]")
+                if net in seen:
+                    _err(f"{where}.nets[{i}]", f"网络 {net!r} 重复")
+                seen.add(net)
+            if "max_delta_mm" not in spec:
+                _err(f"{where}.max_delta_mm", "缺少必填字段（允许的最大长度差 mm）")
+            _number(spec["max_delta_mm"], f"{where}.max_delta_mm", positive=True)
 
 
 _SECTIONS = (
