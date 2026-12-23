@@ -136,8 +136,8 @@ class RoutingSchemaTests(unittest.TestCase):
 
     def test_rule_registry_has_routing_rules(self):
         ids = [spec.id for spec in RULES]
-        self.assertEqual(len(ids), 24)
-        self.assertEqual(ids[-6:], ["R-019", "R-020", "R-021", "R-022", "R-023", "R-024"])
+        self.assertEqual(len(ids), 25)
+        self.assertEqual(ids[-7:], ["R-019", "R-020", "R-021", "R-022", "R-023", "R-024", "R-025"])
 
 
 # --------------------------------------------------------------------------- #
@@ -502,7 +502,7 @@ class RoutingCliTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             report = json.loads((Path(tmp) / "report.json").read_text(encoding="utf-8"))
             runs = {r["rule"]: r for r in report["rule_runs"]}
-            self.assertEqual(report["summary"]["coverage"]["rules_total"], 24)
+            self.assertEqual(report["summary"]["coverage"]["rules_total"], 25)
             self.assertEqual(runs["R-019"]["status"], "not_configured")
             self.assertEqual(runs["R-020"]["status"], "evaluated_with_unknowns")
             self.assertEqual(runs["R-021"]["status"], "evaluated_with_unknowns")
@@ -516,8 +516,12 @@ class RoutingCliTests(unittest.TestCase):
             self.assertGreaterEqual(len(r021), 1)
             self.assertTrue(all(f["channel"] == "inferred" and f["severity"] == "P1" for f in r021))
             self.assertTrue(any("SCLK" in f["claim"] for f in r021))
-            # XTAL nets must not be flagged (declared limits satisfied)
-            self.assertFalse(any("XTALI" in f["claim"] or "XTALO" in f["claim"] for f in report["findings"]))
+            # XTAL nets must not be flagged by the length/plane rules (declared limits satisfied);
+            # R-025 deliberately flags XTALO's 90-degree corner in this example
+            self.assertFalse(any(
+                ("XTALI" in f["claim"] or "XTALO" in f["claim"])
+                for f in report["findings"] if f["rule"] in ("R-020", "R-021")
+            ))
             evidence_ids = {e["id"] for e in report["evidence"]}
             for finding in report["findings"]:
                 self.assertTrue(set(finding["evidence"]) <= evidence_ids)

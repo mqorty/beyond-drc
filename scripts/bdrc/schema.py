@@ -494,6 +494,34 @@ def _check_meander(value, where):
         _number(meander["min_other_gap_mm"], f"{path}.min_other_gap_mm", positive=True)
 
 
+def _check_corner(value, where):
+    path = f"{where}.corner"
+    corner = _dict(value, path)
+    _check_keys(corner, {"max_turn_deg"}, path)
+    if "max_turn_deg" not in corner:
+        _err(f"{path}.max_turn_deg", "缺少必填字段（单次转折角上限，度）")
+    deg = _number(corner["max_turn_deg"], f"{path}.max_turn_deg", positive=True)
+    if deg >= 180:
+        _err(f"{path}.max_turn_deg", "必须小于 180 度")
+
+
+def _check_amplitude(value, where):
+    path = f"{where}.amplitude"
+    amplitude = _dict(value, path)
+    _check_keys(amplitude, {"min_mm", "max_mm", "max_delta_mm"}, path)
+    if not amplitude:
+        _err(path, "不能为空对象（至少声明 min_mm / max_mm / max_delta_mm 之一）")
+    lo = hi = None
+    if amplitude.get("min_mm") is not None:
+        lo = _number(amplitude["min_mm"], f"{path}.min_mm", positive=True)
+    if amplitude.get("max_mm") is not None:
+        hi = _number(amplitude["max_mm"], f"{path}.max_mm", positive=True)
+    if lo is not None and hi is not None and lo > hi:
+        _err(path, "min_mm 不能大于 max_mm")
+    if amplitude.get("max_delta_mm") is not None:
+        _number(amplitude["max_delta_mm"], f"{path}.max_delta_mm", positive=True)
+
+
 def _routing_constraints(spec, where):
     for key in ("max_length_mm", "max_skew_mm"):
         if spec.get(key) is not None:
@@ -505,6 +533,10 @@ def _routing_constraints(spec, where):
             _err(f"{where}.topology", "当前仅支持 'point_to_point'")
     if spec.get("meander") is not None:
         _check_meander(spec["meander"], where)
+    if spec.get("corner") is not None:
+        _check_corner(spec["corner"], where)
+    if spec.get("amplitude") is not None:
+        _check_amplitude(spec["amplitude"], where)
     if spec.get("max_vias") is not None:
         _int(spec["max_vias"], f"{where}.max_vias", nonneg=True)
     if spec.get("layers") is not None:
@@ -547,7 +579,7 @@ def _check_routing(value):
                 spec = _dict(spec, where)
                 _check_keys(spec, {"max_length_mm", "max_vias", "layers", "min_width_mm",
                                    "max_width_mm", "reference_nets", "max_plane_gap_mm",
-                                   "max_stub_mm", "topology", "meander"}, where)
+                                   "max_stub_mm", "topology", "meander", "corner", "amplitude"}, where)
                 _routing_constraints(spec, where)
     if routing.get("diff_pairs") is not None:
         for index, spec in enumerate(_list(routing["diff_pairs"], "routing.diff_pairs")):
@@ -555,7 +587,8 @@ def _check_routing(value):
             spec = _dict(spec, where)
             _check_keys(spec, {"name", "p", "n", "max_skew_mm", "max_vias", "layers",
                                "min_width_mm", "max_width_mm", "coupled", "reference_nets",
-                               "max_plane_gap_mm", "max_stub_mm", "topology", "meander"}, where)
+                               "max_plane_gap_mm", "max_stub_mm", "topology", "meander",
+                               "corner", "amplitude"}, where)
             for key in ("p", "n"):
                 if key not in spec:
                     _err(f"{where}.{key}", "缺少必填字段（网络名）")

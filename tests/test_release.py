@@ -59,6 +59,7 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertIn("beyond-drc/scripts/bdrc/routing.py", names)
             self.assertIn("beyond-drc/scripts/bdrc/topology.py", names)
             self.assertIn("beyond-drc/scripts/bdrc/meander.py", names)
+            self.assertIn("beyond-drc/scripts/bdrc/corner.py", names)
             self.assertIn("beyond-drc/examples/public-case/AD5941-EIS/AD5941-EIS.eprj3", names)
 
     def test_cli_builds_zip_and_reports_sha256(self):

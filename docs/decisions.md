@@ -233,6 +233,15 @@
 - 测试 402→421（`tests/test_v019_meander.py` 19 项）；全量通过；benchmark_v2 30/30、重放 16/16、工程基准 13/13、公开复现 OK；版本 0.19.0；发布包 dist/beyond-drc-0.19.0.zip（41 文件，sha256 91276a17…）。
 - 仍未做：拐角 45°/圆弧建模、过孔/焊盘邻近、覆铜间距、蛇形幅度/周期几何质量、相对目标长度与介质延时；B 类其余（载流/爬电/ESD/晶振区）。
 
+## D-035 v0.20.0 拐角与绕线幅度几何质量（R-025）（2026-12-23）
+- 用户拍板“先做拐角和幅度几何质量深化”。新增 `scripts/bdrc/corner.py` 与 `routing.*.corner`/`amplitude`（high_speed.nets[] 与 diff_pairs[] 均可用）：
+  - `corner.max_turn_deg`（必填 0<θ<180）：同层走线交汇点（端点 0.001mm 量化、T 节点把被穿过线段切分）最陡转折角（0°直线/45°斜切/90°直角/>90°锐角回折；容差 0.05° 吸收坐标舍入）≤ 上限；
+  - `amplitude{min_mm,max_mm,max_delta_mm}`：同网发夹支腿对（平行 ≤5°、投影重叠、铜不接触、一端经 ≤2 段相连）中心线距范围与极差。
+- 通道：几何完备且该网无未知问题时 deterministic，否则 inferred；无走线记未知；residual 未知项说明口径（只测走线线段、未识别圆弧半径/倒角尺寸、未建模过孔/焊盘/覆铜/三维场）。
+- 配套：schema 校验 corner/amplitude；report.py action `fix_corner_or_amplitude`/reason `corner_amplitude_quality`/缺输入；intent 说明补字段；`examples/routing.example.json` SCLK 加 corner(45)+amplitude(0.2–2.0)、XTALO 加 corner(45) → fixture 实测 R-025 1 条 P1 deterministic（XTALO 90° 拐角 1 处，(18.988,-8.255)mm）；公开案例 expected 升 25 规则。
+- 测试 421→446（`tests/test_v020_corner_amplitude.py` 25 项）；benchmark_v2 30/30、重放 16/16、工程基准 13/13、公开复现 OK；发布包 dist/beyond-drc-0.20.0.zip（42 文件，sha256 1613af71…）；版本 0.20.0。
+- 仍未做：圆弧半径/倒角尺寸、拐角等效电长度缩短、过孔/焊盘/覆铜邻近、蛇形周期/密度、相对目标长度容差；B 类其余（载流/爬电/ESD/晶振区）。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

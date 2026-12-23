@@ -31,6 +31,7 @@ from .topology import (
     topology_configured,
 )
 from .meander import meander_configured, rule_meander_quality
+from .corner import corner_amplitude_configured, rule_corner_amplitude
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ RULES = (
     RuleSpec("R-022", "FC-G07", "高速/差分网存在超过声明的桩线/分支或违反点到点拓扑", "rule_routing_topology"),
     RuleSpec("R-023", "FC-G08", "等长组内走线长度差超过声明 max_delta_mm", "rule_length_group"),
     RuleSpec("R-024", "FC-G09", "等长绕线自耦合间距/耦合长度或与其它网络间距不满足声明", "rule_meander_quality"),
+    RuleSpec("R-025", "FC-G10", "高速网拐角转折角/绕线幅度几何质量不满足声明", "rule_corner_amplitude"),
 )
 
 RULE_UNKNOWNS = {
@@ -112,6 +114,18 @@ RULE_UNKNOWNS = {
                 "未计算实际特征阻抗、载流与端接（.eprj3 不含叠层/介质参数）"
             ),
             "how_to_get": "按叠层与介质参数复核阻抗；载流与端接按器件手册核对",
+            "residual": True,
+        }
+    ],
+    "R-025": [
+        {
+            "about": "R-025",
+            "missing": (
+                "拐角按相邻走线段方向夹角计算（端点按 0.001mm 量化、角度容差 0.05°；圆弧以 0.01mm 弦高采样折线逐段计入，"
+                "未单独识别圆弧半径/倒角尺寸）；幅度按同网 U 形相连支腿的中心线距计算（仅走线，"
+                "不含过孔/焊盘/覆铜；未做三维场求解）"
+            ),
+            "how_to_get": "结合 SI 工具与叠层参数复核拐角/幅度对阻抗与延时的影响；圆弧半径单独核对",
             "residual": True,
         }
     ],
@@ -4294,6 +4308,8 @@ def rule_configured(rule_id, params):
         return length_groups_configured(params)
     if rule_id == "R-024":
         return meander_configured(params)
+    if rule_id == "R-025":
+        return corner_amplitude_configured(params)
     return False
 
 

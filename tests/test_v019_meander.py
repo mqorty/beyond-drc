@@ -305,7 +305,7 @@ class MeanderCliTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             report = json.loads((out / "report.json").read_text(encoding="utf-8"))
             runs = {r["rule"]: r for r in report["rule_runs"]}
-            self.assertEqual(report["summary"]["coverage"]["rules_total"], 24)
+            self.assertEqual(report["summary"]["coverage"]["rules_total"], 25)
             self.assertEqual(runs["R-024"]["findings"], 1)
             self.assertEqual(runs["R-024"]["status"], "evaluated_with_unknowns")
             f = [x for x in report["findings"] if x["rule"] == "R-024"][0]

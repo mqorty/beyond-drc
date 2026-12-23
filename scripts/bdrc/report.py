@@ -38,6 +38,7 @@ RULE_ACTIONS = {
     "R-022": "remove_stub_or_reroute",
     "R-023": "length_match_group",
     "R-024": "review_meander_spacing",
+    "R-025": "fix_corner_or_amplitude",
 }
 
 RULE_REASON_CODES = {
@@ -65,6 +66,7 @@ RULE_REASON_CODES = {
     "R-022": "stub_or_branch_topology",
     "R-023": "length_group_mismatch",
     "R-024": "meander_quality",
+    "R-025": "corner_amplitude_quality",
 }
 
 VERDICT_TEXT = {
@@ -93,6 +95,7 @@ RULE_NEEDS = {
     "R-022": ("params.routing.high_speed.nets[].max_stub_mm / topology", "声明桩线长度上限或 point_to_point 拓扑要求（也可写在 diff_pairs 条目上）"),
     "R-023": ("params.routing.length_groups", "声明等长组（nets 至少 2 个）与其允许长度差 max_delta_mm"),
     "R-024": ("params.routing.*.meander", "声明绕线质量要求 meander{min_self_gap_mm, coupling_range_mm+max_coupled_length_mm, min_other_gap_mm}"),
+    "R-025": ("params.routing.*.corner / amplitude", "声明拐角上限 corner.max_turn_deg 或绕线幅度范围 amplitude{min_mm,max_mm,max_delta_mm}"),
 }
 
 

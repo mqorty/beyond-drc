@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "_note": "routing（高速/差分走线，R-019~R-024）示例：阈值均为示例数值，需按你的设计约束填写；走线长度为铜中心线长度（不含过孔垂直段），未计算欧姆级阻抗（.eprj3 不含叠层/介质参数）。SCLK 的 meander 仅用于展示字段：min_self_gap_mm（同网平行段最小边缘间距）与 min_other_gap_mm（与其它网络间距）。",
+  "_note": "routing（高速/差分走线，R-019~R-025）示例：阈值均为示例数值，需按你的设计约束填写；走线长度为铜中心线长度（不含过孔垂直段），未计算欧姆级阻抗（.eprj3 不含叠层/介质参数）。SCLK 的 meander/corner/amplitude 与 XTALO 的 corner 仅用于展示字段：max_turn_deg（单次转折角上限，度）、amplitude{min_mm,max_mm}（同网 U 形支腿中心距范围）。",
   "routing": {
     "reference_nets": [
       "GND"
@@ -22,7 +22,10 @@
           "layers": [
             1
           ],
-          "max_width_mm": 0.3
+          "max_width_mm": 0.3,
+          "corner": {
+            "max_turn_deg": 45
+          }
         },
         "SCLK": {
           "max_length_mm": 12,
@@ -33,6 +36,13 @@
           "meander": {
             "min_self_gap_mm": 0.3,
             "min_other_gap_mm": 0.25
+          },
+          "corner": {
+            "max_turn_deg": 45
+          },
+          "amplitude": {
+            "min_mm": 0.2,
+            "max_mm": 2.0
           }
         }
       }

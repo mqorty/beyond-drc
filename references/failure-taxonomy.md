@@ -23,6 +23,7 @@
 | FC-G07 | 高速 / 差分网存在超限桩线/分支或违反点到点拓扑 | R-022 | 已实现（需 `max_stub_mm`/`topology` + 离线几何；树拓扑检查） |
 | FC-G08 | 等长组内走线长度不匹配 | R-023 | 已实现（需 `length_groups` + 离线几何；中心线长度） |
 | FC-G09 | 等长绕线自耦合/间距不足 | R-024 | 已实现（需 `meander` + 离线几何；走线线段几何） |
+| FC-G10 | 高速走线拐角过锐 / 绕线幅度不当 | R-025 | 已实现（需 `corner`/`amplitude` + 离线几何；转折角与支腿中心距） |
 | FC-P06 / FC-I02 / FC-I03 / FC-I05 / FC-I06 | 反馈分压、电平兼容、双驱动、strap、专用引脚 | — | 候选（未实现） |
 
 字段：**机制**（失效怎么发生）、**DRC 盲区**（为什么 DRC 通过也看不到）、**所需数据**、**判定**、**缺数据时**。
@@ -206,6 +207,13 @@
 - 所需数据：`routing.high_speed.nets[].meander` 或 `routing.diff_pairs[].meander`：`min_self_gap_mm`（必填）、`coupling_range_mm`+`max_coupled_length_mm`（成对）、`min_other_gap_mm`；离线几何（走线层/中心线/线宽）。
 - 判定：同层线段两两比较（平行 ≤5°、投影重叠 > 0.01mm、非接触/共线）；同网边缘间距 < min_self_gap_mm → P1 deterministic；边缘间距 ≤ coupling_range 的同网平行段重叠合计 > max_coupled_length_mm → P1 deterministic；与本层其它网络（差分对成员排除配对网）最小边缘间距 < min_other_gap_mm → P1 deterministic；几何不完备（或其它网间距检查遇未解析图元）降 inferred；无走线 → `U-xxx`。
 - 规则实现：`R-024`（`bdrc.meander.rule_meander_quality`）。
+
+### FC-G10 高速走线拐角过锐 / 绕线幅度不当（已实现：R-025）
+- 机制：90° 直角、锐角/回折或过密绕线幅度造成阻抗不连续与自耦合/环路面积异常。
+- DRC 盲区：DRC 不评价走线转折角与蛇形幅度几何质量。
+- 所需数据：`routing.high_speed.nets[].corner`/`amplitude`（或 `diff_pairs[]` 上同名字段）：`corner{max_turn_deg}`、`amplitude{min_mm,max_mm,max_delta_mm}`；离线几何（走线层/中心线）。
+- 判定：交汇点（端点 0.001mm 量化、T 节点切分）最陡转折角 > max_turn_deg+0.05° → P1 deterministic；发夹支腿对（同网平行 ≤5°、投影重叠、一端经 ≤2 段相连）中心线距 < min_mm / > max_mm / 极差 > max_delta_mm → P1 deterministic；几何不完备降 inferred；无走线 → `U-xxx`。
+- 规则实现：`R-025`（`bdrc.corner.rule_corner_amplitude`）。
 
 ---
 

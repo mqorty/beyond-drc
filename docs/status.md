@@ -2,10 +2,11 @@
 
 > 用于最终压缩成 ≤2000 字的提交材料；此处只记事实与证据位置。
 
-## 更新：2026-12-23（v0.19.0）
+## 更新：2026-12-23（v0.20.0）
 
 | 项 | 状态 | 证据 |
 |---|---|---|
+| 拐角与幅度质量 v0.20 | 完成 | 承 D-034（D-035）：`scripts/bdrc/corner.py` 新增 R-025——`corner.max_turn_deg`（交汇点最陡转折角，T 节点切分、容差 0.05°）与 `amplitude{min_mm,max_mm,max_delta_mm}`（同网发夹支腿中心线距范围与极差）；schema/report/intent 同步；fixture + routing.example 实测 XTALO 90° 拐角 1 处（P1 deterministic），SCLK 45° 拐角与幅度声明通过；测试 421→446，基准/复现未回归 |
 | 等长绕线质量 v0.19 | 完成 | 承 D-033（D-034）：`scripts/bdrc/meander.py` 新增 R-024——`meander{min_self_gap_mm, coupling_range_mm+max_coupled_length_mm, min_other_gap_mm}` 同时判同网自耦合间距/耦合长度与邻近网络间距（差分对成员排除配对网）；schema/report/intent 同步；fixture + routing.example 实测 SCLK 与 CS# 边缘间距 0.220mm<0.25mm（P1 deterministic）；测试 402→421，基准/复现未回归 |
 | 桩线拓扑与等长组 v0.18 | 完成 | 承 D-032（D-033）：`scripts/bdrc/topology.py` 新增 R-022（高速/差分网桩线与分支拓扑：走线/过孔/焊盘中心建树、点对点校验 2 终端无分支、max_stub_mm 限分支/悬空桩线；环路/多连通/终端不足记未知）与 R-023（等长组内最长−最短 ≤ max_delta_mm）；schema 增 max_stub_mm/topology/length_groups；fixture + routing.example 实测 R-022 0 发现、R-023 1 条（SPI 组 0.852mm>0.2mm）、XTALI 声明点对点命中 3 终端；测试 379→402，基准/复现未回归 |
 | 高速/差分布线 v0.17 | 完成 | 开 B（D-032）：新增 `params.routing` 与 `scripts/bdrc/routing.py` 三条规则——R-019 差分对（层一致/等长/过孔/线宽/耦合比例）、R-020 高速网（长度/过孔/层/线宽）、R-021 参考平面（中心线下方相邻层参考网络铜缺口 ≥ 采样）；长度/过孔/层/线宽确定性（几何不完备降 inferred），耦合与平面覆盖为 inferred 采样模型；不计算欧姆级阻抗（无叠层参数）；`examples/routing.example.json`；fixture 上 SCLK 13.684mm>12mm（P1 deterministic）、SCLK 参考覆铜 0.70mm 缺口（P1 inferred）、SCLK/MOSI 差分对 0.319mm 偏斜与 75%/78% 耦合比例；`intent` 候选含高速/差分；测试 342→379，基准/复现未回归 |
@@ -15,7 +16,7 @@
 | 仓库与许可 | 完成 | `github.com/mqorty/beyond-drc`，Apache-2.0 |
 | `.eprj3` 离线解析 | 完成并加固 | `records.py`、`eprj3.py`：跳过空焊盘号 `PAD_NET` 行、区分 `unresolved_pins` / `extra_pads`、多 PCB 与多页工程合并 |
 | 公开 fixture | 完成 | `tests/fixtures/AD5941-EIS/`：42 元件、36 网络、148 焊盘（128 已连 + 20 未连） |
-| 规则实现 | 完成 24 条 | 拓扑 4 条：R-001/002/003/004；工程约束 13 条：R-005/006 耐压、R-007/008 反灌、R-009/010/011 时序、R-012/013 保护（TVS/保险丝）、R-014 余量、R-015/016/017 几何（去耦/散热过孔/禁布区）；R-018 铜层开路（Union-Find 铜连通图） |
+| 规则实现 | 完成 25 条 | 拓扑 4 条：R-001/002/003/004；工程约束 13 条：R-005/006 耐压、R-007/008 反灌、R-009/010/011 时序、R-012/013 保护（TVS/保险丝）、R-014 余量、R-015/016/017 几何（去耦/散热过孔/禁布区）；R-018 铜层开路（Union-Find 铜连通图） |
 | 设计意图参数 | 完成 | `review --params`：`pullups/rails/states/signals/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（含 `geometry.keepouts`）；`examples/constraints.example.json` |
 | DRC / ERC 自动取证 | 完成 | `review --drc`：lceda-pro 4.1.128 无头会话在临时副本上跑 PCB + 逐页原理图 DRC；结果入 `meta.external.drc` 与「DRC 状态」段 |
 | 外部验证集 | 6 块板已跑通 | `docs/validation-boards.md`：电源 2、MCU 接口 2、模拟 2；六板 `unresolved_pins=0`；DRC 全绿 3 块（f103c8t6 0 违规 0 警告、ADS1220、OPA365 前端），3 块有 1 条 `Netlist Error` |
@@ -37,7 +38,7 @@
 | 可信判定加固 v0.11 | 完成 | `schema.py`/`interval.py` 全量参数与区间语义；R-005~R-018 P0 审计与降级；datasheet v2（典型值不得支撑 P0、pin 精确匹配、条件冲突）；铜图距离/多铜岛/描边修正；报告 `configured/status` + `missing_inputs`；`tools/benchmark_v2.py` 30 个合成样本（30/30）；245 测试通过 |
 | 演示视频 | 待开始 | W5/W6 |
 
-**当前一句话**：`beyond-drc` v0.19.0 起在打板前「读懂板子」并对齐意图：`describe` 输出带证据的功能假设并区分直读/推断，`confirm` 由用户确认并在不一致时列出核对与修改建议，`review --board-function` 在确认一致后按 18 条规则深查缺陷；离线解析真实 `.eprj3` 工程与焊盘/走线/过孔/POURED 填充几何，24 条规则覆盖拓扑、耐压、反灌、时序、保护、余量、布局几何、同网铜通断与高速/差分走线（等长/层/过孔/线宽/耦合/参考平面/桩线分支拓扑/等长组/等长绕线自耦合与间距）；v0.11 按 GPT 评审把全量参数校验、区间语义、手册典型值降级、几何近似边界与报告覆盖状态收紧，缺数据一律未知项；421 个测试、30 个 benchmark_v2 合成样本、16 个公开最小事实重放、13 个工程级 CLI 案例、18 个真实手册基准案例（5 违规/5 反例/8 弃判）与 28 项 CAL-A/B/C/D 独立标定全部通过；缺 kind 事实按 unspecified 处理，仅 guaranteed 且可核验条件支撑 P0。
+**当前一句话**：`beyond-drc` v0.20.0 起在打板前「读懂板子」并对齐意图：`describe` 输出带证据的功能假设并区分直读/推断，`confirm` 由用户确认并在不一致时列出核对与修改建议，`review --board-function` 在确认一致后按 18 条规则深查缺陷；离线解析真实 `.eprj3` 工程与焊盘/走线/过孔/POURED 填充几何，25 条规则覆盖拓扑、耐压、反灌、时序、保护、余量、布局几何、同网铜通断与高速/差分走线（等长/层/过孔/线宽/耦合/参考平面/桩线分支拓扑/等长组/绕线自耦合与间距/拐角与幅度）；v0.11 按 GPT 评审把全量参数校验、区间语义、手册典型值降级、几何近似边界与报告覆盖状态收紧，缺数据一律未知项；446 个测试、30 个 benchmark_v2 合成样本、16 个公开最小事实重放、13 个工程级 CLI 案例、18 个真实手册基准案例（5 违规/5 反例/8 弃判）与 28 项 CAL-A/B/C/D 独立标定全部通过；缺 kind 事实按 unspecified 处理，仅 guaranteed 且可核验条件支撑 P0。
 
 ## 证据索引
 
