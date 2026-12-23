@@ -18,6 +18,12 @@ from dataclasses import dataclass
 
 from .eprj3 import natural_key
 from .interval import EPS, compare_upper, normalize
+from .routing import (
+    reference_plane_configured,
+    rule_diff_pair_routing,
+    rule_high_speed_routing,
+    rule_reference_plane,
+)
 
 
 @dataclass(frozen=True)
@@ -47,6 +53,9 @@ RULES = (
     RuleSpec("R-016", "FC-G02", "散热焊盘区域内同网络过孔数少于声明要求", "rule_thermal_vias"),
     RuleSpec("R-017", "FC-G03", "禁布区内存在被禁止的走线/过孔/覆铜/器件", "rule_keepout_clearance"),
     RuleSpec("R-018", "FC-I08", "同一网络焊盘在铜层上未连通（开路/断开铜岛）", "rule_copper_open"),
+    RuleSpec("R-019", "FC-G04", "差分对走线不同层/长度差/过孔/线宽/耦合比例不满足声明", "rule_diff_pair_routing"),
+    RuleSpec("R-020", "FC-G05", "高速网走线长度/过孔/层/线宽不满足声明", "rule_high_speed_routing"),
+    RuleSpec("R-021", "FC-G06", "高速/差分走线下方参考平面存在超过声明的缺口", "rule_reference_plane"),
 )
 
 RULE_UNKNOWNS = {
@@ -74,6 +83,39 @@ RULE_UNKNOWNS = {
     "R-016": [],
     "R-017": [],
     "R-018": [],
+    "R-019": [
+        {
+            "about": "R-019",
+            "missing": (
+                "走线长度为铜中心线长度（不含过孔垂直段与焊盘内长度）；"
+                "未计算介质传播延迟与实际差分阻抗（.eprj3 不含叠层/介质参数）"
+            ),
+            "how_to_get": "按叠层与介质参数（如 SI 工具）复核实测延迟与差分阻抗；本工具只判定声明阈值与几何量",
+            "residual": True,
+        }
+    ],
+    "R-020": [
+        {
+            "about": "R-020",
+            "missing": (
+                "长度按走线中心线计（不含过孔垂直段）；"
+                "未计算实际特征阻抗、载流与端接（.eprj3 不含叠层/介质参数）"
+            ),
+            "how_to_get": "按叠层与介质参数复核阻抗；载流与端接按器件手册核对",
+            "residual": True,
+        }
+    ],
+    "R-021": [
+        {
+            "about": "R-021",
+            "missing": (
+                "参考平面仅按相邻层参考网络铜（覆铜填充/描边/走线/过孔/焊盘）沿走线中心线采样判定"
+                "（步长 0.05mm），未建模叠层介质、阻抗与缝合孔效应"
+            ),
+            "how_to_get": "结合叠层与 SI 复核；对关键高速网补缝合孔/完整参考平面",
+            "residual": True,
+        }
+    ],
 }
 
 
@@ -2845,7 +2887,6 @@ def rule_tvs_protection(facts, params=None):
             })
         else:
             from .copper import get_copper_graph
-
             graph = get_copper_graph(facts)
             reasons = graph.net_unknown_reasons(net)
             entry_node = graph.pad_node(entry_comp["designator"], entry_pin.get("pad"))
@@ -4195,6 +4236,14 @@ def rule_configured(rule_id, params):
     if rule_id == "R-017":
         geo = params.get("geometry") if isinstance(params.get("geometry"), dict) else {}
         return bool(geo.get("keepouts"))
+    if rule_id in ("R-019", "R-020", "R-021"):
+        routing = params.get("routing") if isinstance(params.get("routing"), dict) else {}
+        if rule_id == "R-019":
+            return isinstance(routing.get("diff_pairs"), list) and bool(routing.get("diff_pairs"))
+        if rule_id == "R-020":
+            hs = routing.get("high_speed") if isinstance(routing.get("high_speed"), dict) else {}
+            return isinstance(hs.get("nets"), dict) and bool(hs.get("nets"))
+        return reference_plane_configured(params)
     return False
 
 

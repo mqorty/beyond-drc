@@ -204,6 +204,17 @@
 - 测试 321→342（`tests/test_v016_intent.py` 21 项）；三项基准未回归；版本 0.16.0。
 - 下一步：B 类布线/阻抗缺陷（载流、差分等长、参考平面回流、时钟走线、ESD、爬电）；intent 尚未覆盖去耦目标/互锁/电源预算等候选（保留 `_candidates`）。
 
+## D-032 v0.17.0 开 B：高速与差分走线（R-019 ~ R-021）（2026-12-23）
+- 用户要求“开 B，先查高速和差分走线”。新增 `params.routing`（`reference_nets`/`max_plane_gap_mm`/`high_speed.nets`/`diff_pairs[]`，schema 严格校验）与 `scripts/bdrc/routing.py` 三条规则：
+  - R-019（FC-G04）差分对：两网有走线、层一致且单层（否则层不一致/跨层）、`|len_p−len_n| ≤ max_skew_mm`、每网过孔 ≤ `max_vias`、走线层 ∈ `layers`、线宽区间、`coupled{max_gap_mm,min_ratio}` 成对耦合比例（同层边缘间距，0.1mm 采样，始终 inferred）。
+  - R-020（FC-G05）高速单端网：长度 ≤ `max_length_mm`、过孔 ≤ `max_vias`、层 ∈ `layers`、线宽区间。
+  - R-021（FC-G06）参考平面：沿走线中心线 0.05mm 采样，相邻层参考网络铜（覆铜填充/描边/走线/过孔/焊盘）连续无覆盖长度 ≤ `max_plane_gap_mm`（始终 inferred）。
+- 诚实边界：不计算欧姆级阻抗/介质延迟/眼图（`.eprj3` 无叠层/介质参数）；长度为铜中心线长度（不含过孔垂直段）；参考平面只建相邻层参考铜覆盖模型；仅双层 1/2；长度/过孔/层/线宽在 `geometry_complete` 且网络无未知问题时 deterministic，否则 inferred 并写明限因；每规则带固定 residual 未知项说明口径。
+- 配套：公开 fixture 的 `examples/routing.example.json`（示例阈值）；`intent` 草案 `_candidates.routing`（高速候选=接口信号含串阻后侧+时钟网；差分对来自功能假设；阈值不自动填）；`report.py` action/reason_code/缺输入；`examples/public-case/expected.json` 升为 21 条规则（R-019~21 not_configured）；`references/{scope,failure-taxonomy}.md`、`SKILL.md`、`README.md` 同步。
+- 实测（fixture + routing.example）：R-020 一条 P1 deterministic（SCLK 13.684mm > 12mm）；R-021 一条 P1 inferred（SCLK 下层层 2 GND 覆铜 0.70mm 缺口，对应层 2 走线开槽）；XTALI/XTALO 通过；声明 SCLK/MOSI 为差分对给出 deterministic 长度差 0.319mm>0.1mm 与 inferred 耦合比例 75%/78%<80%。
+- 测试 342→379（`tests/test_v017_routing.py` 37 项）；全量通过；benchmark_v2 30/30、重放 16/16、工程基准 13/13、公开复现 OK；版本 0.17.0。
+- 下一步候选：R-019~21 的边界补齐（高速网拓扑/分支桩线、等长组内匹配、更精细的耦合段判定、多层/内电层参考平面）；其余 B 类（线宽/过孔载流、爬电距离、ESD 路径、ESD/晶振走线区）；以及断言的“阻抗数值”需叠层参数文件输入。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

@@ -32,6 +32,9 @@ RULE_ACTIONS = {
     "R-016": "add_thermal_vias",
     "R-017": "clear_keepout_objects",
     "R-018": "route_or_repour_copper",
+    "R-019": "review_diff_pair_routing",
+    "R-020": "review_high_speed_routing",
+    "R-021": "add_reference_copper_or_reroute",
 }
 
 RULE_REASON_CODES = {
@@ -53,6 +56,9 @@ RULE_REASON_CODES = {
     "R-016": "thermal_via_count",
     "R-017": "keepout_clearance",
     "R-018": "copper_open",
+    "R-019": "diff_pair_routing",
+    "R-020": "high_speed_routing",
+    "R-021": "reference_plane_gap",
 }
 
 VERDICT_TEXT = {
@@ -75,6 +81,9 @@ RULE_NEEDS = {
     "R-015": ("params.geometry.decap_max_mm + params.roles(decoupling)", "声明去耦距离阈值并将去耦电容映射到目标引脚"),
     "R-016": ("params.roles(thermal_pad) + geometry", "声明散热焊盘角色、最少过孔数并确保焊盘/过孔几何可解析"),
     "R-017": ("params.geometry.keepouts + geometry", "声明禁布区区域/源器件与禁止对象类别"),
+    "R-019": ("params.routing.diff_pairs", "声明差分对（p/n、max_skew_mm、max_vias、layers、线宽范围、coupled 等）"),
+    "R-020": ("params.routing.high_speed.nets", "声明高速网及其约束（max_length_mm / max_vias / layers / 线宽范围）"),
+    "R-021": ("params.routing.reference_nets + max_plane_gap_mm", "声明参考网络与允许缺口（可为每个网/差分对单独覆盖）"),
 }
 
 

@@ -275,7 +275,7 @@ class ReportContractTests(unittest.TestCase):
         self.assertEqual(statuses["R-004"], "abstained")
         self.assertEqual(statuses["R-014"], "not_configured")
         self.assertIn("R-014", [m["rule"] for m in report["missing_inputs"]])
-        self.assertEqual(report["summary"]["coverage"]["rules_not_configured"], 13)
+        self.assertEqual(report["summary"]["coverage"]["rules_not_configured"], 16)
 
     def test_unknown_dedup_keeps_about(self):
         f = facts([comp("U1", [(1, "VDD", "VDD")])])

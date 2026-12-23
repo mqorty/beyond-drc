@@ -56,6 +56,7 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertIn("beyond-drc/scripts/bdrc/io_guard.py", names)
             self.assertIn("beyond-drc/scripts/bdrc/describe.py", names)
             self.assertIn("beyond-drc/scripts/bdrc/intent.py", names)
+            self.assertIn("beyond-drc/scripts/bdrc/routing.py", names)
             self.assertIn("beyond-drc/examples/public-case/AD5941-EIS/AD5941-EIS.eprj3", names)
 
     def test_cli_builds_zip_and_reports_sha256(self):

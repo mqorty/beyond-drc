@@ -17,6 +17,9 @@
 | FC-G02 | 散热焊盘缺少过孔 | R-016 | 已实现（轴向包围盒计数；层跨度记未知项） |
 | FC-G03 | 晶振 / 天线 / 高频区净空不足 | R-017 | 已实现（禁布区包围盒 vs 走线/过孔/POURED 填充与描边/器件；轴向近似） |
 | FC-I08 | 同网络焊盘在铜层未连通（开路/断开铜岛） | R-018 | 已实现（Union-Find 铜连通图；缺几何/覆铜不可解析记未知项） |
+| FC-G04 | 差分对走线不同层 / 长度不等 / 过孔过多 / 线宽越界 / 耦合不足 | R-019 | 已实现（需 `routing.diff_pairs` + 离线几何；耦合比例为采样模型） |
+| FC-G05 | 高速网走线过长 / 过孔过多 / 偏离允许层 / 线宽越界 | R-020 | 已实现（需 `routing.high_speed` + 离线几何） |
+| FC-G06 | 高速 / 差分走线下方参考平面不连续（跨分割/开槽） | R-021 | 已实现（需 `routing.reference_nets/max_plane_gap_mm` + 离线几何；采样模型） |
 | FC-P06 / FC-I02 / FC-I03 / FC-I05 / FC-I06 | 反馈分压、电平兼容、双驱动、strap、专用引脚 | — | 候选（未实现） |
 
 字段：**机制**（失效怎么发生）、**DRC 盲区**（为什么 DRC 通过也看不到）、**所需数据**、**判定**、**缺数据时**。
@@ -160,6 +163,26 @@
 - 判定：同网络、同层的焊盘/走线/过孔/覆铜填充/描边按近似接触建边（Union-Find）；通孔焊盘与 NORMAL 过孔跨层；焊盘分组 >1 或存在孤立焊盘 → finding。分级：仅当无过孔/覆铜/近似焊盘/未知项且几何完整（无未解析 LINE/VIA/POUR/缺失焊盘）时给 P1 deterministic`exact_simple`（CAL-B 标定）；否则 P1 inferred（待验证）。缺焊盘几何、覆铜填充不可解析、过孔类型非 NORMAL 且无层跨度、未解析图元 → 该网络记 `U-xxx`，不误报开路。
 - 坐标校准：底面器件按 `component + R(angle)·local` 计算（经 lceda-pro 4.1.128 对 ADS1220 L4/L5/L6 与 AD5941 C1 实测校准，底面不再额外镜像）。
 - 规则实现：`R-018`（`bdrc.copper.build_copper_graph`）；R-012/R-013 复用该图检查入口→保护器件→负载的铜层连通与最短路顺序。
+
+### FC-G04 差分对走线（已实现：R-019）
+- 机制：差分对两条网布在不同层、长度差过大（对内偏斜）、过孔过多或不对称、线宽偏离声明范围、长区间未紧耦合，都会破坏差模阻抗与共模抑制。
+- DRC 盲区：DRC 只查间距/未布线，不比较两条网的长度差、层一致性、过孔数与耦合比例。
+- 所需数据：`params.routing.diff_pairs[]`（`p`/`n`、可选 `name`/`max_skew_mm`/`max_vias`/`layers`/`min_width_mm`/`max_width_mm`/`coupled{max_gap_mm,min_ratio}`）与离线几何（走线段中心线/层/线宽、过孔数）。
+- 判定：缺走线 → `U-xxx`；层不一致/跨层、长度差超限、过孔超限、层/线宽越界 → P1 deterministic（几何不完备降 inferred）；耦合比例低于 `min_ratio` → P1 inferred（0.1mm 采样）。
+- 规则实现：`R-019`（`bdrc.routing.rule_diff_pair_routing`）。
+
+### FC-G05 高速网走线约束（已实现：R-020）
+- 机制：高速单端网走线过长、换层（过孔）过多、偏离允许布线层或线宽越界，带来时延/残桩/阻抗不连续风险。
+- 所需数据：`params.routing.high_speed.nets{}`（`max_length_mm`/`max_vias`/`layers`/`min_width_mm`/`max_width_mm`）与离线几何。
+- 判定：各项超限 → P1 deterministic（几何不完备或网络有未知问题降 inferred）；无走线 → `U-xxx`；不计算欧姆级阻抗与载流。
+- 规则实现：`R-020`（`bdrc.routing.rule_high_speed_routing`）。
+
+### FC-G06 参考平面连续性（已实现：R-021）
+- 机制：高速/差分走线下方参考平面被分割、开槽或长段避让掏空，回流路径被迫绕行，环路电感与串扰/辐射增大。
+- DRC 盲区：DRC 不评估高速线正下方参考网络铜的连续性。
+- 所需数据：`params.routing.reference_nets`（全局或按网/按对）与 `max_plane_gap_mm`；离线几何中的覆铜填充/描边、该网络走线/过孔/焊盘（相邻层）。
+- 判定：沿走线中心线 0.05mm 采样，无参考铜的连续长度超过 `max_plane_gap_mm` → P1 inferred；未声明参考网络/缺口或无走线 → `U-xxx`。
+- 规则实现：`R-021`（`bdrc.routing.rule_reference_plane`）。
 
 ---
 

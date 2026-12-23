@@ -38,7 +38,19 @@
 | `signals` | 数字/控制信号网（接口信号角色 + 控制网络 + 经串阻扩展）：一次回答高电平范围 | 低电平 low_v、逐网 active_states |
 | `rc_models` | 唯一可确定的 RC 复位网络（1 上拉电阻 + 1 对地电容 + 1 IC 目标脚）：电阻/电容/目标来自工程，阈值与释放时间窗由用户回答 | 非唯一网络、含其他器件的网络（如带连接器引脚的 RESET# 仍交由 R-011 弃判） |
 | `roles.supply_by_pad` | 挂多轨且有信号脚的 IC：用户回答参考供电域，映射全部信号焊盘 | 去耦目标（decoupling）、散热焊盘（thermal_pad）、二极管/MOS 极性 |
-| 仅候选 | — | `interlocks`（pg/en 候选与有效电平）、`power_budget`（负载电流）、`protection`/`fuses`、`injection_checks`、`states`、`timing`、`sequence_requirements`、`geometry.keepouts` |
+| 仅候选 | — | `interlocks`（pg/en 候选与有效电平）、`power_budget`（负载电流）、`protection`/`fuses`、`injection_checks`、`states`、`timing`、`sequence_requirements`、`geometry.keepouts`、`routing`（高速候选网与差分对仅列候选，约束阈值必须由用户声明） |
+
+## 高速与差分走线覆盖（v0.17 `params.routing`，R-019 ~ R-021）
+
+| 规则 | 只检查什么 | 明确不检查什么 |
+| :--- | :--- | :--- |
+| R-019 FC-G04 差分对 | 声明 `diff_pairs[]`（`p`/`n`、可选 `name`/`max_skew_mm`/`max_vias`/`layers`/`min_width_mm`/`max_width_mm`/`coupled{max_gap_mm,min_ratio}`/`reference_nets`/`max_plane_gap_mm`）：两网须都有走线；两网铜层集合一致且各为单层（否则报层不一致/跨层）；`|len_p−len_n| ≤ max_skew_mm`（铜中心线长度，不含过孔垂直段）；每网过孔数 ≤ `max_vias`；走线层 ∈ `layers`；线宽 ∈ 范围；`coupled` 时按同层边缘间距（中心线距 − 两半宽之和）≤ `max_gap_mm` 的长度占比 ≥ `min_ratio`（0.1mm 采样，始终 inferred） | 差分极性/交换、对内交叉、蛇形等长几何质量、阻抗（Ω）、共模/差模转换、对内延时差实测 |
+| R-020 FC-G05 高速单端网 | 声明 `high_speed.nets{}` 每网：走线总长 ≤ `max_length_mm`；过孔数 ≤ `max_vias`；走线层 ∈ `layers`；线宽 ∈ `[min_width_mm, max_width_mm]`；几何不完整或网络有未知问题（未解析图元/未标定层/非常规过孔等）时降 inferred | 特征阻抗/载流计算、端接/串阻是否合适、拓扑分支/桩线检测、等长组间匹配 |
+| R-021 FC-G06 参考平面 | 高速网与差分对成员网：沿走线中心线每 0.05mm 采样，检查相邻层（1↔2）参考网络（`reference_nets`，可按网/按对覆盖）铜——覆铜填充/描边、该网络走线、过孔、焊盘——连续无覆盖长度是否 > `max_plane_gap_mm`（全局或按网/按对） | 叠层介质与阻抗、缝合孔/回流路径等效电感、多层内电层与负片平面、跨分割的频域影响、焊盘/过孔根部 clearance 的物理意义区分 |
+
+- 通道：长度/过孔/层/线宽在 `geometry_complete=true` 且该网无未知问题时 `deterministic`（否则 `inferred` 并写明限因）；耦合比例与参考平面覆盖为采样几何模型，始终 `inferred`（claim 以“待验证”开头）。
+- 每条规则带固定残留未知项说明口径（中心线长度不含过孔垂直段；不计算欧姆级阻抗；参考平面仅按相邻层参考网络铜覆盖判定）。
+- 目标网/对在 PCB 中没有走线、或缺少可解析走线几何、或目标未声明参考网络/缺口 → `U-xxx`，不产生 finding。
 
 ## 当前实际覆盖（v0.12）
 
@@ -65,7 +77,7 @@
 
 ## 非目标（明确不支持）
 
-- 任意模拟电路求解、器件内部行为模型、完整热/EMC/回流/信号完整性分析。
+- 任意模拟电路求解、器件内部行为模型、完整热/EMC 分析；按叠层介质计算欧姆级阻抗、介质延迟与三维电磁/眼图仿真（`.eprj3` 不含叠层/介质参数；R-019~R-021 只判声明阈值与几何量）。
 - 完整三维铜连通/任意曲线覆铜布尔精算（当前为旋转后轴向焊盘包围盒、走线中心线、POURED 多边形与自适应圆弧弦采样近似；仅支持已标定的双层正片板层 1/2）。
 - 多层/负片内电层、槽孔、异形焊盘、盲埋孔层跨度推断；`layers_seen` 出现 1/2 之外的层时整网弃判。
 - CAL-A/B/C/D 已执行（28/28，见 `docs/calibration-result.md`）：CAL-B/C 用完整违规列表多重集差分，CAL-D 使用固定真值（GND 33 焊盘/1 连通组/0 未知/54 fill）；简单路径 R-018 为 deterministic，其余保持 inferred/U。

@@ -339,6 +339,19 @@ def build_intent_plan(facts, bf) -> dict:
             }
         )
 
+    hs_roles = ("spi", "i2c", "uart", "usb", "swd")
+    hs_candidates = []
+    for net in signal_nets:
+        role = signal_roles.get(net)
+        if role in hs_roles:
+            hs_candidates.append({"net": net, "why": f"接口信号（{role}）"})
+        elif role == "series":
+            hs_candidates.append({"net": net, "why": "接口信号（串阻后）"})
+    for clock in bf.get("clocks") or []:
+        for net in clock.get("nets") or []:
+            if not any(item["net"] == net for item in hs_candidates):
+                hs_candidates.append({"net": net, "why": f"时钟 {clock['designator']}"})
+
     candidates = {
         "roles_supply": roles_supply,
         "decoupling_targets": decoupling,
@@ -347,6 +360,18 @@ def build_intent_plan(facts, bf) -> dict:
         "power_budget": power_budget,
         "protection": (bf.get("protection") or {}).get("candidates") or [],
         "signal_nets": signal_nets,
+        "routing": {
+            "high_speed_candidates": hs_candidates,
+            "differential_pairs": [
+                {"p": item["pair"][0], "n": item["pair"][1]}
+                for item in (bf.get("differential_pairs") or [])
+            ],
+            "note": (
+                "routing 约束（max_length_mm/max_vias/layers/线宽/max_skew_mm/coupled/"
+                "reference_nets/max_plane_gap_mm）必须由用户声明数值，本工具不自动填写；"
+                "格式见 examples/routing.example.json"
+            ),
+        },
         "rc_reset": [
             {k: rc[k] for k in ("net", "name", "target", "target_label", "resistor", "resistor_value", "rail", "capacitor", "capacitor_value")}
             for rc in rc_candidates
@@ -601,6 +626,11 @@ def render_intent_draft_markdown(plan: dict) -> str:
     lines.append(f"- 电源预算 power_budget（需各负载电流）：{len(candidates['power_budget'])} 条")
     lines.append(f"- 保护 protection / 保险丝 fuses：候选 {len(candidates['protection'])} 条")
     lines.append("- 注入检查 injection_checks、上电时序 timing/sequence_requirements、states、电平 clamp 等需用户/手册数值")
+    routing = candidates.get("routing") or {}
+    lines.append(
+        f"- routing 高速/差分（需用户声明约束）：高速候选 {len(routing.get('high_speed_candidates') or [])} 个网，"
+        f"差分对 {len(routing.get('differential_pairs') or [])} 对（格式见 examples/routing.example.json）"
+    )
     lines.append("")
     lines.append(
         "本草案带 `_status=unconfirmed_template`，不能直接传给 `review --params`；"
@@ -668,6 +698,11 @@ def render_intent_markdown(result: dict) -> str:
     lines.append(f"- 互锁 interlocks：候选 {len(candidates['interlocks'])} 条")
     lines.append(f"- 电源预算 power_budget：{len(candidates['power_budget'])} 条")
     lines.append(f"- 保护 protection / 保险丝 fuses：候选 {len(candidates['protection'])} 条")
+    routing = candidates.get("routing") or {}
+    lines.append(
+        f"- routing 高速/差分（需用户声明约束）：高速候选 {len(routing.get('high_speed_candidates') or [])} 个网，"
+        f"差分对 {len(routing.get('differential_pairs') or [])} 对"
+    )
     lines.append("")
     return "\n".join(lines)
 

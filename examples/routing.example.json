@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "_note": "routing（高速/差分走线，R-019~R-021）示例：阈值均为示例数值，需按你的设计约束填写；走线长度为铜中心线长度（不含过孔垂直段），未计算欧姆级阻抗（.eprj3 不含叠层/介质参数）。",
+  "routing": {
+    "reference_nets": ["GND"],
+    "max_plane_gap_mm": 0.5,
+    "high_speed": {
+      "nets": {
+        "XTALI": {"max_length_mm": 20, "max_vias": 0, "layers": [1], "max_width_mm": 0.3},
+        "XTALO": {"max_length_mm": 20, "max_vias": 0, "layers": [1], "max_width_mm": 0.3},
+        "SCLK": {"max_length_mm": 12, "max_vias": 0, "min_width_mm": 0.2}
+      }
+    },
+    "diff_pairs": []
+  }
+}

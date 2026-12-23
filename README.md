@@ -2,7 +2,7 @@
 
 面向原理图与 PCB 的通用 AI 设计复核（Agent Skill）。
 
-beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**读懂板子**再**查它会不会坏**：`describe` 从网表/属性推断这块板在做什么（电源树、接口与信号路径、控制网络、时钟），逐条带证据并区分直读事实与命名推断；`confirm` 让用户确认功能假设、记录答复并把 `no/corrected` 列为不一致项；`intent` 再从已确认的功能假设自动生成 `--params` 意图（拓扑声明直接派生，数值意图只问少量问题，可 skip）；最后 `review` 按失效类别运行 18 条确定性规则，输出带证据编号的 JSON / Markdown 报告与验证清单。默认只读。
+beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**读懂板子**再**查它会不会坏**：`describe` 从网表/属性推断这块板在做什么（电源树、接口与信号路径、控制网络、时钟），逐条带证据并区分直读事实与命名推断；`confirm` 让用户确认功能假设、记录答复并把 `no/corrected` 列为不一致项；`intent` 再从已确认的功能假设自动生成 `--params` 意图（拓扑声明直接派生，数值意图只问少量问题，可 skip）；最后 `review` 按失效类别运行 21 条确定性规则，输出带证据编号的 JSON / Markdown 报告与验证清单。默认只读。
 
 `#嘉立创EDA AI生态热身赛`
 
@@ -13,6 +13,17 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **事实与风险分离**：`P0/P1/P2` 为待处理项，`INFO` 为观察项，`inferred` 条目的 claim 以“待验证”开头，`unknown` 只进未知项表。
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
+
+## v0.17.0 高速与差分走线检查（B 类起点：R-019 ~ R-021）
+
+- **新增 `params.routing` 段与 3 条布线规则（`scripts/bdrc/routing.py`）**：
+  - **R-019 差分对走线**（FC-G04）：两条网必须都有走线且同层同一层（否则报「所在铜层不一致」/「跨层走线」）；`|len_p−len_n| ≤ max_skew_mm`（等长）；每网过孔数 ≤ `max_vias`；走线层 ∈ `layers`；线宽 ∈ `[min_width_mm, max_width_mm]`；声明 `coupled{max_gap_mm,min_ratio}` 时按同层边缘间距 ≤ `max_gap_mm` 统计成对耦合长度占比，低于 `min_ratio` 报 P1 inferred。
+  - **R-020 高速单端网**（FC-G05）：`high_speed.nets` 每网的走线总长（铜中心线，不含过孔垂直段）≤ `max_length_mm`、过孔数 ≤ `max_vias`、走线层 ∈ `layers`、线宽区间。
+  - **R-021 参考平面连续性**（FC-G06）：高速网与差分对成员网的走线中心线正下方，相邻层参考网络（`reference_nets`，默认全局也可按网/按对覆盖）铜（覆铜填充/描边/走线/过孔/焊盘）的连续无覆盖缺口长度 ≤ `max_plane_gap_mm`（0.05mm 采样），超过即 P1 inferred。
+- **通道与诚实边界**：长度/过孔/层/线宽在 `geometry_complete=true` 且该网无未知问题（未解析图元/未标定层/非常规过孔等）时 `deterministic`，否则 `inferred` 并写明限因；耦合比例与参考平面覆盖为采样几何模型，始终 `inferred`（claim 以“待验证”开头）。**不计算欧姆级阻抗**（`.eprj3` 无叠层/介质参数），每条规则带固定 residual 未知项说明长度口径与模型边界。
+- **公开 fixture 实测（`examples/routing.example.json`）**：`R-020` 一条 P1 deterministic——`SCLK` 总长 13.684mm > 声明 12mm；`R-021` 一条 P1 inferred——`SCLK` 下方层 2 GND 覆铜最长 0.70mm 缺口（被层 2 走线开槽）> 0.5mm；`XTALI/XTALO` 通过；`R-019` 未声明差分对 → `not_configured`。声明 `SCLK/MOSI` 为差分对时给出 deterministic 长度差（0.319mm > 0.1mm）与 inferred 耦合比例不足（75%/78% < 80%）。
+- **配套**：`examples/routing.example.json`；`intent` 草案新增 `_candidates.routing`（高速候选=接口信号含串阻后侧 + 时钟网；差分对来自功能假设），阈值不自动填；`schema.py` 严格校验 `routing`（网络同名/层范围/线宽逆序/耦合缺字段/未知键均 `ok:false` 退出码 2）；`report.py` 新增 action/reason_code/缺输入说明；公开案例 `expected.json` 更新为 21 条规则（R-019~21 为 `not_configured`）。
+- **评测**：新增 `tests/test_v017_routing.py` 37 项（schema 合法/非法、R-020 长度/过孔/层/线宽/缺网/几何不完整降级、R-019 等长/层/跨层/过孔/线宽/耦合好坏/缺网/降级、R-021 全覆盖/开槽/容差内/无参考铜/走线+焊盘覆盖/按网覆盖/差分成员/缺声明/缺走线、CLI 夹具实跑、非法 params 拒绝、intent 候选）；全量 379 测试通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开案例复现 OK。
 
 ## v0.16.0 意图自动生成（Describe → Confirm → Intent → Review）
 
@@ -39,7 +50,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **Agent 闭环**：报告升级 `schema_version="1.1"`，新增 `next_questions[]`（未配置输入 + 未知项的结构化问题）、finding `target_key/reason_code`、unknown `target/field/reason_code`；`fingerprint` 只取规则与结构身份（位号/焊盘/网络/事实 ID/归一化参数定位，不含路径与数组下标）；规则状态：仅动态未知为 `abstained`，固定/残留未知为 `evaluated_with_unknowns`。
 - **评测**：新增公开 `benchmark/replay_manifest_v1.json` + `tools/benchmark_replay.py`（16 个公开最小事实重放，使用公开官方手册事实 JSON，16/16）；`benchmark_v2.py` 严格化（反例必须无动态未知、违规不得有额外同类 finding，30 个合成样本）；`benchmark_project.py` 修复本地工程缺失时 `Path("")` 被当存在的 bug，汇总 `registered/executed/passed/failed/skipped`，案例错误带 `kind/reasons`；`calibration.py` 用完整违规列表多重集差分并给 CAL-D 固定真值（GND 33 焊盘/1 连通组/0 未知/54 fill），28 项标定；真实手册基准 18 例按新语义修订（5 违规/5 反例/8 弃判），详见 `docs/real-datasheet-benchmark.md`。
 
-## 已实现规则（v0.15.0）
+## 已实现规则（v0.17.0）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -84,10 +95,13 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 | R-016 | FC-G02 | 散热焊盘区域（轴向包围盒）内同网络、满足孔径的过孔数少于声明要求 | params `roles` thermal_pad + `geometry.thermal_via_min` + 离线 geometry facts | P1 deterministic（层跨度记为未知项） |
 | R-017 | FC-G03 | 禁布区（源器件包围盒或 `bbox_mm`，可外扩）内被禁止的走线/过孔/覆铜/器件：走线与旋转矩形焊盘精确 SAT/距离，非矩形焊盘仅包围盒重叠降 P2 inferred | params `geometry.keepouts` + 离线几何 | P1 deterministic / P2 inferred |
 | R-018 | FC-I08 | 同一网络焊盘分成多个连通组：仅无过孔/覆铜/近似焊盘且无未解析图元/未知项时给 P1 deterministic（CAL-B）；含过孔/覆铜/非轴对齐焊盘/缺几何/未解析图元为 inferred 或未知项 | 工程几何（焊盘/走线/过孔/POURED 填充） | P1 deterministic/inferred |
+| R-019 | FC-G04 | 差分对：同层同一层、`|len_p−len_n| ≤ max_skew_mm`、过孔 ≤ `max_vias`、层 ∈ `layers`、线宽区间、成对耦合比例 ≥ `min_ratio`（边缘间距 ≤ `max_gap_mm`，0.1mm 采样 inferred） | params `routing.diff_pairs` + 离线几何 | P1 deterministic/inferred |
+| R-020 | FC-G05 | 高速网：走线总长（中心线）≤ `max_length_mm`、过孔 ≤ `max_vias`、层 ∈ `layers`、线宽区间；几何不完整降 inferred | params `routing.high_speed.nets` + 离线几何 | P1 deterministic/inferred |
+| R-021 | FC-G06 | 高速/差分走线下方相邻层参考网络铜连续无覆盖长度 ≤ `max_plane_gap_mm`（0.05mm 采样） | params `routing.reference_nets/max_plane_gap_mm` + 离线几何 | P1 inferred |
 
 `--datasheet` 读入逐条可溯源的 `datasheet_facts.json`（`id/mpn/pin/property/value/unit/condition/kind/source{file,sha256,revision,page,quote}`；schema_version 1/2/3，示例与真实基准使用 3）；`kind∈{guaranteed,recommended,typical,assumed,unspecified}`，缺失按 `unspecified`；仅 `guaranteed` 且无不可核验 condition 的事实支撑 P0（`typical`→P2 inferred，`recommended/assumed/unspecified`/环境条件→P1 inferred）。未提供对应 params 段时规则标记 `not_configured`，`missing_inputs`/`next_questions` 会告诉 Agent 还缺什么。
 
-明确边界：R-008 只按声明的二极管/体二极管方向建模，未建模栅极/内部开关；R-011 为理想阶跃一阶 RC 估算，不是实测波形；R-012/R-013 在提供铜几何时用铜连通图检查入口/保护器件/被保护端是否连通，并用代表性点最短路近似判断先后顺序（含覆铜或距离接近时仍记未知项）；R-015/R-016/R-017/R-018 使用焊盘旋转后轴向包围盒/中心距/走线中心线与 POURED 填充多边形（拆分为独立铜岛 + 孔洞奇偶）近似，未做焊盘真实轮廓布尔或任意曲线覆铜；几何能力限定为已标定的双层正片板（层 1/2），多层、负片内电层、盲埋孔层跨度、重复焊盘号、非金属化孔带网络、不可解析覆铜等按影响范围记未知项而不是硬下结论。对已声明电压/时序/预算/手册参数的判定不等于仿真或实测。
+明确边界：R-008 只按声明的二极管/体二极管方向建模，未建模栅极/内部开关；R-011 为理想阶跃一阶 RC 估算，不是实测波形；R-012/R-013 在提供铜几何时用铜连通图检查入口/保护器件/被保护端是否连通，并用代表性点最短路近似判断先后顺序（含覆铜或距离接近时仍记未知项）；R-015/R-016/R-017/R-018 使用焊盘旋转后轴向包围盒/中心距/走线中心线与 POURED 填充多边形（拆分为独立铜岛 + 孔洞奇偶）近似，未做焊盘真实轮廓布尔或任意曲线覆铜；几何能力限定为已标定的双层正片板（层 1/2），多层、负片内电层、盲埋孔层跨度、重复焊盘号、非金属化孔带网络、不可解析覆铜等按影响范围记未知项而不是硬下结论。对已声明电压/时序/预算/手册参数的判定不等于仿真或实测。R-019~R-021 只判声明阈值与几何量：长度为铜中心线长度（不含过孔垂直段），不计算欧姆级阻抗/介质延迟/眼图（`.eprj3` 不含叠层/介质参数）；参考平面仅按相邻层参考网络铜覆盖判定；耦合与平面覆盖为采样模型。
 
 ## 安装与要求
 
@@ -236,7 +250,7 @@ python tools/build_release.py   # 生成 dist/beyond-drc-0.14.0.zip（确定性�
 python -m unittest discover -s tests -v
 ```
 
-342 个测试，覆盖记录流解析、fixture 事实抽取、18 条规则的正负例/未知项、严格 schema（含嵌套字段/成对 timing）、事实强度分级（guaranteed/recommended/assumed/typical/unspecified）、R-014 最小/最大预算语义、R-013 PPTC 弃判、只读守卫、报告 schema 1.1/指纹/reason_code/next_questions、DRC Netlist 门控、几何/铜图完整性、公开重放清单、工程基准与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+379 个测试，覆盖记录流解析、fixture 事实抽取、21 条规则的正负例/未知项、严格 schema（含嵌套字段/成对 timing）、事实强度分级（guaranteed/recommended/assumed/typical/unspecified）、R-014 最小/最大预算语义、R-013 PPTC 弃判、只读守卫、报告 schema 1.1/指纹/reason_code/next_questions、DRC Netlist 门控、几何/铜图完整性、公开重放清单、工程基准与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -256,6 +270,7 @@ beyond-drc/
 ├── examples/
 │   ├── intent.example.json        # --params 最小示例
 │   ├── constraints.example.json   # --params 完整字段示例（演示数值）
+│   ├── routing.example.json       # routing（高速/差分走线）示例（演示数值）
 │   ├── datasheet_facts.example.json # datasheet_facts 格式示例（演示数值）
 │   ├── agent-walkthrough.md       # Agent 交互实录示例
 │   └── public-case/               # 公开可复现案例（参数/预期/复现脚本/报告样例）
@@ -267,10 +282,11 @@ beyond-drc/
 │       ├── eprj3.py               # 工程索引与 PCB 事实抽取
 │       ├── describe.py            # 功能假设推断（describe）与用户确认/门控（confirm/verify）
 │       ├── intent.py              # 已确认功能假设 → --params 草案/问题/answers 合并（intent）
+│       ├── routing.py             # 高速/差分走线与参考平面检查（R-019 ~ R-021）
 │       ├── schema.py              # --params 全量严格 schema 校验（嵌套字段/区间/timing）
 │       ├── interval.py            # 区间归一化与上下限比较语义
 │       ├── io_guard.py            # 只读输出守卫（拒绝工程内/符号链接输出）
-│       ├── rules.py               # 规则 R-001 ~ R-018（拓扑 + 工程约束 + 铜连通）
+│       ├── rules.py               # 规则 R-001 ~ R-021（拓扑 + 工程约束 + 铜连通 + 高速/差分走线）
 │       ├── copper.py              # 铜连通图（Union-Find/最短路）与多边形/孔洞布尔
 │       ├── datasheet.py           # datasheet_facts v3 加载/强度分级/值域/精确匹配/冲突
 │       ├── geometry.py            # 离线焊盘/走线/过孔/覆铜边界与 POURED 填充（含自适应 ARC 采样）抽取
@@ -290,7 +306,8 @@ beyond-drc/
 │   ├── test_v014_soundness.py     # v0.14 强度分级/预算区间/PPTC/只读守卫/schema 1.1/重放测试
 │   ├── test_v015_describe.py      # v0.15 功能假设/确认门控/篡改拒绝/报告段/CLI 全链路测试
 │   ├── test_v016_intent.py        # v0.16 意图问题/派生/合并校验/交叉校验/CLI 全链路测试
-│   └── test_*.py                  # 其余 unittest 测试（共 342 个）
+│   ├── test_v017_routing.py       # v0.17 高速/差分布线规则（R-019~R-021）与 schema 测试
+│   └── test_*.py                  # 其余 unittest 测试（共 379 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
 │   ├── build_release.py           # 白名单发布包（dist/beyond-drc-<version>.zip）
 │   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）

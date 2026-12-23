@@ -1,9 +1,9 @@
 ---
 name: beyond-drc
-description: 面向嘉立创EDA专业版 .eprj3 工程的功能理解与只读复核（打板之前）。四步闭环：describe 读工程推断“这块板是做什么的”（电源树/接口/控制/时钟/信号路径，带证据，区分直读事实与按命名推断）→ confirm 让用户确认功能假设并记录不一致项 → intent 从已确认的功能假设自动生成 --params 意图草案（拓扑声明直接派生，数值意图只问少量问题，skip 即不声明）→ review 用已确认功能假设 + 生成的 intent（可选再加手册事实）按 18 条规则深查会导致板子无法工作或工作异常的缺陷（去耦/上拉/耐压/偏移/反灌/上电顺序/互锁/RC复位/保护选型/电源余量/几何布局/同网铜断开），可选 --drc 无头调用 lceda-pro 取 PCB DRC 与逐页 ERC。当用户说“这块板是干什么的/帮我看懂这个 .eprj3/我想要的电路和它一致吗/DRC 过了能不能打样/帮我看看耐压、反灌、时序、保护、余量、布局”时使用。缺数据一律列未知项；功能假设未确认不得当成事实；不做仿真或实测。
+description: 面向嘉立创EDA专业版 .eprj3 工程的功能理解与只读复核（打板之前）。四步闭环：describe 读工程推断“这块板是做什么的”（电源树/接口/控制/时钟/信号路径，带证据，区分直读事实与按命名推断）→ confirm 让用户确认功能假设并记录不一致项 → intent 从已确认的功能假设自动生成 --params 意图草案（拓扑声明直接派生，数值意图只问少量问题，skip 即不声明）→ review 用已确认功能假设 + 生成的 intent（可选再加手册事实）按 21 条规则深查会导致板子无法工作或工作异常的缺陷（去耦/上拉/耐压/偏移/反灌/上电顺序/互锁/RC复位/保护选型/电源余量/几何布局/同网铜断开/高速与差分走线/参考平面），可选 --drc 无头调用 lceda-pro 取 PCB DRC 与逐页 ERC。当用户说“这块板是干什么的/帮我看懂这个 .eprj3/我想要的电路和它一致吗/DRC 过了能不能打样/帮我看看耐压、反灌、时序、保护、余量、布局/高速线、差分对、等长、参考平面、阻抗”时使用。缺数据一律列未知项；功能假设未确认不得当成事实；不做仿真或实测。
 license: Apache-2.0
 metadata:
-  version: 0.16.0
+  version: 0.17.0
 ---
 
 # beyond-drc
@@ -13,7 +13,7 @@ metadata:
 1. **`describe`**：只读 `.eprj3`，产出「功能假设」（这块板在做什么）+ 逐条确认问题。
 2. **`confirm`**：把功能假设和问题给用户看，收集 `yes / no / corrected`，写出已确认文件；`no/corrected` 列为「不一致项」，指出我读作什么、证据是什么、该核对什么、怎么改。
 3. **`intent`**：从已确认的功能假设自动生成 `--params` 意图。能从工程直接推出的拓扑声明（如上拉支路）自动写入；只有真正属于设计意图的数值（轨电压范围、信号高电平、RC 阈值、多电源域 IC 的参考供电域）逐条提问（`I-xx`），回答后合并成 schema 合法的 `intent.json`；`skip` 的条目不被声明，对应规则保持未配置。
-4. **`review --params intent.json --board-function <已确认>`**：确认一致后按 18 条规则深查缺陷；每条结论带证据编号，数据不足记未知项。功能假设未经确认、与工程不符，或 intent 不是由该确认文件生成时 `review` 直接拒绝（`ok:false`，退出码 2）。
+4. **`review --params intent.json --board-function <已确认>`**：确认一致后按 21 条规则深查缺陷；每条结论带证据编号，数据不足记未知项。功能假设未经确认、与工程不符，或 intent 不是由该确认文件生成时 `review` 直接拒绝（`ok:false`，退出码 2）。
 
 ## 何时使用
 
@@ -27,8 +27,9 @@ metadata:
   5. **保护**：TVS 的 VRWM 与指定脉冲下 Vc 匹配（R-012）；保险丝串联路径、额定电压、分断能力与切断时间（R-013）。
   6. **电源余量**：声明负载预算 vs 源器件额定/降额输出（R-014）。
   7. **布局与铜连通**：去耦电容到目标引脚焊盘中心距（R-015）；散热焊盘区域过孔计数（R-016）；禁布区内被禁止的走线/过孔/覆铜/器件（R-017）；同网络焊盘在铜层分成多个连通组（R-018，仅需工程几何）。
+  8. **高速与差分走线（需 `routing`）**：差分对同层/等长/过孔/线宽/耦合比例（R-019）；高速网走线长度/过孔/允许层/线宽（R-020）；高速与差分走线下方参考平面缺口（R-021）。
 
-不适用/不能判断：器件内部结构建模与任意模拟电路求解、栅极动态与完整上电波形仿真、完整三维覆铜布尔、回流/EMC/热分析、阻抗/等长/叠层信号完整性、焊盘旋转轮廓精算、电平兼容、自动改板、`.epro2`/`.epru` 旧格式、只有截图没有工程文件。遇到这些需求，说明超出范围，不要把未知项说成通过。
+不适用/不能判断：器件内部结构建模与任意模拟电路求解、栅极动态与完整上电波形仿真、完整三维覆铜布尔、EMC/热分析、按叠层介质计算欧姆级阻抗与三维电磁/眼图仿真（`.eprj3` 不含叠层与介质参数；等长/耦合/参考平面/长度/过孔/线宽等布线几何约束由 R-019~R-021 判定）、焊盘旋转轮廓精算、电平兼容、自动改板、`.epro2`/`.epru` 旧格式、只有截图没有工程文件。遇到这些需求，说明超出范围，不要把未知项说成通过。
 
 ## 运行
 
@@ -97,7 +98,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 - `--board-function` 必须指向**已确认**文件（`confirmed:true`），并会重算 `confirmation.digest` 与 `project.digest`：未确认、确认后被改动、工程已变化 → `ok:false`（退出码 2），提示重新 `describe` → 确认 → `confirm`。
 - 不带 `--board-function` 时行为与 v0.14 相同（仅按 `--params`/`--datasheet` 复核），但推荐走 describe→confirm→intent→review 闭环。
 - `--out` 不能位于工程目录内（含符号链接/输出文件回指工程），否则 `ok:false`；`scripts/template_facts.py` 与 `tools/` 派生输出共用同一只读守卫。
-- `--params` 支持 `pullups/rails/signals/states/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（`geometry.keepouts` 定义禁布区）；格式见 `examples/constraints.example.json`，也可由 `intent` 从已确认功能假设自动生成。**所有参数段都在启动时做严格 schema 校验**：未知顶层/嵌套字段、类型错误、逆序或非有限区间、非法枚举、缺失必填字段、`timing` 只给 `min_ms` 或互斥的 `min_ms`/`max_ms` 逆序均返回 `ok:false`、退出码 2；`_status="unconfirmed_template"` 的模板会被拒绝。语义层面的位号/引脚/网络名不在工程中则在对应规则里转为未知项。未提供某段时规则标记 `not_configured`（不产生发现与未知项）；`--drc-all-violations` 必须与 `--drc` 同时使用。
+- `--params` 支持 `pullups/rails/signals/states/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry/routing`（`geometry.keepouts` 定义禁布区；`routing` 声明高速网与差分对约束，格式见 `examples/routing.example.json`）；多数段可由 `intent` 从已确认功能假设自动生成，`routing` 的阈值必须由用户声明。**所有参数段都在启动时做严格 schema 校验**：未知顶层/嵌套字段、类型错误、逆序或非有限区间、非法枚举、缺失必填字段、`timing` 只给 `min_ms` 或互斥的 `min_ms`/`max_ms` 逆序均返回 `ok:false`、退出码 2；`_status="unconfirmed_template"` 的模板会被拒绝。语义层面的位号/引脚/网络名不在工程中则在对应规则里转为未知项。未提供某段时规则标记 `not_configured`（不产生发现与未知项）；`--drc-all-violations` 必须与 `--drc` 同时使用。
 - `--datasheet` 读入 `datasheet_facts.json`（schema_version 1/2/3；v3 要求每条显式 kind），每条事实必须带 `source{file,sha256(64位十六进制),revision,page,quote}`；`id` 唯一、`pin` 精确匹配、1 与 1.0 归一后比较；`value/unit/condition/kind` 任一不同即冲突记未知项。`kind` 取值：`guaranteed`（手册保证的绝对最大/限制额定）、`recommended`（推荐工作范围）、`typical`（典型值）、`assumed`（建模假设）、`unspecified`（未声明，默认）。**只有 `kind="guaranteed"` 且无无法离线核验的 condition 键的事实才能支撑 P0**；`typical` 降级 P2 inferred，`recommended/assumed/unspecified` 或带未核验环境条件把 P0 降为 P1 inferred，并在 claim 说明依据哪条事实。
 - 手册事实按属性校验值域/单位：电压属性必须 V、电流属性 A/mA、模型必须带 type 与有限 vf_v；倒置/NaN 范围、错误单位、非法 schema 直接拒绝。器件 MPN 优先：有 manufacturer_part 时只用该 MPN 匹配手册，不退回库标题 device。
 - `scripts/template_facts.py <工程> --out out/templates` 从工程 facts 生成**未确认**的 `params.template.json` 与 `datasheet_facts.template.json`：只列候选位号/MPN/引脚/网络，所有数值/来源留空并带 `_status`；Agent 必须先逐项向用户确认并删除 `_status`，模板本身不能通过校验。
@@ -131,7 +132,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 5. 单列未知项 `U-xxx`：缺什么、怎么补；最后给验证清单与证据索引。
 6. 覆盖表必须如实：`rules_configured` 才表示规则有输入；未配置的规则（`not_configured`）不得说成“已检查”或“通过”，应结合 `missing_inputs` 向用户说明还缺哪些参数/手册事实；`abstained` 表示因缺数据未下结论。
 
-## 规则表（v0.16）
+## 规则表（v0.17）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 | 输入 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -153,11 +154,15 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 | R-016 | FC-G02 | 散热焊盘区域同网络过孔数少于声明要求（按旋转后标称轮廓判断，非轴向包围盒；层跨度残留未知项） | deterministic | P1 | facts + params + geometry |
 | R-017 | FC-G03 | 禁布区内走线/过孔/覆铜/器件：走线与旋转矩形焊盘精确相交；非矩形焊盘仅包围盒重叠为 P2 inferred | deterministic/inferred | P1 / P2 | facts + params + geometry |
 | R-018 | FC-I08 | 同网络焊盘在铜层未连通/疑似未连通：仅当无过孔/覆铜/近似焊盘且无未解析图元/未知项时给 P1 deterministic（CAL-B 标定）；含过孔/覆铜/非轴对齐焊盘/缺几何/未解析图元为 inferred 或未知项 | deterministic/inferred | P1 | facts + geometry |
+| R-019 | FC-G04 | 差分对 `diff_pairs`：两条网须有走线且同层同一层（否则报层不一致/跨层）；`|len_p−len_n|` ≤ `max_skew_mm`；每条网过孔数 ≤ `max_vias`；走线层 ∈ `layers`；线宽 ∈ `[min_width_mm, max_width_mm]`；声明 `coupled` 时同层边缘间距 ≤ `max_gap_mm` 的长度占比 ≥ `min_ratio`（0.1mm 采样，始终 inferred） | deterministic/inferred | P1 | facts + geometry + routing |
+| R-020 | FC-G05 | 高速网 `high_speed.nets`：走线总长（中心线，不含过孔垂直段）≤ `max_length_mm`；过孔数 ≤ `max_vias`；走线层 ∈ `layers`；线宽 ∈ `[min_width_mm, max_width_mm]`；几何不完整/网络有未知问题时降 inferred，无走线记未知项 | deterministic/inferred | P1 | facts + geometry + routing |
+| R-021 | FC-G06 | 高速网与差分对各成员网：走线中心线下方相邻层（1↔2）参考网络铜（覆铜填充/描边/走线/过孔/焊盘）连续无覆盖长度 ≤ `max_plane_gap_mm`（0.05mm 采样；参考网络与缺口可在 routing 全局或按网/按对覆盖） | inferred | P1 | facts + geometry + routing |
 
 ## 边界
 
 - 只读工程目录：不写入、不重命名、不删除；产物只写到 `--out` 指定目录（默认 `out/`），且拒绝 `--out` 指向工程目录内部。
 - 功能假设只来自工程文件本身，全部为“假设 + 证据”：`deterministic` 块是直读事实，`inferred` 块必须经用户确认；`confirm` 的 `answers` 必须来自用户答复，不得代答；`--board-function` 只接受已确认且与当前工程一致的文件。
+- `routing` 只判声明阈值与几何量：长度为铜中心线长度（不含过孔垂直段），不计算欧姆级阻抗/介质延迟/眼图；参考平面仅按相邻层参考网络铜覆盖判定（未建模叠层、阻抗、缝合孔效应）；仅支持已标定双层 1/2；耦合比例与参考平面覆盖为采样模型（始终 `inferred`），长度/过孔/层/线宽在几何完备且该网无未知问题时 `deterministic`；题述电阻/叠层参数缺失时不做阻抗数值判断。
 - `intent` 只把“已确认假设 + 用户答案”翻译成 params：拓扑声明（pullups、RC 的 target/resistor/capacitor）可自动派生且不带数值要求；数值型意图必须由用户回答，答案非法由 `validate_params` 拒绝，`skip` 即不声明；`_generated` 记录双向摘要并在 `review` 中交叉校验。
 - `--drc` 只在工程临时副本上操作；不执行仿真或实测，报告缺少 `--drc` 时把 DRC 状态记为 `U-xxx`。
 - 器件手册参数不凭记忆填写：未知即 `U-xxx`，获取方式写入未知项与 finding 的验证字段。
@@ -176,4 +181,4 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 - `references/failure-taxonomy.md`：失效类与规则映射
 - `references/output-contract.md`：报告字段、功能假设文件、编号与 verdict 语义
 - `docs/status.md`、`docs/decisions.md`：进度与决策记录
-- `examples/intent.example.json`、`examples/constraints.example.json`、`examples/datasheet_facts.example.json`：参数与手册事实格式
+- `examples/intent.example.json`、`examples/constraints.example.json`、`examples/datasheet_facts.example.json`、`examples/routing.example.json`：参数与手册事实格式

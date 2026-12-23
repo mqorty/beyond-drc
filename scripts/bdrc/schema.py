@@ -29,6 +29,7 @@ TOP_LEVEL_KEYS = {
     "sequence_requirements",
     "power_budget",
     "geometry",
+    "routing",
 }
 
 _RANGE_KEYS = (
@@ -456,6 +457,96 @@ def _check_geometry(value):
                     _text(item, f"{where}.{key}[{i}]")
 
 
+_ROUTING_NET_KEYS = {
+    "max_length_mm", "max_skew_mm", "max_vias", "layers", "min_width_mm", "max_width_mm",
+    "reference_nets", "max_plane_gap_mm", "coupled", "name", "p",
+}
+
+
+def _routing_net_list(value, path):
+    items = _list(value, path)
+    if not items:
+        _err(path, "不能为空数组")
+    for i, item in enumerate(items):
+        _text(item, f"{path}[{i}]")
+
+
+def _routing_constraints(spec, where):
+    for key in ("max_length_mm", "max_skew_mm"):
+        if spec.get(key) is not None:
+            _number(spec[key], f"{where}.{key}", positive=True)
+    if spec.get("max_vias") is not None:
+        _int(spec["max_vias"], f"{where}.max_vias", nonneg=True)
+    if spec.get("layers") is not None:
+        layers = _list(spec["layers"], f"{where}.layers")
+        if not layers:
+            _err(f"{where}.layers", "不能为空数组")
+        for i, layer in enumerate(layers):
+            _int(layer, f"{where}.layers[{i}]")
+            if layer not in (1, 2):
+                _err(f"{where}.layers[{i}]", "当前仅支持已标定双层板层号 1/2")
+        if len(set(layers)) != len(layers):
+            _err(f"{where}.layers", "层号不能重复")
+    lo = hi = None
+    if spec.get("min_width_mm") is not None:
+        lo = _number(spec["min_width_mm"], f"{where}.min_width_mm", positive=True)
+    if spec.get("max_width_mm") is not None:
+        hi = _number(spec["max_width_mm"], f"{where}.max_width_mm", positive=True)
+    if lo is not None and hi is not None and lo > hi:
+        _err(where, "min_width_mm 不能大于 max_width_mm")
+    if spec.get("reference_nets") is not None:
+        _routing_net_list(spec["reference_nets"], f"{where}.reference_nets")
+    if spec.get("max_plane_gap_mm") is not None:
+        _number(spec["max_plane_gap_mm"], f"{where}.max_plane_gap_mm", nonneg=True)
+
+
+def _check_routing(value):
+    routing = _dict(value, "routing")
+    _check_keys(routing, {"reference_nets", "max_plane_gap_mm", "high_speed", "diff_pairs"}, "routing")
+    if routing.get("reference_nets") is not None:
+        _routing_net_list(routing["reference_nets"], "routing.reference_nets")
+    if routing.get("max_plane_gap_mm") is not None:
+        _number(routing["max_plane_gap_mm"], "routing.max_plane_gap_mm", nonneg=True)
+    if routing.get("high_speed") is not None:
+        hs = _dict(routing["high_speed"], "routing.high_speed")
+        _check_keys(hs, {"nets"}, "routing.high_speed")
+        if hs.get("nets") is not None:
+            for net, spec in _dict(hs["nets"], "routing.high_speed.nets").items():
+                where = f"routing.high_speed.nets[{net}]"
+                _text(net, "routing.high_speed.nets 的键")
+                spec = _dict(spec, where)
+                _check_keys(spec, {"max_length_mm", "max_vias", "layers", "min_width_mm",
+                                   "max_width_mm", "reference_nets", "max_plane_gap_mm"}, where)
+                _routing_constraints(spec, where)
+    if routing.get("diff_pairs") is not None:
+        for index, spec in enumerate(_list(routing["diff_pairs"], "routing.diff_pairs")):
+            where = f"routing.diff_pairs[{index}]"
+            spec = _dict(spec, where)
+            _check_keys(spec, {"name", "p", "n", "max_skew_mm", "max_vias", "layers",
+                               "min_width_mm", "max_width_mm", "coupled", "reference_nets",
+                               "max_plane_gap_mm"}, where)
+            for key in ("p", "n"):
+                if key not in spec:
+                    _err(f"{where}.{key}", "缺少必填字段（网络名）")
+                _text(spec.get(key), f"{where}.{key}")
+            if spec["p"] == spec["n"]:
+                _err(where, "p 与 n 不能是同一网络")
+            if spec.get("name") is not None:
+                _text(spec["name"], f"{where}.name")
+            _routing_constraints(spec, where)
+            if spec.get("coupled") is not None:
+                coupled = _dict(spec["coupled"], f"{where}.coupled")
+                _check_keys(coupled, {"max_gap_mm", "min_ratio"}, f"{where}.coupled")
+                if "max_gap_mm" not in coupled:
+                    _err(f"{where}.coupled.max_gap_mm", "缺少必填字段（允许的边缘间距 mm）")
+                _number(coupled["max_gap_mm"], f"{where}.coupled.max_gap_mm", nonneg=True)
+                if "min_ratio" not in coupled:
+                    _err(f"{where}.coupled.min_ratio", "缺少必填字段（最小成对耦合比例 0<r≤1）")
+                ratio = _number(coupled["min_ratio"], f"{where}.coupled.min_ratio", positive=True)
+                if ratio > 1:
+                    _err(f"{where}.coupled.min_ratio", "必须在 0<r≤1 之间")
+
+
 _SECTIONS = (
     ("pullups", _check_pullups),
     ("rails", _check_rails),
@@ -471,6 +562,7 @@ _SECTIONS = (
     ("sequence_requirements", _check_sequence_requirements),
     ("power_budget", _check_power_budget),
     ("geometry", _check_geometry),
+    ("routing", _check_routing),
 )
 
 

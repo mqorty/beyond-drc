@@ -2,10 +2,11 @@
 
 > 用于最终压缩成 ≤2000 字的提交材料；此处只记事实与证据位置。
 
-## 更新：2026-12-23（v0.16.0）
+## 更新：2026-12-23（v0.17.0）
 
 | 项 | 状态 | 证据 |
 |---|---|---|
+| 高速/差分布线 v0.17 | 完成 | 开 B（D-032）：新增 `params.routing` 与 `scripts/bdrc/routing.py` 三条规则——R-019 差分对（层一致/等长/过孔/线宽/耦合比例）、R-020 高速网（长度/过孔/层/线宽）、R-021 参考平面（中心线下方相邻层参考网络铜缺口 ≥ 采样）；长度/过孔/层/线宽确定性（几何不完备降 inferred），耦合与平面覆盖为 inferred 采样模型；不计算欧姆级阻抗（无叠层参数）；`examples/routing.example.json`；fixture 上 SCLK 13.684mm>12mm（P1 deterministic）、SCLK 参考覆铜 0.70mm 缺口（P1 inferred）、SCLK/MOSI 差分对 0.319mm 偏斜与 75%/78% 耦合比例；`intent` 候选含高速/差分；测试 342→379，基准/复现未回归 |
 | 意图自动生成 v0.16 | 完成 | 承 D-030 的 C 项（D-031）：`intent` 子命令从已确认功能假设生成 --params：派生 pullups（3 条），问题 7 个（AVDD/DVDD/IOVDD 轨电压、信号高电平、RC 复位参数、U1/U3 参考供电域）；答案需全答（`value` 或 `skip`），合并过 schema，skip 不声明；`_generated` 双向摘要 + `review` 交叉校验；公开 fixture 上 `rules_configured` 4→8（新增 R-004/R-005/R-006/R-011），全 skip 时为 5；342 测试通过，三项基准未回归 |
 | 功能理解与确认 v0.15 | 完成 | 回归初衷第一步（D-030）：`describe` 从工程推断功能假设（核心/功率器件、电源轨来源与滤波链、去耦、接口与信号路径、时钟、控制网络、无源网络、保护/差分候选、未知项；每块带证据，deterministic/inferred 分通道）；`confirm` 收集 yes/no/corrected，`revised` 出 `M-xx` 不一致项与核对建议；`review --board-function` 只接受已确认且工程未变的文件，报告加「功能假设（用户已确认）」段，`revised` 强制 `review_required`；公开 fixture 上读作「AD5941BCPZ 核心板：接口 2 个（J1 电极；J2 SPI/复位/GPIO/电源输入），轨 AVDD/DVDD/IOVDD，16MHz」；321 测试通过，三项基准未回归 |
 | 赛道/形态 | 完成 | AI Agent 赛道，Agent Skill（`SKILL.md`） |
@@ -34,7 +35,7 @@
 | 可信判定加固 v0.11 | 完成 | `schema.py`/`interval.py` 全量参数与区间语义；R-005~R-018 P0 审计与降级；datasheet v2（典型值不得支撑 P0、pin 精确匹配、条件冲突）；铜图距离/多铜岛/描边修正；报告 `configured/status` + `missing_inputs`；`tools/benchmark_v2.py` 30 个合成样本（30/30）；245 测试通过 |
 | 演示视频 | 待开始 | W5/W6 |
 
-**当前一句话**：`beyond-drc` v0.15.0 起先在打板前「读懂板子」：`describe` 输出带证据的功能假设并区分直读/推断，`confirm` 由用户确认并在不一致时列出核对与修改建议，`review --board-function` 在确认一致后按 18 条规则深查缺陷；离线解析真实 `.eprj3` 工程与焊盘/走线/过孔/POURED 填充几何，18 条规则覆盖拓扑、耐压、反灌、时序、保护、余量、布局几何与铜层开路；v0.11 按 GPT 评审把全量参数校验、区间语义、手册典型值降级、几何近似边界与报告覆盖状态收紧，缺数据一律未知项；321 个测试、30 个 benchmark_v2 合成样本、16 个公开最小事实重放、13 个工程级 CLI 案例、18 个真实手册基准案例（5 违规/5 反例/8 弃判）与 28 项 CAL-A/B/C/D 独立标定全部通过；缺 kind 事实按 unspecified 处理，仅 guaranteed 且可核验条件支撑 P0。
+**当前一句话**：`beyond-drc` v0.17.0 起在打板前「读懂板子」并对齐意图：`describe` 输出带证据的功能假设并区分直读/推断，`confirm` 由用户确认并在不一致时列出核对与修改建议，`review --board-function` 在确认一致后按 18 条规则深查缺陷；离线解析真实 `.eprj3` 工程与焊盘/走线/过孔/POURED 填充几何，21 条规则覆盖拓扑、耐压、反灌、时序、保护、余量、布局几何、同网铜通断与高速/差分走线（等长/层/过孔/线宽/耦合/参考平面）；v0.11 按 GPT 评审把全量参数校验、区间语义、手册典型值降级、几何近似边界与报告覆盖状态收紧，缺数据一律未知项；379 个测试、30 个 benchmark_v2 合成样本、16 个公开最小事实重放、13 个工程级 CLI 案例、18 个真实手册基准案例（5 违规/5 反例/8 弃判）与 28 项 CAL-A/B/C/D 独立标定全部通过；缺 kind 事实按 unspecified 处理，仅 guaranteed 且可核验条件支撑 P0。
 
 ## 证据索引
 
