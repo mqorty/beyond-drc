@@ -3,6 +3,40 @@
 > 目的：展示宿主 Agent 拿到 beyond-drc 后“怎么问、怎么调用、怎么解释、什么时候拒绝判断”的完整链路。
 > 下列命令与摘要取自 v0.14.0 对公开 fixture 的真实运行格式（报告 schema 1.1；`generated_at` 与实际计数随输入/参数变化）；报告中的 `generated_at` 会随运行变化。
 
+## 场景 0：用户给一个工程，先“读懂板子”再谈缺陷（v0.15 主线）
+
+**用户**
+
+> 帮我看看 `tests/fixtures/AD5941-EIS` 这块板是干什么的，和我想要的是不是一块板？
+
+**Agent（内部动作）**
+
+1. 运行 `describe`（只用工程文件，不需要用户先填参数）：
+
+```bash
+python scripts/beyond_drc.py describe tests/fixtures/AD5941-EIS --out out/describe
+```
+
+```json
+{"ok": true, "out": "out/describe", "files": ["board_function.json", "board_function.md", "answers.template.json"], "headline": "AD5941BCPZ（U1）核心板：接口 2 个（J1 电极/模拟；J2 SPI/复位/GPIO/电源输入），供电轨 AVDD/DVDD/IOVDD（另 4 个内部/基准轨），时钟 1 个（16MHz）", "blocks": 10, "questions": 8, "unknowns": 0}
+```
+
+2. 读 `board_function.md`，把 `inferred` 断言说成“我读作…”并逐条提问：整板功能、J1（CE/WE/RE 接 U1 的 CE0/SE0/RE0，读作电极/模拟接口）、J2（HOST_SPI 经 R8–R11 22Ω 接 U1，RESET#/GPIO0–2/DVDD/GND，读作 SPI+复位+GPIO+电源输入）、电源树（U2 监控 DVDD 输出 IOVDD_EN → U3 使能，DVDD 经 FB1+R1 得 AVDD）、时钟 Y1 16MHz、控制网络 IOVDD_EN 与 RESET#、未识别到保护器件。`deterministic` 块（去耦清单、上拉/下拉/串阻）不需要确认。
+
+3. 用户答复“一致”。把 `answers.template.json` 复制为 `answers.json`，逐条填 `yes`、删除 `_status`，运行：
+
+```bash
+python scripts/beyond_drc.py confirm out/describe/board_function.json --answers answers.json
+```
+
+```json
+{"ok": true, "out": "out/describe", "files": ["board_function.confirmed.json", "board_function.confirmed.md"], "status": "confirmed", "mismatches": 0, "digest": "sha256:…"}
+```
+
+4. 若用户对某条答 `no` 或 `corrected`（例如“J1 不是电极接口，是三针调试口”），`status` 为 `revised`，`board_function.confirmed.md` 与后续 `report.md` 的「功能假设（用户已确认）」段会先列 `M-xx` 不一致项（我读作什么、证据编号、建议核对），此时不要拿被否定的假设继续下结论。
+
+5. 确认一致后才复核：`review … --board-function out/describe/board_function.confirmed.json`；报告把「功能假设（用户已确认）」放在覆盖表之前，再给规则发现。未确认就传 `--board-function` 会直接 `ok:false`（退出码 2）。
+
 ## 场景 1：用户问“DRC 过了能不能打样”
 
 **用户**

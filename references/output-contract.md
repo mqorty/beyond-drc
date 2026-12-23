@@ -9,8 +9,11 @@
 | `F-xxx` | 发现 | `F-001` |
 | `E-xxx` | 证据 | `E-001` |
 | `U-xxx` | 未知项 | `U-001` |
+| `B-xx` | 功能假设块（`describe` 产物 `board_function.json`） | `B-01` |
+| `C-xx` | 功能假设待确认问题（`describe` 生成，`confirm` 收集答复） | `C-01` |
+| `M-xx` | 功能假设不一致项（报告「功能假设」段内，引用 `C-xx`） | `M-01` |
 
-- 编号在一次报告内唯一，Markdown 与 JSON 共用同一组编号。
+- 编号在一次报告内唯一，Markdown 与 JSON 共用同一组编号（`B-/C-` 属于功能假设文件，`M-` 只在 report 中按顺序编号）。
 - `E-xxx` 字段：`source`（工程依据文件的相对路径；R-004 的参数依据为 `--params` 文件路径）+ `locator` + `excerpt`。
 - 同一证据可被多条 finding 引用；每条 finding 至少关联 1 条证据。
 - `unknowns[].about` 必填：关联的规则号（`R-001`…）或 `project`（如 DRC 未提供/取证不完整）。
@@ -38,10 +41,10 @@ severity 由规则定义，不由模型调整。
 
 只有两种 verdict：
 
-- `review_required`：存在至少一条 `P0/P1/P2` finding，或 `summary.drc.all_green=false`（含 DRC 取证不完整）。
-- `no_finding_within_scope`：没有 `P0/P1/P2` finding 且 DRC 未报非全绿；报告可能仍含 `INFO` 观察项与未知项，需与覆盖表一并阅读。
+- `review_required`：存在至少一条 `P0/P1/P2` finding，或 `summary.drc.all_green=false`（含 DRC 取证不完整），或 `summary.board_function.status="revised"`（用户确认时否定了功能假设的某些条目）。
+- `no_finding_within_scope`：以上都不成立；报告可能仍含 `INFO` 观察项与未知项，需与覆盖表一并阅读。
 
-输入无法解析（工程缺失、格式错误、参数非法、DRC 调用失败）时 CLI 返回 `{"ok": false, "error": "..."}`、退出码 2，不生成报告，因此不存在第三种 verdict。
+输入无法解析（工程缺失、格式错误、参数非法、DRC 调用失败、`--board-function` 未确认或与工程不符）时 CLI 返回 `{"ok": false, "error": "..."}`、退出码 2，不生成报告，因此不存在第三种 verdict。
 
 ## report.json
 
@@ -50,16 +53,17 @@ severity 由规则定义，不由模型调整。
   "schema_version": "1.1",
   "meta": {
     "skill": "beyond-drc",
-    "skill_version": "0.14.0",
+    "skill_version": "0.15.0",
     "generated_at": "2026-12-16T16:20:00+08:00",
     "command": "python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --out out/review",
-    "input": {"path": "tests/fixtures/AD5941-EIS", "hashes": {"pcb/PCB1.epcb2": "<sha256>"}, "params": {"path": "examples/public-case/intent.json", "sha256": "<sha256>"}, "datasheet": null},
+    "input": {"path": "tests/fixtures/AD5941-EIS", "hashes": {"pcb/PCB1.epcb2": "<sha256>"}, "params": {"path": "examples/public-case/intent.json", "sha256": "<sha256>"}, "datasheet": null, "board_function": {"path": "out/describe/board_function.confirmed.json", "sha256": "<sha256>", "confirmation_digest": "sha256:<64 hex>", "status": "confirmed"}},
     "external": {"lceda_pro": null, "drc_log": null, "drc": null}
   },
   "summary": {
     "verdict": "review_required",
     "counts": {"P0": 0, "P1": 0, "P2": 1, "INFO": 2, "findings": 3, "unknowns": 5},
     "drc": null,
+    "board_function": {"confirmed": true, "status": "confirmed", "digest": "sha256:<64 hex>", "blocks": 10, "mismatches": 0},
     "coverage": {
       "rules_total": 18,
       "rules_configured": 5,
@@ -72,6 +76,16 @@ severity 由规则定义，不由模型调整。
       "components": 42,
       "nets": 36
     }
+  },
+  "board_function": {
+    "present": true, "confirmed": true, "status": "confirmed", "digest": "sha256:<64 hex>",
+    "headline": "AD5941BCPZ（U1）核心板：接口 2 个（J1 电极/模拟；J2 SPI/复位/GPIO/电源输入），供电轨 AVDD/DVDD/IOVDD（另 4 个内部/基准轨），时钟 1 个（16MHz）",
+    "blocks": [{"id": "B-01", "area": "topology", "title": "整板功能", "statement": "...", "channel": "inferred", "confidence": "medium", "evidence": ["E-027"]}],
+    "questions": [{"id": "C-01", "block": "B-01", "question": "整板功能：我读作「…」——这与你的设计意图一致吗？", "claim": "...", "evidence": ["E-027"]}],
+    "answers": [{"question": "C-01", "block": "B-01", "claim": "...", "answer": "yes", "correction": null, "evidence": ["E-027"]}],
+    "mismatches": [],
+    "unknowns": [],
+    "evidence": [{"id": "E-001", "source": "pcb/PCB1.epcb2", "locator": "网络 DVDD: C1.2, U2.5, …", "excerpt": "net DVDD nodes=11"}]
   },
   "rule_runs": [
     {"rule": "R-001", "class": "FC-P05", "title": "供电网络上没有跨接至地的电容", "findings": 0, "unknowns": 1, "configured": true, "status": "evaluated"},
@@ -117,9 +131,24 @@ severity 由规则定义，不由模型调整。
 - `next_questions[]`：由 `missing_inputs` 与 `unknowns` 合并生成 `Q-xxx`，字段 `{id, rule, target, field, reason_code, question, how_to_get}`；Agent 可直接按问题向用户收集参数/手册事实。
 - `coverage` 与 `missing_inputs`：`rules_executed` 只统计 configured 规则；`missing_inputs[]` 含 `target/field/reason_code/need/how_to_get`。`rules_with_findings` / `rules_with_unknowns` 分别统计有发现、含未知项的规则数。
 - `meta.input.params` / `meta.input.datasheet`：未提供时为 `null`；提供时记录路径、sha256（datasheet 另含 `schema_version` 与事实条数）。
+- `meta.input.board_function`：未传 `--board-function` 时为 `null`；传了则记录确认文件路径、sha256、`confirmation_digest` 与 `status`。`board_function` 顶层段未传时为 `null`（旧行为不变）；传了则内嵌该功能假设文件的 `headline/blocks/questions/answers/mismatches/unknowns/evidence`（证据编号 `E-` 是功能假设文件内自编的，与报告 rule finding 的 `E-xxx` 分属两张证据表，按所在对象区分）。
 - DRC 联合门控：`summary.drc.netlist_errors` 统计全部 PCB 违规中的 `Netlist Error` 数；发现 Netlist Error 时除 R-009（仅依赖时序参数）外的原 deterministic finding 降级：P0/P1/P2→`P2 inferred`、INFO 保留 INFO 但 channel→inferred，claim 加“待验证（DRC 报 Netlist Error…）”，并追加 `about=project` 未知项。`not_configured` 规则不执行，也不产生 R-004 等“未提供参数”未知项。
 - 手册事实强度：`kind="guaranteed"` 且无未核验环境条件才可支撑 P0；`typical` 降 `P2 inferred`；`recommended/assumed/unspecified` 或条件无法核验把 P0 降为 `P1 inferred`，并在 claim 标注事实 ID 与阻塞原因。缺失 `kind` 按 `unspecified` 处理。
 - `meta.command` 记录实际复核命令（含 `--params`、`--datasheet`、`--out`、`--drc`、`--drc-all-violations`；含空格路径加双引号）。
+
+## 功能假设文件（`describe` / `confirm` 产物）
+
+`python scripts/beyond_drc.py describe <工程> --out out/describe` 写出 3 个文件：
+
+- `board_function.json`：`{schema_version:"1.0", kind:"board_function_hypothesis", skill_version, project:{name,path,digest}, confirmed:false, confirmation:null, summary:{headline,blocks,inferred_blocks,deterministic_blocks,components,nets,core_ics,external_rails,internal_rails}, blocks[], questions[], power:{devices,rails,filter_chains}, interfaces[], clocks[], control_nets[], passives:{pullups,pulldowns,series}, protection:{candidates}, differential_pairs[], unknowns[], evidence[]}`。全部由工程文件推出，不使用 `--params` / `--datasheet`；`project.digest` 是工程名+工程文件 sha256 表的摘要，用于发现工程被改动。
+- `board_function.md`：同一内容的可读版（一句话、模块假设、电源树表、接口与信号路径表、控制网络与时钟、未知项、需要用户确认的问题或确认记录/不一致项、证据索引）。
+- `answers.template.json`：`{schema_version, project:{name,digest}, answers:{"C-01":{"answer":"","correction":""},…}, _status:"unconfirmed_template", _note}`。必须逐条填写并删除 `_status` 后才能提交。
+
+`confirm <board_function.json> --answers answers.json [--out DIR]`：校验 `answers` 全部问题已答、`answer ∈ {yes,no,corrected}`、`corrected` 必须带 `correction`，写出 `board_function.confirmed.json` 与 `board_function.confirmed.md`：
+
+- `confirmed:true`，`confirmation:{status:"confirmed"|"revised", answered, answers:[{question,block,claim,answer,correction,evidence}], mismatches:[{question,block,claimed,answer,correction,evidence,suggested_checks[]}], digest}`；`status="revised"` 当且仅当至少一条答复为 `no/corrected`。
+- `confirmation.digest = sha256(canonical{project.digest, headline, blocks(id,title,statement,channel), questions(id,block,claim), answers(question,answer,correction)})`；`review --board-function` 会重算该摘要，确认后改动任何断言/答复都会被拒绝（`ok:false`，退出码 2）。
+- 门控：`review --board-function` 只接受 `confirmed:true`、摘要一致且 `project.digest` 与当前工程一致的确认文件；`confirmed:false`（`describe` 原文件）或工程已改动的文件一律 `ok:false` 退出码 2，不生成报告。不带 `--board-function` 的 `review` 行为与 v0.14 完全一致。
 
 ## DRC 字段（可选，`review --drc`）
 
@@ -133,6 +162,7 @@ severity 由规则定义，不由模型调整。
 ## report.md 版式（固定顺序）
 
 1. 标题、结论（verdict 原文 + 计数）、输入路径、生成时间/版本/命令、输入哈希
+   - （仅 `--board-function`）紧接其后为「## 功能假设（用户已确认）」：一句话、确认状态与确认摘要、块数与已答问题数、`revised` 时的不一致项 `M-xx` 与核对建议、块表（块/模块/断言/通道/证据定位）、确认答复列表
 2. 覆盖与未知项：规则表（规则、失效类、检查内容、状态、发现数、未知数）+ 规则状态统计（已配置/已检查/弃判/未配置）+ 未配置规则的输入需求（来自 `missing_inputs`）+ 未知项总数
 3. DRC 状态（仅 `--drc`）：来源与版本、`all_green`、`complete`、不完整时的 `issues`、每个 PCB 的 `state`/违规数、每页原理图 error/warn 数
 4. 发现：按 P0 → P1 → P2 → INFO 排序，每条含 claim、证据编号与定位、影响、验证方法、关联未知项

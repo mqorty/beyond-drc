@@ -159,7 +159,8 @@ def _extract_target(text, about):
 
 
 def build_report(
-    facts, runs, hits, loose_unknowns, input_path, command, generated_at=None, drc=None
+    facts, runs, hits, loose_unknowns, input_path, command, generated_at=None, drc=None,
+    board_function=None,
 ) -> dict:
     ordered = sorted(
         hits,
@@ -352,7 +353,24 @@ def build_report(
             "lceda_pro_version": drc.get("version"),
         }
     drc_blocking = bool(drc_info and not drc_info["all_green"])
-    actionable = counts["P0"] + counts["P1"] + counts["P2"] > 0 or drc_blocking
+    bf_section = None
+    if isinstance(board_function, dict) and board_function.get("confirmation"):
+        conf = board_function["confirmation"]
+        bf_section = {
+            "present": True,
+            "confirmed": bool(board_function.get("confirmed")),
+            "status": conf.get("status"),
+            "digest": conf.get("digest"),
+            "headline": (board_function.get("summary") or {}).get("headline"),
+            "blocks": board_function.get("blocks") or [],
+            "questions": board_function.get("questions") or [],
+            "answers": conf.get("answers") or [],
+            "mismatches": conf.get("mismatches") or [],
+            "unknowns": board_function.get("unknowns") or [],
+            "evidence": board_function.get("evidence") or [],
+        }
+    bf_mismatch = bool(bf_section and bf_section["status"] == "revised")
+    actionable = counts["P0"] + counts["P1"] + counts["P2"] > 0 or drc_blocking or bf_mismatch
     verdict = "review_required" if actionable else "no_finding_within_scope"
 
     return {
@@ -367,6 +385,7 @@ def build_report(
                 "hashes": facts["project"].get("files", {}),
                 "params": facts.get("_params_meta"),
                 "datasheet": _datasheet_meta(facts.get("_datasheet")),
+                "board_function": facts.get("_board_function_meta"),
             },
             "external": {
                 "lceda_pro": (drc.get("version") if drc else None),
@@ -378,6 +397,17 @@ def build_report(
             "verdict": verdict,
             "counts": counts,
             "drc": drc_info,
+            "board_function": (
+                {
+                    "confirmed": bf_section["confirmed"],
+                    "status": bf_section["status"],
+                    "digest": bf_section["digest"],
+                    "blocks": len(bf_section["blocks"]),
+                    "mismatches": len(bf_section["mismatches"]),
+                }
+                if bf_section
+                else None
+            ),
             "coverage": {
                 "rules_total": len(RULES),
                 "rules_configured": len(configured_rules),
@@ -391,6 +421,7 @@ def build_report(
                 "nets": (facts.get("project", {}).get("stats") or {}).get("nets", 0),
             },
         },
+        "board_function": bf_section,
         "rule_runs": rule_runs,
         "missing_inputs": missing_inputs,
         "next_questions": next_questions,
@@ -428,6 +459,59 @@ def render_markdown(report: dict, facts: dict) -> str:
     for name, digest in meta["input"]["hashes"].items():
         lines.append(f"- 输入哈希：`{name}` sha256 `{_short_hash(digest)}…`")
     lines.append("")
+
+    bf_sec = report.get("board_function")
+    if bf_sec:
+        lines.append("## 功能假设（用户已确认）")
+        lines.append("")
+        lines.append(f"- 一句话：{bf_sec.get('headline')}")
+        mismatches = bf_sec.get("mismatches") or []
+        status_note = (
+            "用户认可"
+            if bf_sec.get("status") == "confirmed"
+            else f"有 {len(mismatches)} 处与用户答复不一致，先核对"
+        )
+        lines.append(
+            f"- 确认状态：`{bf_sec.get('status')}` — {status_note}；确认摘要 `{bf_sec.get('digest')}`"
+        )
+        lines.append(
+            f"- 块数：{len(bf_sec.get('blocks') or [])}；已答问题 {len(bf_sec.get('answers') or [])}"
+            f"/{len(bf_sec.get('questions') or [])}；推断块 "
+            f"{sum(1 for b in bf_sec.get('blocks') or [] if b.get('channel') == 'inferred')} 个"
+        )
+        if mismatches:
+            lines.append("")
+            lines.append("**功能假设与用户答复不一致，先按下列事项核对，再采信规则结论：**")
+            for index, item in enumerate(mismatches, 1):
+                correction = f"；更正：{item.get('correction')}" if item.get("correction") else ""
+                lines.append(
+                    f"- M-{index:02d}（{item.get('question')} / {item.get('block')}）：我读作「{item.get('claimed')}」，"
+                    f"你的答复 `{item.get('answer')}`{correction}"
+                )
+                for check in item.get("suggested_checks") or []:
+                    lines.append(f"  - {check}")
+        lines.append("")
+        lines.append("| 块 | 模块 | 断言 | 通道 | 证据 |")
+        lines.append("| :--- | :--- | :--- | :--- | :--- |")
+        bf_evidence = {e["id"]: e for e in bf_sec.get("evidence") or []}
+        for block in bf_sec.get("blocks") or []:
+            evidence_text = "；".join(
+                f"{eid}：{bf_evidence[eid]['locator']}" if eid in bf_evidence else eid
+                for eid in block.get("evidence") or []
+            )
+            statement = str(block.get("statement") or "").replace("|", "/")
+            lines.append(
+                f"| {block.get('id')} | {block.get('title')} | {statement} | "
+                f"{block.get('channel')} | {evidence_text} |"
+            )
+        lines.append("")
+        answers = bf_sec.get("answers") or []
+        if answers:
+            lines.append(
+                "确认答复："
+                + "；".join(f"{a.get('question')}={a.get('answer')}" for a in answers)
+            )
+            lines.append("")
 
     lines.append("## 覆盖与未知项")
     lines.append("")

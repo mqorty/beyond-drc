@@ -1,18 +1,23 @@
 ---
 name: beyond-drc
-description: 面向嘉立创EDA专业版 .eprj3 工程的只读复核（DRC 之后、打板之前）。离线解析元件/网表/焊盘几何，运行 18 条规则：供电去耦存在性、控制类命名引脚孤立、连接器-IC 位号直连、声明上拉支路与阻值；并在提供 --params 设计意图与 --datasheet 手册事实时核对耐压/相对供电偏移、断电钳位注入与二极管/MOS 反灌路径、上电顺序、PG→EN 互锁、RC 复位释放、TVS/保险丝选型匹配、电源负载余量、去耦距离、散热过孔、禁布区净空与同网络铜层连通性（开路检查）。输出带证据编号的 JSON/Markdown 报告与未知项；可选 --drc 无头调用 lceda-pro 取 PCB DRC 与逐页 ERC。当用户问“这块板 DRC 过了能不能打样”“帮我看看 .eprj3 的耐压/反灌/时序/保护/电源余量/布局”“读一下这个 .eprj3 工程”时使用。缺参数或手册事实时只给未知项，不做仿真或实测；手册事实按 kind 区分保证/推荐/典型/模型假设，仅 guarantee+条件可核验事实支撑 P0。
+description: 面向嘉立创EDA专业版 .eprj3 工程的功能理解与只读复核（打板之前）。先用 describe 读工程推断“这块板是做什么的”（电源树/接口/控制/时钟/信号路径，带证据，区分直读事实与按命名推断），把功能假设与逐条问题交给用户确认（confirm）；用户答复一致后，再用 review 按 18 条规则深查会导致板子无法工作或工作异常的缺陷（去耦/上拉/耐压/偏移/反灌/上电顺序/互锁/RC复位/保护选型/电源余量/几何布局/同网铜断开），可配合 --params 设计意图与 --datasheet 手册事实，可选 --drc 无头调用 lceda-pro 取 PCB DRC 与逐页 ERC。当用户说“这块板是干什么的/帮我看懂这个 .eprj3/我想要的电路和它一致吗/DRC 过了能不能打样/帮我看看耐压、反灌、时序、保护、余量、布局”时使用。缺数据一律列未知项；功能假设未确认不得当成事实；不做仿真或实测。
 license: Apache-2.0
 metadata:
-  version: 0.14.0
+  version: 0.15.0
 ---
 
 # beyond-drc
 
-在 DRC 之后、打板之前复核 `.eprj3` 工程。每条结论都带证据编号；数据不足的部分记为未知项。
+打板之前先看懂板子、再查它会不会坏。三步闭环：
+
+1. **`describe`**：只读 `.eprj3`，产出「功能假设」（这块板在做什么）+ 逐条确认问题。
+2. **`confirm`**：把功能假设和问题给用户看，收集 `yes / no / corrected`，写出已确认文件；`no/corrected` 列为「不一致项」，指出我读作什么、证据是什么、该核对什么、怎么改。
+3. **`review --board-function <已确认>`**：确认一致后按 18 条规则深查缺陷；每条结论带证据编号，数据不足记未知项。功能假设未经确认或与工程不符时 `review` 直接拒绝（`ok:false`，退出码 2）。
 
 ## 何时使用
 
-- 用户给出 `.eprj3` 工程路径，问能不能打样、DRC 过了是否就够、有没有隐患。
+- 用户给出 `.eprj3` 工程，问「这块板是做什么的」「帮我读懂它」「它和我想要的是不是一块板」→ 先 `describe` + `confirm`。
+- 用户问能不能打样、DRC 过了是否就够、有没有隐患 → `describe` + `confirm`，再 `review`（有 DRC 结果可加 `--drc`）。
 - 用户要求检查以下任一类别（前提是提供对应数据）：
   1. **拓扑类（仅需工程）**：去耦电容存在性（R-001）；控制类命名引脚孤立（R-002）；连接器位号与 IC 位号同网（R-003）；声明上拉支路与阻值（R-004，需 `pullups`）。
   2. **耐压**：网络电压区间 vs 引脚绝对最大额定（R-005）；信号相对本地供电偏移（R-006）。
@@ -22,51 +27,86 @@ metadata:
   6. **电源余量**：声明负载预算 vs 源器件额定/降额输出（R-014）。
   7. **布局与铜连通**：去耦电容到目标引脚焊盘中心距（R-015）；散热焊盘区域过孔计数（R-016）；禁布区内被禁止的走线/过孔/覆铜/器件（R-017）；同网络焊盘在铜层分成多个连通组（R-018，仅需工程几何）。
 
-不适用/不能判断：器件内部结构建模与任意模拟电路求解、栅极动态与完整上电波形仿真、完整三维覆铜布尔、回流/EMC/热分析、焊盘旋转轮廓精算、电平兼容、自动改板、`.epro2`/`.epru` 旧格式、只有截图没有工程文件。遇到这些需求，说明超出范围，不要把未知项说成通过。
+不适用/不能判断：器件内部结构建模与任意模拟电路求解、栅极动态与完整上电波形仿真、完整三维覆铜布尔、回流/EMC/热分析、阻抗/等长/叠层信号完整性、焊盘旋转轮廓精算、电平兼容、自动改板、`.epro2`/`.epru` 旧格式、只有截图没有工程文件。遇到这些需求，说明超出范围，不要把未知项说成通过。
 
 ## 运行
 
 在仓库根目录执行（Python 3.10+，仅标准库）：
 
 ```bash
-python scripts/beyond_drc.py review <工程目录或 .eprj3 文件> --out out/review
-python scripts/beyond_drc.py review <工程目录或 .eprj3 文件> --params intent.json --out out/review
-python scripts/beyond_drc.py review <工程目录或 .eprj3 文件> --params intent.json --datasheet datasheet_facts.json --out out/review
-python scripts/beyond_drc.py review <工程目录或 .eprj3 文件> --drc --out out/review
+# ① 读板：功能假设 + 确认问题（只用工程文件，不需要任何参数）
+python scripts/beyond_drc.py describe <工程目录或 .eprj3 文件> --out out/describe
+
+# ② 确认：把 answers.template.json 复制为 answers.json，逐条填 yes/no/corrected 后提交
+python scripts/beyond_drc.py confirm out/describe/board_function.json --answers answers.json
+
+# ③ 复核：用已确认的功能假设 +（可选）设计意图 +（可选）手册事实
+python scripts/beyond_drc.py review <工程> --board-function out/describe/board_function.confirmed.json --out out/review
+python scripts/beyond_drc.py review <工程> --board-function … --params intent.json --datasheet datasheet_facts.json --out out/review
+python scripts/beyond_drc.py review <工程> --board-function … --drc --out out/review
+
 python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/facts
 ```
 
-- `--out` 不能位于工程目录内（含符号链接/输出文件回指工程），否则返回 `ok:false`（退出码 2）；`scripts/template_facts.py` 与 `tools/` 派生输出共用同一只读守卫。
+### ① describe：功能假设
+
+- 只用工程文件：元件位号/型号/标称值、符号引脚名、焊盘网络、封装。**不读 `--params`、不读 `--datasheet`**，不借经验默认值。
+- 产出 `board_function.json`、`board_function.md`、`answers.template.json`：
+  - `summary.headline`：一句话（核心器件 + 接口 + 供电轨 + 时钟）。
+  - `blocks[]`：每块一条断言，通道 `deterministic`（直接读出，如去耦电容清单、上拉/串阻、接口到 IC 的信号路径）或 `inferred`（按引脚名/网络名/拓扑推断，如接口用途、电源树、控制网络）。每条断言都带 `evidence`（`E-xxx`）。
+  - `power{devices,rails,filter_chains}`：识别电压监控/复位器件（RESET/MR/SENSE/CT + VDD）、开关稳压器（SW+FB）、VIN→VOUT 功率通路器件；轨道来源（连接器引入 / 稳压输出 / 磁珠+电阻等滤波链）、去耦、内部/基准轨（如 `AVDD_REG`、`VREF_*`，由引脚名推断）、按网名推断的电压线索。
+  - `interfaces[]`：每个连接器的信号表（网络、角色、经串阻到 IC 引脚的路径）、电源脚、地脚、按命名推断的接口类型（SPI/I2C/UART/USB/SWD/电极/GPIO/复位）。
+  - `clocks[]`、`control_nets[]`（使能/复位网络及上拉下拉）、`passives`、`protection.candidates`、`differential_pairs[]`、`unknowns[]`（供电来源未识别、核心器件缺型号、时钟缺频率、多页 Value 冲突、缺页）。
+  - `questions[]`（`C-xx`）：**只有 `inferred` 块生成确认问题**；`deterministic` 块是直读事实，不问。
+- 汇报时先给一句话，再按 电源树 / 接口 / 控制与时钟 / 未识别项 分段；`inferred` 必须说成“我读作…”，不得说成“板上就是…”。
+
+### ② confirm：把功能假设交给用户确认
+
+- 把 `board_function.md` 的「需要你确认的问题」逐条问用户，**不得替用户答 yes**。
+- 把 `answers.template.json` 复制为 `answers.json`，按答复填 `{"C-01": {"answer": "yes"}}` 或 `{"C-02": {"answer": "corrected", "correction": "用户原话"}}`，删除 `_status` 后运行 `confirm`。
+- 校验：所有问题必须作答；`answer ∈ {yes,no,corrected}`；`corrected` 必须带 `correction`；未知问题编号/未知字段/模板原样提交/工程摘要不符 → `ok:false`，退出码 2。
+- 产出 `board_function.confirmed.json/.md`：`confirmation.status` 为 `confirmed`（全部 yes）或 `revised`（有 no/corrected）。`revised` 时列出 `mismatches[]`：我读作什么、你的答复、相关证据编号、建议核对步骤（先核对工程数据；若是功能判断不同则按用户更正更新理解并重新 `describe`）。
+- 用户答 `no/corrected` 说明**理解不一致**：此时先按不一致项核对/更正（改工程或改说明），不要拿原假设继续查缺陷；`confirmation.digest` 防止确认后改动断言。
+
+### ③ review：确认后查缺陷
+
+- `--board-function` 必须指向**已确认**文件（`confirmed:true`），并会重算 `confirmation.digest` 与 `project.digest`：未确认、确认后被改动、工程已变化 → `ok:false`（退出码 2），提示重新 `describe` → 确认 → `confirm`。
+- 不带 `--board-function` 时行为与 v0.14 相同（仅按 `--params`/`--datasheet` 复核），但推荐走 describe→confirm→review 闭环。
+- `--out` 不能位于工程目录内（含符号链接/输出文件回指工程），否则 `ok:false`；`scripts/template_facts.py` 与 `tools/` 派生输出共用同一只读守卫。
 - `--params` 支持 `pullups/rails/signals/states/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（`geometry.keepouts` 定义禁布区）；格式见 `examples/constraints.example.json`。**所有参数段都在启动时做严格 schema 校验**：未知顶层/嵌套字段、类型错误、逆序或非有限区间、非法枚举、缺失必填字段、`timing` 只给 `min_ms` 或互斥的 `min_ms`/`max_ms` 逆序均返回 `ok:false`、退出码 2；`_status="unconfirmed_template"` 的模板会被拒绝。语义层面的位号/引脚/网络名不在工程中则在对应规则里转为未知项。未提供某段时规则标记 `not_configured`（不产生发现与未知项）；`--drc-all-violations` 必须与 `--drc` 同时使用。
-- `--datasheet` 读入 `datasheet_facts.json`（schema_version 1/2/3；v3 要求每条显式 kind），每条事实必须带 `source{file,sha256(64位十六进制),revision,page,quote}`；`id` 唯一、`pin` 精确匹配、1 与 1.0 归一后比较；`value/unit/condition/kind` 任一不同即冲突记未知项。`kind` 取值：`guaranteed`（手册保证的绝对最大/限制额定）、`recommended`（推荐工作范围）、`typical`（典型值）、`assumed`（建模假设，如把 ESD 二极管导通边界当作钳位模型）、`unspecified`（未声明，默认）。**只有 `kind="guaranteed"` 且无无法离线核验的 condition 键的事实才能支撑 P0**；`typical` 降级 P2 inferred，`recommended/assumed/unspecified` 或带未核验环境条件把 P0 降为 P1 inferred，并在 claim 说明依据哪条事实。
+- `--datasheet` 读入 `datasheet_facts.json`（schema_version 1/2/3；v3 要求每条显式 kind），每条事实必须带 `source{file,sha256(64位十六进制),revision,page,quote}`；`id` 唯一、`pin` 精确匹配、1 与 1.0 归一后比较；`value/unit/condition/kind` 任一不同即冲突记未知项。`kind` 取值：`guaranteed`（手册保证的绝对最大/限制额定）、`recommended`（推荐工作范围）、`typical`（典型值）、`assumed`（建模假设）、`unspecified`（未声明，默认）。**只有 `kind="guaranteed"` 且无无法离线核验的 condition 键的事实才能支撑 P0**；`typical` 降级 P2 inferred，`recommended/assumed/unspecified` 或带未核验环境条件把 P0 降为 P1 inferred，并在 claim 说明依据哪条事实。
 - 手册事实按属性校验值域/单位：电压属性必须 V、电流属性 A/mA、模型必须带 type 与有限 vf_v；倒置/NaN 范围、错误单位、非法 schema 直接拒绝。器件 MPN 优先：有 manufacturer_part 时只用该 MPN 匹配手册，不退回库标题 device。
-- `scripts/template_facts.py <工程> --out out/templates` 从工程 facts 生成**未确认**的 `params.template.json` 与 `datasheet_facts.template.json`：只列候选位号/MPN/引脚/网络（已含 `injection_checks` 占位），所有数值/来源留空并带 `_status`；Agent 必须先逐项向用户确认并删除 `_status`，模板本身不能通过校验。
+- `scripts/template_facts.py <工程> --out out/templates` 从工程 facts 生成**未确认**的 `params.template.json` 与 `datasheet_facts.template.json`：只列候选位号/MPN/引脚/网络，所有数值/来源留空并带 `_status`；Agent 必须先逐项向用户确认并删除 `_status`，模板本身不能通过校验。
 - `--drc-all-violations`（配合 `--drc`）：把每个 PCB 的完整违规列表写入 `meta.external.drc.pcb[].result.violations` 并校验长度与 `totalCount` 一致（默认只保留前 20 条）。
 - `--drc` 在工程临时副本上启动 `lceda-pro` 无头会话（实测 4.1.128），预期 PCB/原理图页数取自 `.eprj3` 索引并逐个打开，任何缺页/打开失败/结果结构异常/完整列表长度不符都会使 `complete=false`、`all_green=false` 并新增未知项。**DRC 联合门控**：`--drc` 先于规则运行；若 DRC 报 `Netlist Error`，依赖网表/元件属性的 deterministic finding（除仅依赖参数的 R-009）降级：P0/P1/P2→`P2 inferred`，INFO 保留 INFO 但 channel 改 inferred，并新增 `about=project` 未知项要求重新同步网表。
 - 缺少工程文件或脚本不存在：直接说明，不得编造带 `E-` 编号的结论，也不得引用旧报告。
 
-输出：`report.json`（`schema_version="1.1"` / `meta` / `summary` / `rule_runs` / `missing_inputs` / `next_questions` / `findings` / `unknowns` / `evidence`）与 `report.md`（结论、覆盖、DRC 状态、发现、未知项、下一步问题、验证清单、证据索引、覆盖范围）。
-- `rule_runs[]`：`not_configured`（未提供输入，不执行、不产生未知）、`evaluated`（已检查无发现）、`evaluated_with_unknowns`（有发现，或仅剩固定/残留未知项如 R-001 固定范围说明、R-016 层跨度说明）、`abstained`（有输入但未形成任何 finding，仅由动态缺失项构成）。
-- `findings[]`：`fingerprint` 仅由规则与结构身份（位号/焊盘/网络/事实 ID/归一化参数定位，不含文件路径与数组下标）生成，参数文件名或数组重排不改变指纹；`target_key`、`reason_code`（如 `abs_max_voltage.violation`）与只读 `suggestion{action,requires_confirmation=true,note}`。
-- `unknowns[]`：`id/about/target/field/reason_code/missing/how_to_get`；`next_questions[]` 把未配置输入和未知项汇总成 `{id, rule, target, field, reason_code, question, how_to_get}`，Agent 应直接逐条向用户提问并据答复补参数/手册事实，而不是笼统说“都检查过了”。
+输出：`report.json`（`schema_version="1.1"` / `meta` / `summary` / `board_function`（未传 `--board-function` 为 `null`）/ `rule_runs` / `missing_inputs` / `next_questions` / `findings` / `unknowns` / `evidence`）与 `report.md`（结论、功能假设（已确认）、覆盖、DRC 状态、发现、未知项、下一步问题、验证清单、证据索引、覆盖范围）。
+- `rule_runs[]`：`not_configured`（未提供输入，不执行、不产生未知）、`evaluated`（已检查无发现）、`evaluated_with_unknowns`（有发现，或仅剩固定/残留未知项）、`abstained`（有输入但未形成任何 finding，仅由动态缺失项构成）。
+- `findings[]`：`fingerprint` 仅由规则与结构身份（位号/焊盘/网络/事实 ID/归一化参数定位，不含文件路径与数组下标）生成；`target_key`、`reason_code` 与只读 `suggestion{action,requires_confirmation=true,note}`。
+- `board_function`：已确认功能假设的一句话说、`status`（confirmed/revised）、确认摘要、块表、答复与不一致项（含建议核对）。
+- `unknowns[]`：`id/about/target/field/reason_code/missing/how_to_get`；`next_questions[]` 把未配置输入和未知项汇总成 `{id, rule, target, field, reason_code, question, how_to_get}`，Agent 应直接逐条向用户提问并据答复补参数/手册事实。
 
 ## Agent 决策流程
 
 1. 用户只想要网表/连接关系 → 运行 `facts`，不要强行输出风险结论。
-2. 用户问打样风险或在不在范围内 → 运行 `review`，有 DRC 结果可用时加 `--drc`。
-3. 用户要检查上拉/耐压/反灌/时序/保护/余量/布局但没给设计意图或手册事实 → 先询问电压区间、额定值、引脚方向、阈值等；**不得**替用户猜 `rail`、阻值范围、手册数值或默认断电电压，也不得把缺参数当成通过。
-4. 脚本返回 `ok:false` 或报告缺失 → 原样报告错误；不要用上一次的报告替代。
-5. 报告里的 `P0/P1/P2`、`INFO`、`inferred`、未知项按原文转述，不改 severity；`inferred` 的“待验证”前缀保留。
+2. 用户给工程问“这板子是干什么的 / 帮我读懂 / 像我想要的吗” → `describe`，把功能假设（区分直读与“我读作”）与问题清单给用户，收集答复 → `confirm`。
+3. 用户问打样风险或在不在范围内 → 先 `describe` + `confirm`，再 `review --board-function <confirmed>`；有 DRC 结果可用时加 `--drc`。**不得**跳过确认直接拿功能假设当事实。
+4. `confirm` 得到 `revised`（用户说 no/corrected）→ 先按不一致项核对工程数据或更新对板子的理解，必要时修正工程后重新 `describe` + `confirm`；不要拿被否定的假设继续下结论。
+5. 用户要检查上拉/耐压/反灌/时序/保护/余量/布局但没给设计意图或手册事实 → 先询问电压区间、额定值、引脚方向、阈值等；**不得**替用户猜 `rail`、阻值范围、手册数值或默认断电电压，也不得把缺参数当成通过。
+6. 脚本返回 `ok:false` 或报告缺失 → 原样报告错误；不要用上一次的报告替代。
+7. 报告里的 `P0/P1/P2`、`INFO`、`inferred`、未知项按原文转述，不改 severity；`inferred` 的“待验证”前缀保留。
 
 ## 汇报口径
 
-1. 先报 `verdict` 与计数：`review_required`（存在 P0/P1/P2，或 DRC 非全绿/取证不完整）、`no_finding_within_scope`（本版本规则与已读数据范围内没有待处理项，可能含 INFO 与未知项）。只有这两种 verdict；输入无法解析时 CLI 返回 `ok:false`，不是报告 verdict。
-2. 若 `summary.drc` 非空，先报 `all_green`、`complete`、每个 PCB 的 `state` 与违规数、每页原理图 error/warn 数；`complete=false` 时列出 `issues`，不能称为全绿。
-3. 逐条报 `F-xxx`：严重度、规则与失效类、通道、claim、证据编号及定位、影响、验证方法。`inferred` 的“待验证”前缀保留；`INFO` 按观察陈述，不表述为缺陷。
-4. 单列未知项 `U-xxx`：缺什么、怎么补；最后给验证清单与证据索引。
-5. 覆盖表必须如实：`rules_configured` 才表示规则有输入；未配置的规则（`not_configured`）不得说成“已检查”或“通过”，应结合 `missing_inputs` 向用户说明还缺哪些参数/手册事实；`abstained` 表示因缺数据未下结论。
+1. 先报 `verdict` 与计数：`review_required`（存在 P0/P1/P2，或 DRC 非全绿/取证不完整，或功能假设 `revised`）、`no_finding_within_scope`（本版本规则与已读数据范围内没有待处理项，可能含 INFO 与未知项）。只有这两种 verdict；输入无法解析时 CLI 返回 `ok:false`，不是报告 verdict。
+2. 若报告含 `board_function`：先给一句话与确认状态，`revised` 时先列 `M-xx` 不一致项与核对建议，再谈规则结论。
+3. 若 `summary.drc` 非空，先报 `all_green`、`complete`、每个 PCB 的 `state` 与违规数、每页原理图 error/warn 数；`complete=false` 时列出 `issues`，不能称为全绿。
+4. 逐条报 `F-xxx`：严重度、规则与失效类、通道、claim、证据编号及定位、影响、验证方法。`inferred` 的“待验证”前缀保留；`INFO` 按观察陈述，不表述为缺陷。
+5. 单列未知项 `U-xxx`：缺什么、怎么补；最后给验证清单与证据索引。
+6. 覆盖表必须如实：`rules_configured` 才表示规则有输入；未配置的规则（`not_configured`）不得说成“已检查”或“通过”，应结合 `missing_inputs` 向用户说明还缺哪些参数/手册事实；`abstained` 表示因缺数据未下结论。
 
-## 规则表（v0.14）
+## 规则表（v0.15）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 | 输入 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -92,6 +132,7 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 ## 边界
 
 - 只读工程目录：不写入、不重命名、不删除；产物只写到 `--out` 指定目录（默认 `out/`），且拒绝 `--out` 指向工程目录内部。
+- 功能假设只来自工程文件本身，全部为“假设 + 证据”：`deterministic` 块是直读事实，`inferred` 块必须经用户确认；`confirm` 的 `answers` 必须来自用户答复，不得代答；`--board-function` 只接受已确认且与当前工程一致的文件。
 - `--drc` 只在工程临时副本上操作；不执行仿真或实测，报告缺少 `--drc` 时把 DRC 状态记为 `U-xxx`。
 - 器件手册参数不凭记忆填写：未知即 `U-xxx`，获取方式写入未知项与 finding 的验证字段。
 - 规则按失效类别组织，不绑定具体位号或芯片型号；设计意图来自 `--params`，手册事实来自 `--datasheet`。
@@ -107,7 +148,6 @@ python scripts/beyond_drc.py facts  <工程目录或 .eprj3 文件> --out out/fa
 - `references/scope.md`：实际覆盖与未覆盖边界、只读约定
 - `references/architecture.md`：解析口径、facts 字段、参数校验、DRC 完整性
 - `references/failure-taxonomy.md`：失效类与规则映射
-- `references/output-contract.md`：报告字段、编号与 verdict 语义
-- `docs/capability-plan.md`：六类能力（耐压/反灌/时序/保护/余量/几何）升级路线
+- `references/output-contract.md`：报告字段、功能假设文件、编号与 verdict 语义
+- `docs/status.md`、`docs/decisions.md`：进度与决策记录
 - `examples/intent.example.json`、`examples/constraints.example.json`、`examples/datasheet_facts.example.json`：参数与手册事实格式
-- `docs/`：评审记录、变异基准、盲测与进度

@@ -2,15 +2,16 @@
 
 > 用于最终压缩成 ≤2000 字的提交材料；此处只记事实与证据位置。
 
-## 更新：2026-12-18（v0.14.0）
+## 更新：2026-12-23（v0.15.0）
 
 | 项 | 状态 | 证据 |
 |---|---|---|
+| 功能理解与确认 v0.15 | 完成 | 回归初衷第一步（D-030）：`describe` 从工程推断功能假设（核心/功率器件、电源轨来源与滤波链、去耦、接口与信号路径、时钟、控制网络、无源网络、保护/差分候选、未知项；每块带证据，deterministic/inferred 分通道）；`confirm` 收集 yes/no/corrected，`revised` 出 `M-xx` 不一致项与核对建议；`review --board-function` 只接受已确认且工程未变的文件，报告加「功能假设（用户已确认）」段，`revised` 强制 `review_required`；公开 fixture 上读作「AD5941BCPZ 核心板：接口 2 个（J1 电极；J2 SPI/复位/GPIO/电源输入），轨 AVDD/DVDD/IOVDD，16MHz」；321 测试通过，三项基准未回归 |
 | 赛道/形态 | 完成 | AI Agent 赛道，Agent Skill（`SKILL.md`） |
 | 仓库与许可 | 完成 | `github.com/mqorty/beyond-drc`，Apache-2.0 |
 | `.eprj3` 离线解析 | 完成并加固 | `records.py`、`eprj3.py`：跳过空焊盘号 `PAD_NET` 行、区分 `unresolved_pins` / `extra_pads`、多 PCB 与多页工程合并 |
 | 公开 fixture | 完成 | `tests/fixtures/AD5941-EIS/`：42 元件、36 网络、148 焊盘（128 已连 + 20 未连） |
-| 规则实现 | 完成 18 条 | 拓扑 4 条：R-001/002/003/004；工程约束 13 条：R-005/006 耐压、R-007/008 反灌、R-009/010/011 时序、R-012/013 保护（TVS/保险丝）、R-014 余量、R-015/016/017 几何（去耦/散热过孔/禁布区）；R-018 铜层开路（Union-Find 铜连通图） |
+| 规则实现 | 完成 18 条（v0.15 未新增） | 拓扑 4 条：R-001/002/003/004；工程约束 13 条：R-005/006 耐压、R-007/008 反灌、R-009/010/011 时序、R-012/013 保护（TVS/保险丝）、R-014 余量、R-015/016/017 几何（去耦/散热过孔/禁布区）；R-018 铜层开路（Union-Find 铜连通图） |
 | 设计意图参数 | 完成 | `review --params`：`pullups/rails/states/signals/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（含 `geometry.keepouts`）；`examples/constraints.example.json` |
 | DRC / ERC 自动取证 | 完成 | `review --drc`：lceda-pro 4.1.128 无头会话在临时副本上跑 PCB + 逐页原理图 DRC；结果入 `meta.external.drc` 与「DRC 状态」段 |
 | 外部验证集 | 6 块板已跑通 | `docs/validation-boards.md`：电源 2、MCU 接口 2、模拟 2；六板 `unresolved_pins=0`；DRC 全绿 3 块（f103c8t6 0 违规 0 警告、ADS1220、OPA365 前端），3 块有 1 条 `Netlist Error` |
@@ -32,7 +33,7 @@
 | 可信判定加固 v0.11 | 完成 | `schema.py`/`interval.py` 全量参数与区间语义；R-005~R-018 P0 审计与降级；datasheet v2（典型值不得支撑 P0、pin 精确匹配、条件冲突）；铜图距离/多铜岛/描边修正；报告 `configured/status` + `missing_inputs`；`tools/benchmark_v2.py` 30 个合成样本（30/30）；245 测试通过 |
 | 演示视频 | 待开始 | W5/W6 |
 
-**当前一句话**：`beyond-drc` v0.14.0 离线解析真实 `.eprj3` 工程与焊盘/走线/过孔/POURED 填充几何，18 条规则覆盖拓扑、耐压、反灌、时序、保护、余量、布局几何与铜层开路；v0.11 按 GPT 评审把全量参数校验、区间语义、手册典型值降级、几何近似边界与报告覆盖状态收紧，缺数据一律未知项；300 个测试、30 个 benchmark_v2 合成样本、16 个公开最小事实重放、13 个工程级 CLI 案例、18 个真实手册基准案例（5 违规/5 反例/8 弃判）与 28 项 CAL-A/B/C/D 独立标定全部通过；缺 kind 事实按 unspecified 处理，仅 guaranteed 且可核验条件支撑 P0。
+**当前一句话**：`beyond-drc` v0.15.0 起先在打板前「读懂板子」：`describe` 输出带证据的功能假设并区分直读/推断，`confirm` 由用户确认并在不一致时列出核对与修改建议，`review --board-function` 在确认一致后按 18 条规则深查缺陷；离线解析真实 `.eprj3` 工程与焊盘/走线/过孔/POURED 填充几何，18 条规则覆盖拓扑、耐压、反灌、时序、保护、余量、布局几何与铜层开路；v0.11 按 GPT 评审把全量参数校验、区间语义、手册典型值降级、几何近似边界与报告覆盖状态收紧，缺数据一律未知项；321 个测试、30 个 benchmark_v2 合成样本、16 个公开最小事实重放、13 个工程级 CLI 案例、18 个真实手册基准案例（5 违规/5 反例/8 弃判）与 28 项 CAL-A/B/C/D 独立标定全部通过；缺 kind 事实按 unspecified 处理，仅 guaranteed 且可核验条件支撑 P0。
 
 ## 证据索引
 

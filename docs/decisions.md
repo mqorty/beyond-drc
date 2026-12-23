@@ -185,6 +185,16 @@
 - 评测：真实手册基准 18 例按新语义修订（5 违规/5 反例/8 弃判）；新增公开最小事实重放 16 例（`benchmark/replay_manifest_v1.json` + `tools/benchmark_replay.py`）；benchmark_v2 严格反例/额外 finding 判定；benchmark_project 修复本地 missing 的 Path("") bug 与 skipped 汇总；calibration 用完整违规列表多重集差分与 CAL-D 固定真值（28 项）。
 - 测试 277→300；版本 0.14.0。
 
+## D-030 v0.15.0 回归初衷：先读懂板子并确认功能，再查缺陷（2026-12-23）
+- 用户指出偏离初衷：原始目标是「观察 PCB → 描述功能 → 问用户是否一致 → 不一致说哪里错怎么改 → 一致再深查会导致无法工作/异常的布局布线缺陷（含阻抗匹配）」。审计确认：①无功能描述能力，方向反了（意图要用户预填 13 段 `intent.json`，无 `--params` 时 18 条规则仅 4 条可跑）；②`next_questions` 只是补字段不是确认理解；③几何只有 4 条规则、阻抗匹配为零；④v0.11–v0.14 连续四版规则数停在 18，增量约 9000 行全在元层面。
+- 决定（用户拍板“从 A 开始重排，进 0.15”）：v0.15 只做 A——补回「功能描述 + 确认门」，不新增规则、不碰可信度设施：
+  - 新增 `scripts/bdrc/describe.py`：从工程 facts 推断功能假设（核心/功率器件、电源轨与来源、滤波链、去耦清单、连接器接口与经串阻的信号路径、时钟与负载电容、使能/复位控制网络、上拉下拉串阻、保护器件候选、差分对候选、未知项），每块带 `B-xx` 与 `E-xxx`，通道 deterministic=直读 / inferred=按命名或拓扑推断；只有 inferred 块生成 `C-xx` 问题。
+  - 新增 `describe` 与 `confirm` 子命令；`answers.json` 必须全部作答且 `corrected` 带更正；`confirmation.digest` 覆盖 headline+blocks+questions+answers，`project.digest` 为工程文件哈希摘要；`revised` 列出 `M-xx` 不一致项与核对/修改建议。
+  - `review --board-function <confirmed>`：未确认、确认后被改动、工程已变化一律 `ok:false` 退出码 2；报告新增 `board_function` 段与「功能假设（用户已确认）」章节（置于覆盖表之前）；`status=revised` 使 verdict 为 `review_required`；不带该参数行为同 v0.14（向后兼容，基准与旧测试不受影响）。
+  - 文档：`SKILL.md` 重写为 describe→confirm→review 闭环流程与决策流程；`references/scope.md` 增加功能假设覆盖表；`references/output-contract.md` 增加功能假设文件契约、编号 `B-/C-/M-`、verdict 第三触发条件。
+- 验证：`tests/test_v015_describe.py` 21 项新测试；测试 300→321 全通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13 未回归；版本 0.15.0。
+- 后续（未定）：B 类布线缺陷（载流/差分等长/参考平面回流/时钟走线/ESD 路径/爬电）与 C 类（从已确认功能假设自动生成 intent 草案，把表单降为确认/改数）。**A 是 B 的前提**：不知道哪些是高速/差分/大电流，无法查阻抗匹配。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

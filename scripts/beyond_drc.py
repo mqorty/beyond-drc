@@ -13,6 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bdrc import __version__
 from bdrc.cli_drc import run_drc
 from bdrc.datasheet import load_datasheet
+from bdrc.describe import (
+    apply_answers,
+    describe_facts,
+    validate_hypothesis,
+    verify_confirmed,
+    write_confirmed,
+    write_describe,
+)
 from bdrc.eprj3 import ProjectError, build_facts, write_facts
 from bdrc.io_guard import ensure_output_safe
 from bdrc.records import RecordError
@@ -107,6 +115,67 @@ def cmd_facts(args) -> int:
     return 0
 
 
+def cmd_describe(args) -> int:
+    out = Path(args.out) if args.out else Path("out") / "describe"
+    _ensure_out_outside_project(
+        out, args.project, ("board_function.json", "board_function.md", "answers.template.json")
+    )
+    facts = build_facts(args.project)
+    board_function = describe_facts(facts, input_display=_display_path(Path(args.project)))
+    written = write_describe(board_function, out)
+    _emit(
+        {
+            "ok": True,
+            "out": _display_path(out),
+            "files": [p.name for p in written],
+            "headline": board_function["summary"]["headline"],
+            "blocks": len(board_function["blocks"]),
+            "questions": len(board_function["questions"]),
+            "unknowns": len(board_function["unknowns"]),
+        }
+    )
+    return 0
+
+
+def cmd_confirm(args) -> int:
+    bf_path = Path(args.board_function)
+    try:
+        board_function = json.loads(bf_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ProjectError(f"{bf_path}: board_function 文件无法读取或不是合法 JSON ({exc})")
+    try:
+        validate_hypothesis(board_function)
+    except ValueError as exc:
+        raise ProjectError(f"{bf_path}: {exc}")
+    out = Path(args.out) if args.out else (bf_path.parent if str(bf_path.parent) else Path("."))
+    project_path = (board_function.get("project") or {}).get("path") or ""
+    if project_path and Path(project_path).exists():
+        _ensure_out_outside_project(
+            out, project_path, ("board_function.confirmed.json", "board_function.confirmed.md")
+        )
+    ans_path = Path(args.answers)
+    try:
+        answers = json.loads(ans_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ProjectError(f"{ans_path}: answers 文件无法读取或不是合法 JSON ({exc})")
+    try:
+        confirmed = apply_answers(board_function, answers)
+    except ValueError as exc:
+        raise ProjectError(f"{ans_path}: {exc}")
+    written = write_confirmed(confirmed, out)
+    _emit(
+        {
+            "ok": True,
+            "out": _display_path(out),
+            "files": [p.name for p in written],
+            "status": confirmed["confirmation"]["status"],
+            "mismatches": len(confirmed["confirmation"]["mismatches"]),
+            "digest": confirmed["confirmation"]["digest"],
+        }
+    )
+    return 0
+
+
 def cmd_review(args) -> int:
     if getattr(args, "drc_all_violations", False) and not getattr(args, "drc", False):
         raise ProjectError("--drc-all-violations 必须与 --drc 同时使用")
@@ -144,6 +213,29 @@ def cmd_review(args) -> int:
             raise ProjectError(str(exc))
         datasheet_display = f" --datasheet {_quote(_display_path(ds_path))}"
         facts["_datasheet"] = datasheet
+    board_function = None
+    bf_display = ""
+    if getattr(args, "board_function", None):
+        bf_path = Path(args.board_function)
+        try:
+            board_function = json.loads(bf_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ProjectError(f"{bf_path}: board_function 文件无法读取或不是合法 JSON ({exc})")
+        try:
+            verify_confirmed(board_function, facts)
+        except ValueError as exc:
+            raise ProjectError(f"{bf_path}: {exc}")
+        try:
+            bf_digest = hashlib.sha256(bf_path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise ProjectError(f"{bf_path}: 无法读取功能假设文件 ({exc})")
+        bf_display = f" --board-function {_quote(_display_path(bf_path))}"
+        facts["_board_function_meta"] = {
+            "path": _display_path(bf_path),
+            "sha256": bf_digest,
+            "confirmation_digest": board_function["confirmation"]["digest"],
+            "status": board_function["confirmation"]["status"],
+        }
     all_violations = bool(getattr(args, "drc_all_violations", False))
     drc = run_drc(args.project, all_violations=all_violations) if getattr(args, "drc", False) else None
     runs, hits, loose_unknowns = run_rules(facts, params)
@@ -152,14 +244,15 @@ def cmd_review(args) -> int:
     out_display = _display_path(out)
     command = (
         f"python scripts/beyond_drc.py review {_quote(input_display)}"
-        f"{params_display}{datasheet_display} --out {_quote(out_display)}"
+        f"{params_display}{datasheet_display}{bf_display} --out {_quote(out_display)}"
     )
     if drc is not None:
         command += " --drc"
         if all_violations:
             command += " --drc-all-violations"
     report = build_report(
-        facts, runs, hits, loose_unknowns, input_display, command, drc=drc
+        facts, runs, hits, loose_unknowns, input_display, command, drc=drc,
+        board_function=board_function,
     )
     written = write_report(report, facts, out)
     payload = {
@@ -189,11 +282,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_facts.add_argument("--out", help="output directory (default: out/facts)")
     p_facts.set_defaults(func=cmd_facts)
 
+    p_desc = sub.add_parser(
+        "describe", help="infer what the board does from the project and list confirmation questions"
+    )
+    p_desc.add_argument("project", help=".eprj3 folder or index file")
+    p_desc.add_argument("--out", help="output directory (default: out/describe)")
+    p_desc.set_defaults(func=cmd_describe)
+
+    p_conf = sub.add_parser(
+        "confirm", help="record the user's answers and write a confirmed board_function"
+    )
+    p_conf.add_argument("board_function", help="board_function.json produced by describe")
+    p_conf.add_argument("--answers", required=True, help="answers JSON (see answers.template.json)")
+    p_conf.add_argument("--out", help="output directory (default: next to the board_function file)")
+    p_conf.set_defaults(func=cmd_confirm)
+
     p_review = sub.add_parser("review", help="run rules and write report.json / report.md")
     p_review.add_argument("project", help=".eprj3 folder or index file")
     p_review.add_argument("--out", help="output directory (default: out/review)")
     p_review.add_argument("--params", help="optional design-intent JSON file (e.g. declared pull-ups)")
     p_review.add_argument("--datasheet", help="optional datasheet_facts JSON file with traceable device parameters")
+    p_review.add_argument(
+        "--board-function",
+        help="confirmed board_function JSON from describe + confirm (checked before review)",
+    )
     p_review.add_argument(
         "--drc",
         action="store_true",
