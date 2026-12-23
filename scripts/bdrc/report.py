@@ -37,6 +37,7 @@ RULE_ACTIONS = {
     "R-021": "add_reference_copper_or_reroute",
     "R-022": "remove_stub_or_reroute",
     "R-023": "length_match_group",
+    "R-024": "review_meander_spacing",
 }
 
 RULE_REASON_CODES = {
@@ -63,6 +64,7 @@ RULE_REASON_CODES = {
     "R-021": "reference_plane_gap",
     "R-022": "stub_or_branch_topology",
     "R-023": "length_group_mismatch",
+    "R-024": "meander_quality",
 }
 
 VERDICT_TEXT = {
@@ -90,6 +92,7 @@ RULE_NEEDS = {
     "R-021": ("params.routing.reference_nets + max_plane_gap_mm", "声明参考网络与允许缺口（可为每个网/差分对单独覆盖）"),
     "R-022": ("params.routing.high_speed.nets[].max_stub_mm / topology", "声明桩线长度上限或 point_to_point 拓扑要求（也可写在 diff_pairs 条目上）"),
     "R-023": ("params.routing.length_groups", "声明等长组（nets 至少 2 个）与其允许长度差 max_delta_mm"),
+    "R-024": ("params.routing.*.meander", "声明绕线质量要求 meander{min_self_gap_mm, coupling_range_mm+max_coupled_length_mm, min_other_gap_mm}"),
 }
 
 

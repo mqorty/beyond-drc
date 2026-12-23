@@ -400,7 +400,7 @@ def build_intent_plan(facts, bf) -> dict:
             "length_group_candidates": length_group_candidates,
             "note": (
                 "routing 约束（max_length_mm/max_vias/layers/线宽/max_skew_mm/coupled/"
-                "reference_nets/max_plane_gap_mm/max_stub_mm/topology/length_groups 的 max_delta_mm）"
+                "reference_nets/max_plane_gap_mm/max_stub_mm/topology/meander/length_groups 的 max_delta_mm）"
                 "必须由用户声明数值，本工具不自动填写；格式见 examples/routing.example.json"
             ),
         },

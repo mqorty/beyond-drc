@@ -30,6 +30,7 @@ from .topology import (
     rule_routing_topology,
     topology_configured,
 )
+from .meander import meander_configured, rule_meander_quality
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,7 @@ RULES = (
     RuleSpec("R-021", "FC-G06", "高速/差分走线下方参考平面存在超过声明的缺口", "rule_reference_plane"),
     RuleSpec("R-022", "FC-G07", "高速/差分网存在超过声明的桩线/分支或违反点到点拓扑", "rule_routing_topology"),
     RuleSpec("R-023", "FC-G08", "等长组内走线长度差超过声明 max_delta_mm", "rule_length_group"),
+    RuleSpec("R-024", "FC-G09", "等长绕线自耦合间距/耦合长度或与其它网络间距不满足声明", "rule_meander_quality"),
 )
 
 RULE_UNKNOWNS = {
@@ -110,6 +112,18 @@ RULE_UNKNOWNS = {
                 "未计算实际特征阻抗、载流与端接（.eprj3 不含叠层/介质参数）"
             ),
             "how_to_get": "按叠层与介质参数复核阻抗；载流与端接按器件手册核对",
+            "residual": True,
+        }
+    ],
+    "R-024": [
+        {
+            "about": "R-024",
+            "missing": (
+                "绕线质量仅按走线中心线线段几何计算（同层夹角 ≤5° 的平行段、边缘间距与投影重叠长度；"
+                "与其它网络取同层线段最小边缘间距），未建模拐角/圆弧、过孔/焊盘、覆铜与三维耦合；"
+                "自耦合累计长度为成对重叠长度之和"
+            ),
+            "how_to_get": "结合 SI 工具与叠层参数复核；45°/圆弧拐角、过孔残桩与覆铜参考另行核对",
             "residual": True,
         }
     ],
@@ -4278,6 +4292,8 @@ def rule_configured(rule_id, params):
         return topology_configured(params)
     if rule_id == "R-023":
         return length_groups_configured(params)
+    if rule_id == "R-024":
+        return meander_configured(params)
     return False
 
 

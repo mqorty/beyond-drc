@@ -401,7 +401,7 @@ class TopologyCliTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             report = json.loads((Path(tmp) / "report.json").read_text(encoding="utf-8"))
             runs = {r["rule"]: r for r in report["rule_runs"]}
-            self.assertEqual(report["summary"]["coverage"]["rules_total"], 23)
+            self.assertEqual(report["summary"]["coverage"]["rules_total"], 24)
             self.assertEqual(runs["R-019"]["status"], "not_configured")
             self.assertEqual(runs["R-022"]["status"], "evaluated_with_unknowns")
             self.assertEqual(runs["R-022"]["findings"], 0)

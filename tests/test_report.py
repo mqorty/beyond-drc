@@ -117,12 +117,12 @@ class ReportTests(unittest.TestCase):
             "R-001": 0, "R-002": 1, "R-003": 2, "R-004": 0, "R-005": 0, "R-006": 0,
             "R-007": 0, "R-008": 0, "R-009": 0, "R-010": 0, "R-011": 0, "R-012": 0,
             "R-013": 0, "R-014": 0, "R-015": 0, "R-016": 0, "R-017": 0, "R-018": 1,
-            "R-019": 0, "R-020": 0, "R-021": 0, "R-022": 0, "R-023": 0,
+            "R-019": 0, "R-020": 0, "R-021": 0, "R-022": 0, "R-023": 0, "R-024": 0,
         })
-        self.assertEqual(report["summary"]["coverage"]["rules_total"], 23)
+        self.assertEqual(report["summary"]["coverage"]["rules_total"], 24)
         self.assertEqual(report["summary"]["coverage"]["rules_configured"], 4)
         self.assertEqual(report["summary"]["coverage"]["rules_executed"], 4)
-        self.assertEqual(report["summary"]["coverage"]["rules_not_configured"], 19)
+        self.assertEqual(report["summary"]["coverage"]["rules_not_configured"], 20)
         self.assertIn("rules_with_unknowns", report["summary"]["coverage"])
         self.assertEqual(report["summary"]["coverage"]["rules_with_findings"], 3)
         self.assertTrue(report["missing_inputs"])

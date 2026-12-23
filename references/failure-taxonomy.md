@@ -22,6 +22,7 @@
 | FC-G06 | 高速 / 差分走线下方参考平面不连续（跨分割/开槽） | R-021 | 已实现（需 `routing.reference_nets/max_plane_gap_mm` + 离线几何；采样模型） |
 | FC-G07 | 高速 / 差分网存在超限桩线/分支或违反点到点拓扑 | R-022 | 已实现（需 `max_stub_mm`/`topology` + 离线几何；树拓扑检查） |
 | FC-G08 | 等长组内走线长度不匹配 | R-023 | 已实现（需 `length_groups` + 离线几何；中心线长度） |
+| FC-G09 | 等长绕线自耦合/间距不足 | R-024 | 已实现（需 `meander` + 离线几何；走线线段几何） |
 | FC-P06 / FC-I02 / FC-I03 / FC-I05 / FC-I06 | 反馈分压、电平兼容、双驱动、strap、专用引脚 | — | 候选（未实现） |
 
 字段：**机制**（失效怎么发生）、**DRC 盲区**（为什么 DRC 通过也看不到）、**所需数据**、**判定**、**缺数据时**。
@@ -198,6 +199,13 @@
 - 所需数据：`routing.length_groups[]`（`name`、`nets`≥2、`max_delta_mm`）与离线几何。
 - 判定：组内各网铜中心线总长最长−最短 > `max_delta_mm` → P1 deterministic（几何不完备降 inferred）；成员网无走线 → `U-xxx` 并放弃该组；未折算介质延迟与过孔垂直段。
 - 规则实现：`R-023`（`bdrc.topology.rule_length_group`）。
+
+### FC-G09 等长绕线自耦合 / 间距不足（已实现：R-024）
+- 机制：蛇形/等长绕线的相邻平行段过近（同网自耦合使阻抗下降、延时增量打折）或耦合段过长；绕线贴近其它网络造成串扰。
+- DRC 盲区：DRC 只抓制造间距与短路，不评价绕线质量（自耦合间距/耦合长度/对邻近网络的高速间距）。
+- 所需数据：`routing.high_speed.nets[].meander` 或 `routing.diff_pairs[].meander`：`min_self_gap_mm`（必填）、`coupling_range_mm`+`max_coupled_length_mm`（成对）、`min_other_gap_mm`；离线几何（走线层/中心线/线宽）。
+- 判定：同层线段两两比较（平行 ≤5°、投影重叠 > 0.01mm、非接触/共线）；同网边缘间距 < min_self_gap_mm → P1 deterministic；边缘间距 ≤ coupling_range 的同网平行段重叠合计 > max_coupled_length_mm → P1 deterministic；与本层其它网络（差分对成员排除配对网）最小边缘间距 < min_other_gap_mm → P1 deterministic；几何不完备（或其它网间距检查遇未解析图元）降 inferred；无走线 → `U-xxx`。
+- 规则实现：`R-024`（`bdrc.meander.rule_meander_quality`）。
 
 ---
 

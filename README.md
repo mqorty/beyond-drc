@@ -2,7 +2,7 @@
 
 面向原理图与 PCB 的通用 AI 设计复核（Agent Skill）。
 
-beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**读懂板子**再**查它会不会坏**：`describe` 从网表/属性推断这块板在做什么（电源树、接口与信号路径、控制网络、时钟），逐条带证据并区分直读事实与命名推断；`confirm` 让用户确认功能假设、记录答复并把 `no/corrected` 列为不一致项；`intent` 再从已确认的功能假设自动生成 `--params` 意图（拓扑声明直接派生，数值意图只问少量问题，可 skip）；最后 `review` 按失效类别运行 23 条确定性规则，输出带证据编号的 JSON / Markdown 报告与验证清单。默认只读。
+beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**读懂板子**再**查它会不会坏**：`describe` 从网表/属性推断这块板在做什么（电源树、接口与信号路径、控制网络、时钟），逐条带证据并区分直读事实与命名推断；`confirm` 让用户确认功能假设、记录答复并把 `no/corrected` 列为不一致项；`intent` 再从已确认的功能假设自动生成 `--params` 意图（拓扑声明直接派生，数值意图只问少量问题，可 skip）；最后 `review` 按失效类别运行 24 条确定性规则，输出带证据编号的 JSON / Markdown 报告与验证清单。默认只读。
 
 `#嘉立创EDA AI生态热身赛`
 
@@ -13,6 +13,15 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **事实与风险分离**：`P0/P1/P2` 为待处理项，`INFO` 为观察项，`inferred` 条目的 claim 以“待验证”开头，`unknown` 只进未知项表。
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
+
+## v0.19.0 等长绕线质量：自耦合与间距（R-024，`scripts/bdrc/meander.py`）
+
+- **`meander` 配置**（可写在 `routing.high_speed.nets[].meander` 或 `routing.diff_pairs[].meander`，差分对成员各自检查）：`min_self_gap_mm`（必填）——同网相邻平行段最小边缘间距；`coupling_range_mm` + `max_coupled_length_mm`（须成对给出）——边缘间距 ≤ coupling_range 的同网平行段重叠长度合计上限；`min_other_gap_mm`——与本层其它网络走线的最小边缘间距（差分对成员自动排除其配对网，因为那是设计耦合）。
+- **测量方式**：同层走线中心线线段两两比较——平行判据 |sin θ| ≤ sin 5°，投影重叠长度 > 0.01mm，中心线距 − 两半宽之和 = 边缘间距，铜接触/共线的相邻段（边缘间距 ≤ 0.005mm）不计入自耦合。最严重一对与累计耦合长度进入 claim 与证据；其它网络间距取全层最小边缘间距并点名最近网络与两段坐标。
+- **通道**：几何完备且该网无未知问题时 `deterministic`（其它网络间距还需工程无未解析图元），否则 `inferred` 并写明限因；无走线 → 未知项。固定残留未知项说明只测走线线段（不含拐角/圆弧、过孔/焊盘、覆铜、三维耦合）。
+- **公开 fixture 实测（`examples/routing.example.json` 给 SCLK 加 `meander{min_self_gap_mm:0.3, min_other_gap_mm:0.25}`）**：R-024 一条 P1 deterministic——SCLK 与最近网络 `CS#` 走线边缘间距 0.220mm < 0.25mm（本网段 y=-10.47 长 10mm 直线与 CS# 端线段）；SCLK 自身无同网平行段，无自耦合告警。
+- **配套**：`schema.py` 校验 `meander`（必填 min_self_gap_mm、耦合范围/长度成对、正数、未知键拒绝）；`report.py` 新增 action `review_meander_spacing` / reason_code `meander_quality` / 缺输入说明；`intent` 草案 routing 说明补 meander 字段；公开案例预期升为 24 条规则。
+- **评测**：新增 `tests/test_v019_meander.py` 19 项（schema 合法/非法、自耦合间距违规/通过/非平行不计/跨层不计、耦合长度违规/通过/范围排除/近距计入、其它网间距违规/通过/差分伙伴排除/未解析图元降级、几何不完备降级、无走线未知、CLI 夹具实跑与非法参数拒绝）；全量 421 测试通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK。
 
 ## v0.18.0 高速网桩线/分支拓扑与等长组匹配（R-022 / R-023）
 
@@ -59,7 +68,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **Agent 闭环**：报告升级 `schema_version="1.1"`，新增 `next_questions[]`（未配置输入 + 未知项的结构化问题）、finding `target_key/reason_code`、unknown `target/field/reason_code`；`fingerprint` 只取规则与结构身份（位号/焊盘/网络/事实 ID/归一化参数定位，不含路径与数组下标）；规则状态：仅动态未知为 `abstained`，固定/残留未知为 `evaluated_with_unknowns`。
 - **评测**：新增公开 `benchmark/replay_manifest_v1.json` + `tools/benchmark_replay.py`（16 个公开最小事实重放，使用公开官方手册事实 JSON，16/16）；`benchmark_v2.py` 严格化（反例必须无动态未知、违规不得有额外同类 finding，30 个合成样本）；`benchmark_project.py` 修复本地工程缺失时 `Path("")` 被当存在的 bug，汇总 `registered/executed/passed/failed/skipped`，案例错误带 `kind/reasons`；`calibration.py` 用完整违规列表多重集差分并给 CAL-D 固定真值（GND 33 焊盘/1 连通组/0 未知/54 fill），28 项标定；真实手册基准 18 例按新语义修订（5 违规/5 反例/8 弃判），详见 `docs/real-datasheet-benchmark.md`。
 
-## 已实现规则（v0.18.0）
+## 已实现规则（v0.19.0）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -109,10 +118,11 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 | R-021 | FC-G06 | 高速/差分走线下方相邻层参考网络铜连续无覆盖长度 ≤ `max_plane_gap_mm`（0.05mm 采样） | params `routing.reference_nets/max_plane_gap_mm` + 离线几何 | P1 inferred |
 | R-022 | FC-G07 | 高速/差分网桩线/分支拓扑：主路径外分支或悬空桩线 ≤ `max_stub_mm`；`point_to_point` 须恰 2 个焊盘终端且无分支 | params `routing.*.max_stub_mm/topology` + 离线几何 | P1 deterministic/inferred |
 | R-023 | FC-G08 | 等长组内走线长度差（最长−最短）≤ `max_delta_mm`（成员≥2，中心线长度） | params `routing.length_groups` + 离线几何 | P1 deterministic/inferred |
+| R-024 | FC-G09 | 等长绕线 `meander`：同网平行段最小边缘间距 ≥ `min_self_gap_mm`；边缘间距 ≤ `coupling_range_mm` 的平行段重叠合计 ≤ `max_coupled_length_mm`；与本层其它网络（差分对成员排除配对网）最小边缘间距 ≥ `min_other_gap_mm` | params `routing.*.meander` + 离线几何 | P1 deterministic/inferred |
 
 `--datasheet` 读入逐条可溯源的 `datasheet_facts.json`（`id/mpn/pin/property/value/unit/condition/kind/source{file,sha256,revision,page,quote}`；schema_version 1/2/3，示例与真实基准使用 3）；`kind∈{guaranteed,recommended,typical,assumed,unspecified}`，缺失按 `unspecified`；仅 `guaranteed` 且无不可核验 condition 的事实支撑 P0（`typical`→P2 inferred，`recommended/assumed/unspecified`/环境条件→P1 inferred）。未提供对应 params 段时规则标记 `not_configured`，`missing_inputs`/`next_questions` 会告诉 Agent 还缺什么。
 
-明确边界：R-008 只按声明的二极管/体二极管方向建模，未建模栅极/内部开关；R-011 为理想阶跃一阶 RC 估算，不是实测波形；R-012/R-013 在提供铜几何时用铜连通图检查入口/保护器件/被保护端是否连通，并用代表性点最短路近似判断先后顺序（含覆铜或距离接近时仍记未知项）；R-015/R-016/R-017/R-018 使用焊盘旋转后轴向包围盒/中心距/走线中心线与 POURED 填充多边形（拆分为独立铜岛 + 孔洞奇偶）近似，未做焊盘真实轮廓布尔或任意曲线覆铜；几何能力限定为已标定的双层正片板（层 1/2），多层、负片内电层、盲埋孔层跨度、重复焊盘号、非金属化孔带网络、不可解析覆铜等按影响范围记未知项而不是硬下结论。对已声明电压/时序/预算/手册参数的判定不等于仿真或实测。R-019~R-021 只判声明阈值与几何量：长度为铜中心线长度（不含过孔垂直段），不计算欧姆级阻抗/介质延迟/眼图（`.eprj3` 不含叠层/介质参数）；参考平面仅按相邻层参考网络铜覆盖判定；耦合与平面覆盖为采样模型。R-022 拓扑由走线中心线/端点（0.02mm 容差）、过孔与焊盘中心构建，未建模焊盘内走线与器件内部连接；R-023 等长按中心线总长比较，未折算介质延迟与过孔垂直段。
+明确边界：R-008 只按声明的二极管/体二极管方向建模，未建模栅极/内部开关；R-011 为理想阶跃一阶 RC 估算，不是实测波形；R-012/R-013 在提供铜几何时用铜连通图检查入口/保护器件/被保护端是否连通，并用代表性点最短路近似判断先后顺序（含覆铜或距离接近时仍记未知项）；R-015/R-016/R-017/R-018 使用焊盘旋转后轴向包围盒/中心距/走线中心线与 POURED 填充多边形（拆分为独立铜岛 + 孔洞奇偶）近似，未做焊盘真实轮廓布尔或任意曲线覆铜；几何能力限定为已标定的双层正片板（层 1/2），多层、负片内电层、盲埋孔层跨度、重复焊盘号、非金属化孔带网络、不可解析覆铜等按影响范围记未知项而不是硬下结论。对已声明电压/时序/预算/手册参数的判定不等于仿真或实测。R-019~R-021 只判声明阈值与几何量：长度为铜中心线长度（不含过孔垂直段），不计算欧姆级阻抗/介质延迟/眼图（`.eprj3` 不含叠层/介质参数）；参考平面仅按相邻层参考网络铜覆盖判定；耦合与平面覆盖为采样模型。R-022 拓扑由走线中心线/端点（0.02mm 容差）、过孔与焊盘中心构建，未建模焊盘内走线与器件内部连接；R-023 等长按中心线总长比较，未折算介质延迟与过孔垂直段；R-024 绕线质量只按同层走线线段几何判定（平行 ≤5°、边缘间距、投影重叠），未建模拐角/圆弧、过孔/焊盘、覆铜与三维耦合。
 
 ## 安装与要求
 
@@ -261,7 +271,7 @@ python tools/build_release.py   # 生成 dist/beyond-drc-0.14.0.zip（确定性�
 python -m unittest discover -s tests -v
 ```
 
-402 个测试，覆盖记录流解析、fixture 事实抽取、23 条规则的正负例/未知项、严格 schema（含嵌套字段/成对 timing）、事实强度分级（guaranteed/recommended/assumed/typical/unspecified）、R-014 最小/最大预算语义、R-013 PPTC 弃判、只读守卫、报告 schema 1.1/指纹/reason_code/next_questions、DRC Netlist 门控、几何/铜图完整性、公开重放清单、工程基准与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+421 个测试，覆盖记录流解析、fixture 事实抽取、24 条规则的正负例/未知项、严格 schema（含嵌套字段/成对 timing）、事实强度分级（guaranteed/recommended/assumed/typical/unspecified）、R-014 最小/最大预算语义、R-013 PPTC 弃判、只读守卫、报告 schema 1.1/指纹/reason_code/next_questions、DRC Netlist 门控、几何/铜图完整性、公开重放清单、工程基准与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -295,10 +305,11 @@ beyond-drc/
 │       ├── intent.py              # 已确认功能假设 → --params 草案/问题/answers 合并（intent）
 │       ├── routing.py             # 高速/差分走线与参考平面检查（R-019 ~ R-021）
 │       ├── topology.py            # 桩线/分支拓扑与等长组匹配（R-022 ~ R-023）
+│       ├── meander.py             # 等长绕线自耦合与间距（R-024）
 │       ├── schema.py              # --params 全量严格 schema 校验（嵌套字段/区间/timing）
 │       ├── interval.py            # 区间归一化与上下限比较语义
 │       ├── io_guard.py            # 只读输出守卫（拒绝工程内/符号链接输出）
-│       ├── rules.py               # 规则 R-001 ~ R-023（拓扑 + 工程约束 + 铜连通 + 高速/差分走线 + 拓扑/等长）
+│       ├── rules.py               # 规则 R-001 ~ R-024（拓扑 + 工程约束 + 铜连通 + 高速/差分走线 + 拓扑/等长 + 绕线质量）
 │       ├── copper.py              # 铜连通图（Union-Find/最短路）与多边形/孔洞布尔
 │       ├── datasheet.py           # datasheet_facts v3 加载/强度分级/值域/精确匹配/冲突
 │       ├── geometry.py            # 离线焊盘/走线/过孔/覆铜边界与 POURED 填充（含自适应 ARC 采样）抽取
@@ -320,7 +331,8 @@ beyond-drc/
 │   ├── test_v016_intent.py        # v0.16 意图问题/派生/合并校验/交叉校验/CLI 全链路测试
 │   ├── test_v017_routing.py       # v0.17 高速/差分布线规则（R-019~R-021）与 schema 测试
 │   ├── test_v018_topology.py      # v0.18 桩线/分支拓扑（R-022）与等长组（R-023）测试
-│   └── test_*.py                  # 其余 unittest 测试（共 402 个）
+│   ├── test_v019_meander.py       # v0.19 等长绕线自耦合/间距（R-024）与 schema 测试
+│   └── test_*.py                  # 其余 unittest 测试（共 421 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
 │   ├── build_release.py           # 白名单发布包（dist/beyond-drc-<version>.zip）
 │   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）

@@ -1,2 +1,2 @@
 """beyond-drc: read-only design review for EasyEDA Pro (.eprj3) projects."""
-__version__ = "0.18.0"
+__version__ = "0.19.0"

@@ -223,6 +223,16 @@
 - 验证：402 测试全过；benchmark_v2 30/30、重放 16/16、工程基准 13/13、公开复现 OK；发布包 dist/beyond-drc-0.18.0.zip（40 文件，sha256 105f9f9b…）；版本 0.18.0。
 - 仍未做：蛇形等长几何质量、等长相对目标长度/tolerance、桩线到过孔残桩的精确建模、多层/内电层、载流/爬电/ESD、欧姆级阻抗（需叠层参数）。
 
+## D-034 v0.19.0 等长绕线质量：自耦合与间距（R-024）（2026-12-23）
+- 用户拍板“先做等长绕线质量，自耦合和间距一起算”。新增 `scripts/bdrc/meander.py` 与 `routing.*.meander`（`high_speed.nets[]` 与 `diff_pairs[]` 均可用；差分对成员各自检查）：
+  - `min_self_gap_mm`（必填）：同网平行段最小边缘间距（同层、|sin θ| ≤ sin 5°、投影重叠 > 0.01mm、铜不接触/不共线）；
+  - `coupling_range_mm` + `max_coupled_length_mm`（必须成对）：边缘间距 ≤ range 的同网平行段重叠长度合计上限；
+  - `min_other_gap_mm`：与本层其它网络走线最小边缘间距（差分对成员排除配对网）。
+- 通道：几何完备且该网无未知问题时 deterministic（其它网间距另需无未解析图元），否则 inferred 写明限因；无走线记未知；固定 residual 未知项说明只测走线线段（不含拐角/圆弧、过孔/焊盘、覆铜、三维耦合；自耦合长度为成对重叠合计）。
+- 配套：schema 校验 meander；report.py action `review_meander_spacing`/reason `meander_quality`/缺输入；intent routing 说明补 meander；`examples/routing.example.json` 给 SCLK 加 `meander{0.3, 0.25}` → fixture 实测 1 条 P1 deterministic（SCLK 与 CS# 边缘间距 0.220mm < 0.25mm），SCLK 无同网平行段无自耦合告警；公开案例 expected 升 24 条规则。
+- 测试 402→421（`tests/test_v019_meander.py` 19 项）；全量通过；benchmark_v2 30/30、重放 16/16、工程基准 13/13、公开复现 OK；版本 0.19.0；发布包 dist/beyond-drc-0.19.0.zip（41 文件，sha256 91276a17…）。
+- 仍未做：拐角 45°/圆弧建模、过孔/焊盘邻近、覆铜间距、蛇形幅度/周期几何质量、相对目标长度与介质延时；B 类其余（载流/爬电/ESD/晶振区）。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。
