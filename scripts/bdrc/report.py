@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .describe import hypothesis_revision
-from .rules import RULES
+from .rules import RULES, pullup_requirement_outcomes
 
 SEVERITY_ORDER = {"P0": 0, "P1": 1, "P2": 2, "INFO": 3}
 _LOCAL_TZ = timezone(timedelta(hours=8))
@@ -206,6 +206,78 @@ def _extract_target(text, about):
     if match:
         return match.group(1)
     return str(about)
+
+
+_REQUIREMENT_STATUS_LABELS = {
+    "satisfied": "已核对·满足",
+    "violated": "已核对·违规",
+    "unverified": "缺证据",
+}
+
+
+def _requirements_summary(facts) -> dict:
+    """Separate independent required declarations from observed board state."""
+    outcomes = pullup_requirement_outcomes(facts)
+
+    def summarize(items):
+        required = [o for o in items if o.get("origin") == "required"]
+        observed = [o for o in items if o.get("origin") == "observed"]
+        satisfied = sum(1 for o in required if o.get("status") == "satisfied")
+        violated = sum(1 for o in required if o.get("status") == "violated")
+        unverified = sum(1 for o in required if o.get("status") == "unverified")
+        assessed = satisfied + violated
+        return {
+            "required_total": len(required),
+            "required_assessed": assessed,
+            "required_satisfied": satisfied,
+            "required_violated": violated,
+            "required_unverified": unverified,
+            "observed_declarations": len(observed),
+            "items": required,
+            "observed_items": observed,
+        }
+
+    pullups = summarize(outcomes)
+    required_total = pullups["required_total"]
+    observed_total = pullups["observed_declarations"]
+    if required_total == 0:
+        if observed_total:
+            note = (
+                f"未声明独立要求（required=0）：本轮只把 {observed_total} 条工程观测上拉作为现状/拓扑一致性核对"
+                "（observed，不计入已核对要求分母）；不能据此回答「本来应该有的上拉是否齐全」，"
+                "删件/换版后仍需用独立规格重新声明。"
+            )
+        else:
+            note = (
+                "未声明独立要求，也未识别到工程观测上拉：R-004 未配置；"
+                "不能据此回答「本来应该有的上拉是否齐全」。"
+            )
+    else:
+        note = (
+            f"独立声明要求 {required_total} 条：已核对 {pullups['required_assessed']} 条"
+            f"（满足 {pullups['required_satisfied']}、违规 {pullups['required_violated']}），"
+            f"缺证据 {pullups['required_unverified']} 条（不计入已核对分子）；"
+            f"工程观测声明 {observed_total} 条（仅现状，不计入分母）。"
+        )
+    return {
+        "required_declared": required_total,
+        "required_assessed": pullups["required_assessed"],
+        "required_satisfied": pullups["required_satisfied"],
+        "required_violated": pullups["required_violated"],
+        "required_unverified": pullups["required_unverified"],
+        "observed_declarations": observed_total,
+        "coverage": {
+            "assessed": pullups["required_assessed"],
+            "declared": required_total,
+            "ratio": (
+                round(pullups["required_assessed"] / required_total, 4)
+                if required_total
+                else None
+            ),
+        },
+        "sections": {"pullups": pullups},
+        "note": note,
+    }
 
 
 def build_report(
@@ -556,6 +628,7 @@ def build_report(
                 "components": (facts.get("project", {}).get("stats") or {}).get("components", 0),
                 "nets": (facts.get("project", {}).get("stats") or {}).get("nets", 0),
             },
+            "requirements": _requirements_summary(facts),
         },
         "board_function": bf_section,
         "rule_runs": rule_runs,
@@ -603,6 +676,43 @@ def render_markdown(report: dict, facts: dict) -> str:
     )
     for name, digest in meta["input"]["hashes"].items():
         lines.append(f"- 输入哈希：`{name}` sha256 `{_short_hash(digest)}…`")
+    req_summary = summary.get("requirements") or {}
+    if req_summary:
+        lines.append("")
+        lines.append("## 设计要求核对（observed / required）")
+        lines.append("")
+        lines.append(f"- {req_summary.get('note')}")
+        lines.append(
+            f"- 已核对独立要求 {req_summary.get('required_assessed', 0)}/"
+            f"{req_summary.get('required_declared', 0)}；工程观测声明 "
+            f"{req_summary.get('observed_declarations', 0)} 条（不计入分母）"
+        )
+        pull_section = (req_summary.get("sections") or {}).get("pullups") or {}
+        for item in pull_section.get("items") or []:
+            bounds = ""
+            if item.get("min_ohm") is not None or item.get("max_ohm") is not None:
+                bounds = f"（{item.get('min_ohm', '—')}–{item.get('max_ohm', '—')} Ω）"
+            scope = "支路+阻值" if item.get("scope") == "branch_and_range" else "仅支路存在性"
+            status = _REQUIREMENT_STATUS_LABELS.get(item.get("status"), str(item.get("status")))
+            detail = f"：{item.get('detail')}" if item.get("detail") else ""
+            quote = f"；原句「{item.get('quote')}」" if item.get("quote") else ""
+            source = f"（{item.get('source')}）" if item.get("source") else ""
+            lines.append(
+                f"- pullups[{item.get('index')}] [{status} · {scope}] "
+                f"{item.get('net')} → {item.get('rail')}{bounds}{detail}{quote}{source}"
+            )
+        for item in pull_section.get("observed_items") or []:
+            origin_bits = []
+            if item.get("_from"):
+                origin_bits.append(str(item.get("_from")))
+            if item.get("observed_from"):
+                origin_bits.append(f"对应独立要求旁证：{item.get('observed_from')}")
+            detail = f"：{item.get('detail')}" if item.get("detail") else ""
+            lines.append(
+                f"- pullups[{item.get('index')}] [工程观察 · 不计入分母] "
+                f"{item.get('net')} → {item.get('rail')}{detail}"
+                + (f"（{'；'.join(origin_bits)}）" if origin_bits else "")
+            )
     lines.append("")
 
     bf_sec = report.get("board_function")

@@ -3,11 +3,19 @@
 - 结论：`review_required` — 发现需处理或核对的事项，详见下文。（P0 0 / P1 2 / P2 1 / INFO 2，发现 5 项，未知项 4 项）
 - 分栏：明确规格冲突 1 项；待验证风险 2 项；观察/偏好 2 项；证据强度 deterministic 3 / inferred 2；未知项 4 项
 - 输入：`tests/fixtures/AD5941-EIS`（元件 42 个，网络 36 个）
-- 生成：2026-12-23T15:31:59+08:00；beyond-drc 0.21.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/public-case-reproduce`
+- 生成：2026-12-23T19:24:13+08:00；beyond-drc 0.23.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/public-case-reproduce`
 - 输入哈希：`AD5941-EIS.eprj3` sha256 `ea0e435db6b4…`
 - 输入哈希：`pcb/PCB1.epcb2` sha256 `59f05642cf68…`
 - 输入哈希：`sch/Schematic1/AD5941 Front End.esch2` sha256 `3a1e90a584d0…`
 - 输入哈希：`sch/Schematic1/Schematic1.ecfg` sha256 `75f60b3d9b04…`
+
+## 设计要求核对（observed / required）
+
+- 独立声明要求 3 条：已核对 3 条（满足 2、违规 1），缺证据 0 条（不计入已核对分子）；工程观测声明 0 条（仅现状，不计入分母）。
+- 已核对独立要求 3/3；工程观测声明 0 条（不计入分母）
+- pullups[0] [已核对·满足 · 支路+阻值] CS# → IOVDD（1000–10000 Ω）：支路存在，等效阻值 10kΩ 在声明范围内
+- pullups[1] [已核对·满足 · 支路+阻值] RESET# → IOVDD（1000–10000 Ω）：支路存在，等效阻值 10kΩ 在声明范围内
+- pullups[2] [已核对·违规 · 仅支路存在性] MISO → IOVDD：已声明的上拉网络 MISO 未找到连接至 IOVDD 的电阻支路（按声明的设计意图；网络成员：R11.2(2), U1.MISO(18)）
 
 ## 覆盖与未知项
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 
@@ -62,7 +63,109 @@ def _resolve_confirmed(bf) -> dict:
     return confirmation
 
 
-def build_intent_plan(facts, bf) -> dict:
+_REQUIREMENTS_KEYS = {"schema_version", "pullups", "note", "description", "name", "_note"}
+_REQUIREMENT_ITEM_KEYS = {"net", "rail", "min_ohm", "max_ohm", "quote", "source"}
+_REQUIREMENT_RECORD_KEYS = _REQUIREMENT_ITEM_KEYS | {"origin"}
+
+
+def normalize_requirements(doc) -> list:
+    """Validate an independent requirements file (required pullups).
+
+    A requirement is declared independently of the current board facts, so it
+    survives component deletion; every entry must keep the user's/spec's quote.
+    """
+    if doc is None:
+        return []
+    if not isinstance(doc, dict):
+        raise ValueError("requirements 顶层必须是 JSON 对象")
+    extra = set(doc) - _REQUIREMENTS_KEYS
+    if extra:
+        raise ValueError(f"requirements 文件含未知字段：{sorted(extra)}")
+    if doc.get("schema_version") is not None and doc.get("schema_version") != "1.0":
+        raise ValueError('requirements.schema_version 必须为 "1.0"')
+    if "pullups" not in doc:
+        raise ValueError("requirements 文件必须含 pullups 数组（可空）")
+    raw = doc.get("pullups")
+    if not isinstance(raw, list):
+        raise ValueError("requirements.pullups 必须是数组")
+    normalized = []
+    for index, spec in enumerate(raw):
+        where = f"requirements.pullups[{index}]"
+        if not isinstance(spec, dict):
+            raise ValueError(f"{where} 必须是对象")
+        bad = set(spec) - _REQUIREMENT_ITEM_KEYS
+        if bad:
+            raise ValueError(f"{where} 含未知字段：{sorted(bad)}")
+        for key in ("net", "rail"):
+            value = spec.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{where}.{key} 必须是非空字符串")
+        quote = spec.get("quote")
+        if not isinstance(quote, str) or not quote.strip():
+            raise ValueError(
+                f"{where}.quote 必须保留用户/规格原话（非空字符串），不能只给无出处的要求"
+            )
+        source = spec.get("source", "user_spec")
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError(f"{where}.source 必须是非空字符串")
+        record = {
+            "net": spec["net"].strip(),
+            "rail": spec["rail"].strip(),
+            "origin": "required",
+            "quote": quote.strip(),
+            "source": source.strip(),
+        }
+        bounds = {}
+        for key in ("min_ohm", "max_ohm"):
+            if spec.get(key) is None:
+                continue
+            value = spec[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{where}.{key} 必须是正数")
+            number = float(value)
+            if not math.isfinite(number) or number <= 0:
+                raise ValueError(f"{where}.{key} 必须是正的有限数值")
+            bounds[key] = value
+            record[key] = value
+        if "min_ohm" in bounds and "max_ohm" in bounds and bounds["min_ohm"] > bounds["max_ohm"]:
+            raise ValueError(f"{where}.min_ohm 不能大于 max_ohm")
+        normalized.append(record)
+    return normalized
+
+
+def _merge_pullup_declarations(required, observed):
+    """Keep required and observed declarations as separate entries.
+
+    Required entries (from --requirements) come first and are the only ones
+    counted in the requirement denominator; observed entries stay tagged
+    ``origin=observed`` with their source designator and never declare ohm
+    bounds.  Both can target the same (net, rail) without collapsing, so the
+    report shows independent requirements and current board state separately.
+    """
+    merged = []
+    for item in required or []:
+        entry = {k: v for k, v in item.items() if k in _REQUIREMENT_RECORD_KEYS}
+        entry["origin"] = "required"
+        merged.append(entry)
+    for item in observed or []:
+        entry = {
+            "net": item["net"],
+            "rail": item["rail"],
+            "origin": "observed",
+        }
+        if item.get("_from"):
+            entry["_from"] = item["_from"]
+        merged.append(entry)
+    return merged
+
+
+def _pullup_origin_counts(items):
+    required = sum(1 for p in items or [] if p.get("origin", "required") == "required")
+    observed = sum(1 for p in items or [] if p.get("origin") == "observed")
+    return {"required": required, "observed": observed}
+
+
+def build_intent_plan(facts, bf, requirements=None) -> dict:
     """Derive intent sections + questions from a confirmed board function."""
     confirmation = _resolve_confirmed(bf)
     comps = {c["designator"]: c for c in (facts.get("components") or [])}
@@ -74,8 +177,9 @@ def build_intent_plan(facts, bf) -> dict:
         (r for r in rail_objs if r.get("class") == "external"), key=lambda r: natural_key(r["net"])
     )
     external_names = [r["net"] for r in external]
+    required_pullups = normalize_requirements(requirements)
 
-    # --- derived: pull-up declarations (topology already confirmed) --------
+    # --- observed: pull-up topology currently present on the board ---------
     pullups = []
     seen_pairs = set()
     for item in (bf.get("passives") or {}).get("pullups") or []:
@@ -83,7 +187,7 @@ def build_intent_plan(facts, bf) -> dict:
         if key in seen_pairs:
             continue
         seen_pairs.add(key)
-        entry = {"net": item["net"], "rail": item["rail"]}
+        entry = {"net": item["net"], "rail": item["rail"], "origin": "observed"}
         if item.get("designator"):
             entry["_from"] = f"{item['designator']} {item.get('value') or ''}".strip()
         pullups.append(entry)
@@ -516,6 +620,8 @@ def build_intent_plan(facts, bf) -> dict:
         "project_digest": project_digest(facts),
         "bf_confirmation_digest": (confirmation or {}).get("digest"),
         "derived_pullups": pullups,
+        "observed_pullups": pullups,
+        "required_pullups": required_pullups,
         "questions": questions,
         "signal_nets": signal_nets,
         "signal_groups": signal_groups,
@@ -544,13 +650,19 @@ def build_intent_draft(plan: dict) -> dict:
             "skill_version": __version__,
             "project_digest": plan["project_digest"],
             "board_function_confirmation_digest": plan["bf_confirmation_digest"],
-            "derived": {"pullups": len(plan["derived_pullups"])},
+            "derived": {
+                "pullups": len(plan["derived_pullups"]),
+                "required_pullups": len(plan.get("required_pullups") or []),
+            },
         },
         "_questions": plan["questions"],
         "_candidates": plan["candidates"],
     }
-    if plan["derived_pullups"]:
-        draft["pullups"] = plan["derived_pullups"]
+    merged = _merge_pullup_declarations(
+        plan.get("required_pullups") or [], plan["derived_pullups"]
+    )
+    if merged:
+        draft["pullups"] = merged
     return draft
 
 
@@ -657,8 +769,11 @@ def build_intent(facts, bf, answers, plan=None) -> dict:
     plan = plan or build_intent_plan(facts, bf)
     normalized = validate_intent_answers(plan, answers)
     params = {"schema_version": 2}
-    if plan["derived_pullups"]:
-        params["pullups"] = plan["derived_pullups"]
+    merged_pullups = _merge_pullup_declarations(
+        plan.get("required_pullups") or [], plan["derived_pullups"]
+    )
+    if merged_pullups:
+        params["pullups"] = merged_pullups
 
     rails, signals, rc_models, roles = {}, {}, [], {}
     answered, skipped = [], []
@@ -751,10 +866,20 @@ def build_intent(facts, bf, answers, plan=None) -> dict:
         "answers_digest": answers_digest,
         "answered": [a["id"] for a in answered],
         "skipped": [s["id"] for s in skipped],
-        "derived": {"pullups": len(plan["derived_pullups"])},
+        "derived": {
+            "pullups": len(plan["derived_pullups"]),
+            "required_pullups": len(plan.get("required_pullups") or []),
+        },
+        "requirement_origins": {
+            "pullups": _pullup_origin_counts(params.get("pullups")),
+        },
         "sections": [k for k in ("pullups", "rails", "signals", "roles", "rc_models") if k in params],
         "section_sources": {
-            key: _SECTION_SOURCES.get(key, "用户确认（intent 回答）")
+            key: (
+                _pullup_source_label(params.get("pullups"))
+                if key == "pullups"
+                else _SECTION_SOURCES.get(key, "用户确认（intent 回答）")
+            )
             for key in ("pullups", "rails", "signals", "roles", "rc_models")
             if key in params
         },
@@ -775,6 +900,16 @@ def build_intent(facts, bf, answers, plan=None) -> dict:
 
 # ---------------------------------------------------------------------------
 # provenance
+
+
+def _pullup_source_label(pullups) -> str:
+    counts = _pullup_origin_counts(pullups)
+    parts = []
+    if counts["required"]:
+        parts.append("独立要求（用户/规格提供，计入要求分母）")
+    if counts["observed"]:
+        parts.append("工程观察（已确认功能假设派生，不计入分母）")
+    return " + ".join(parts) if parts else "无上拉声明"
 
 
 _SECTION_SOURCES = {
@@ -970,7 +1105,22 @@ def render_intent_draft_markdown(plan: dict) -> str:
         "- 来源：已确认的功能假设（确认摘要 "
         f"`{plan['bf_confirmation_digest']}`）；工程摘要 `{plan['project_digest']}`"
     )
-    lines.append(f"- 已从工程/功能假设直接推出的声明：pullups {len(plan['derived_pullups'])} 条")
+    required = plan.get("required_pullups") or []
+    lines.append(
+        f"- 独立要求（required，来自 --requirements；计入已核对分母）：pullups {len(required)} 条"
+    )
+    if not required:
+        lines.append("  - （无）未提供独立规格：不能据此判断“本来应该有的上拉/约束是否齐全”")
+    for item in required:
+        bounds = ""
+        if item.get("min_ohm") is not None or item.get("max_ohm") is not None:
+            bounds = f"（{item.get('min_ohm', '—')}–{item.get('max_ohm', '—')} Ω）"
+        lines.append(
+            f"  - {item['net']} → {item['rail']}{bounds}；原句「{item.get('quote')}」（{item.get('source')}）"
+        )
+    lines.append(
+        f"- 工程观察（observed，仅记录现状，不计入分母）：pullups {len(plan['derived_pullups'])} 条"
+    )
     for item in plan["derived_pullups"]:
         lines.append(f"  - {item['net']} → {item['rail']}（{item.get('_from') or '—'}）")
     lines.append("")
@@ -1041,7 +1191,42 @@ def render_intent_markdown(result: dict) -> str:
     lines.append("## 派生结果")
     lines.append("")
     if "pullups" in params:
-        lines.append("- pullups：" + "；".join(f"{p['net']}→{p['rail']}" for p in params["pullups"]))
+        req = [p for p in params["pullups"] if p.get("origin", "required") == "required"]
+        obs = [p for p in params["pullups"] if p.get("origin") == "observed"]
+        lines.append(
+            "- 独立要求 pullups（required，计入分母）："
+            + (
+                "；".join(
+                    f"{p['net']}→{p['rail']}"
+                    + (
+                        f"[{p.get('min_ohm', '—')}–{p.get('max_ohm', '—')}Ω]"
+                        if p.get("min_ohm") is not None or p.get("max_ohm") is not None
+                        else "[仅存在性]"
+                    )
+                    + (
+                        f" 原句「{p['quote']}」"
+                        + (f"（{p['source']}）" if p.get("source") else "")
+                        if p.get("quote")
+                        else ""
+                    )
+                    for p in req
+                )
+                if req
+                else "（无；不能据此判断上拉是否齐全）"
+            )
+        )
+        lines.append(
+            "- 工程观察 pullups（observed，不计入分母）："
+            + (
+                "；".join(
+                    f"{p['net']}→{p['rail']}"
+                    + (f"（{p.get('_from') or '现状'}）" if p.get("_from") else "")
+                    for p in obs
+                )
+                if obs
+                else "（无）"
+            )
+        )
     if "rails" in params:
         lines.append(
             "- rails："

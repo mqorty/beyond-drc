@@ -188,3 +188,8 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - `answers_template` 与 `apply_answers` 校验 `hypothesis_revision`，防止旧答卷确认新版问题。
 - `analyze_params_provenance` 在 CLI 写入运行元数据 `_meta` 之前调用；整体摘要与分段共用 `_business_payload`（排除 `_*` 和 `schema_version`）。
 - `corner._merge_collinear` 逆向遍历恢复正序时使用原始 `entry_end`，任意记录顺序/端点方向表示下几何结果一致。
+
+## v0.23 数据流补充
+
+- `intent.normalize_requirements` 校验独立规格文件（原句必填、边界正数、未知字段拒绝）；`build_intent_plan(facts, bf, requirements=None)` 输出 `required_pullups/observed_pullups`，合并时两类条目各自保留 origin，不互相覆盖。
+- `rules.rule_pullup_network` 把每条上拉 outcome（origin/scope/status/detail/quote/source）写入 `facts["_evaluations"]["pullups"]`；`report._requirements_summary` 汇总为 `summary.requirements` 并渲染 Markdown 章节，只把 required 计入已核对分母。

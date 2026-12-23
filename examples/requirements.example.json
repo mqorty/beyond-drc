@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "pullups": [
+    {
+      "net": "NRST",
+      "rail": "+3.3V",
+      "min_ohm": 1000,
+      "max_ohm": 10000,
+      "quote": "复位网络需要 1–10 kΩ 上拉至 +3.3V",
+      "source": "用户规格"
+    }
+  ],
+  "_note": "独立要求文件：intent --requirements 合并后条目标 origin=required 并保留原句，计入已核对分母；自动派生的 observed 上拉不计入。"
+}

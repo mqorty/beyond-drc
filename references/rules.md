@@ -68,6 +68,11 @@
 - 几何能力限定为已标定的双层正片板（层 1/2）：焊盘轮廓按旋转后标称尺寸（R-016 精确、R-017 SAT；非矩形仅包围盒并降 P2 inferred），POURED 多铜岛/孔洞奇偶与描边拆分，ARC 弦高 ≤0.01mm；缺坐标/缺失宽高/不可解析图元记未知项并阻断 `exact_simple`。
 - 结论限定在本版本规则与已读取数据范围内；单工程只支持一个有效（非空）PCB 板，多个非空 PCB 板直接报错。
 
+## v0.23 补充约定（按需参考）
+
+- **上拉声明的 origin**：`pullups[]` 可带 `origin`（缺省 `required`）；自动意图派生条目为 `observed`（只记录现状、不得带阻值范围），`--requirements` 文件条目标 `required` 且必须保留原句 `quote`。R-004 对两种 origin 都运行一致性核对，但报告只把 `required` 计入「已核对要求」分母。
+- **报告要求核对**：`summary.requirements` 给出 required 的 declared/assessed/satisfied/violated/unverified 与 observed_declarations；Markdown「## 设计要求核对（observed / required）」逐条列出状态、范围（支路+阻值/仅支路存在性）、原句与来源。`required=0` 时不得据此回答“本来应该有的上拉齐不齐”。
+
 ## v0.22 补充约定（按需参考）
 
 - **更正重算与版本绑定**：`correct` 每次从未改动的工程事实 + 当前生效更正重算（`describe_facts(corrections=…)`），仅 `(interface, net)` 最新值生效；同批冲突值报错；`correction_history` 保留被覆盖记录（`superseded_by`）；输出后再改回输入的最终结构与直接输入一致；只改目标接口/电源轨的文字，其他接口不变。`answers.corrected.template.json` 与所有 `answers` 绑定 `hypothesis_revision`（工程摘要 + 生效更正 + 问题清单），旧/未绑定答卷被拒绝。

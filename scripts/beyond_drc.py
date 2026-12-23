@@ -253,8 +253,15 @@ def cmd_intent(args) -> int:
         verify_confirmed(board_function, facts)
     except ValueError as exc:
         raise ProjectError(f"{bf_path}: {exc}")
+    requirements = None
+    if getattr(args, "requirements", None):
+        req_path = Path(args.requirements)
+        try:
+            requirements = json.loads(req_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ProjectError(f"{req_path}: requirements 文件无法读取或不是合法 JSON ({exc})")
     try:
-        plan = build_intent_plan(facts, board_function)
+        plan = build_intent_plan(facts, board_function, requirements=requirements)
     except ValueError as exc:
         raise ProjectError(f"{bf_path}: {exc}")
     if getattr(args, "answers", None):
@@ -276,6 +283,9 @@ def cmd_intent(args) -> int:
                 "questions": len(plan["questions"]),
                 "answered": len(result["answered"]),
                 "skipped": [item["id"] for item in result["skipped"]],
+                "required_pullups": len(plan.get("required_pullups") or []),
+                "observed_pullups": len(plan["derived_pullups"]),
+                "requirement_origins": result["generated"].get("requirement_origins"),
                 "sections": result["generated"]["sections"],
                 "answers_digest": result["generated"]["answers_digest"],
             }
@@ -289,6 +299,8 @@ def cmd_intent(args) -> int:
             "files": [p.name for p in written],
             "questions": len(plan["questions"]),
             "derived_pullups": len(plan["derived_pullups"]),
+            "observed_pullups": len(plan["derived_pullups"]),
+            "required_pullups": len(plan.get("required_pullups") or []),
             "question_kinds": sorted({q["kind"] for q in plan["questions"]}),
         }
     )
@@ -469,6 +481,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_intent.add_argument(
         "--answers",
         help="answers JSON (see intent.answers.template.json); omit to write the draft and template",
+    )
+    p_intent.add_argument(
+        "--requirements",
+        help="optional independent requirements JSON (required pullups with quote/source); merged as origin=required",
     )
     p_intent.add_argument("--out", help="output directory (default: out/intent)")
     p_intent.set_defaults(func=cmd_intent)

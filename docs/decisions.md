@@ -266,6 +266,14 @@
 - 测试：新增 `tests/test_v022_review.py` 15 项；全量 470→485 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK；版本 0.22.0。
 - 仍未做：结构化更正仍限 `interface_power_direction`（其他否定仍保持暂停并提示工程级入口）；独立需求（`observed` vs `required`）分离、U2.CT 手册时间窗交互演示、三组对照实验与公开最小板仍待后续；R-025 不识别圆弧半径/倒角；不计算欧姆级阻抗。
 
+## D-038 v0.23.0 observed / required 分离：独立要求不再被现状替代（2026-12-23）
+- 依据复审 §6「上拉检查仍需要独立要求」与 §2.2：自动意图可从现状派生的上拉不能作为“本来应该有的上拉齐全”的证明；删件后独立要求必须仍然存在。
+- **数据模型**：`params.pullups[]` 增可选 `origin ∈ {required, observed}`（缺省 required）、`quote`、`source`；`origin=observed` 禁止带 `min_ohm/max_ohm`（schema 报错）。`intent` 自动派生条目写 `origin:"observed"` 与 `_from`；`--requirements` 文件（`{schema_version:"1.0", pullups:[{net,rail,min_ohm?,max_ohm?,quote,source?}]}`）经 `normalize_requirements` 校验（必填原句 quote、正数/区间、未知字段拒绝），以 `origin:"required"` 与 observed 分条合并，不合并去重。
+- **规则/报告**：`rule_pullup_network` 为每条生成 outcome（origin、scope=branch_and_range/branch_only、status=satisfied/violated/unverified、detail、quote/source）存入 `facts["_evaluations"]["pullups"]`；`build_report` 新增 `summary.requirements`（required_declared/required_assessed/required_satisfied/required_violated/required_unverified、observed_declarations、coverage、sections.pullups.items/observed_items、note）与 `## 设计要求核对（observed / required）` 章节。分母仅计 required；`required=0` 明确只核对现状/拓扑一致性，不能回答“该有的上拉齐不齐”。`triage` 分栏不变。
+- **意图/来源**：`build_intent_plan(facts, bf, requirements=None)` 增 required_pullups/observed_pullups；`intent.draft.json`/`intent.md` 分列两类（required 显示原句与来源）；`_generated.requirement_origins` 与 `section_sources.pullups` 区分“独立要求/工程观察”，`analyze_params_provenance` 对合并结果仍 `verified=true`。
+- **验证**：三变体（R2=100kΩ/删除/1kΩ）共用同一 requirements 文件 → R-004 P2 越界 / P1 缺失 / 无发现，报告 required=1 assessed=1，满足/违规 0/1、0/1、1/0，observed=1/0/1；自动意图三例均 required=0 assessed=0，不计入已核对分母。新增 `tests/test_v023_requirements.py` 9 项；全量 485→494 通过；benchmark_v2 30/30、重放 16/16、工程基准 13/13、公开复现 OK；版本 0.23.0。
+- 仍未做：仅 `pullups` 接入 observed/required 分离（其他声明段如 rails/signals/routing 仍按用户回答声明，尚无独立注册规格文件与分母）；未把自然语言规格自动解析为条件；U2.CT 手册时间窗交互、对照实验与公开最小板未做。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

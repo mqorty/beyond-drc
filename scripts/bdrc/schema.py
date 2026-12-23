@@ -134,17 +134,31 @@ def _check_pullups(value):
     for index, spec in enumerate(_list(value, "pullups")):
         where = f"pullups[{index}]"
         spec = _dict(spec, where)
-        _check_keys(spec, {"net", "rail", "min_ohm", "max_ohm"}, where)
+        _check_keys(
+            spec, {"net", "rail", "min_ohm", "max_ohm", "origin", "quote", "source"}, where
+        )
         for key in ("net", "rail"):
             if key not in spec:
                 _err(f"{where}.{key}", "缺少必填字段")
             _text(spec.get(key), f"{where}.{key}")
+        origin = spec.get("origin", "required")
+        if origin not in ("required", "observed"):
+            _err(f"{where}.origin", "必须是 required（独立声明要求）或 observed（工程现状观测）之一")
         bounds = {}
         for key in ("min_ohm", "max_ohm"):
             if spec.get(key) is not None:
                 bounds[key] = _number(spec[key], f"{where}.{key}", positive=True)
         if "min_ohm" in bounds and "max_ohm" in bounds and bounds["min_ohm"] > bounds["max_ohm"]:
             _err(where, "min_ohm 不能大于 max_ohm")
+        if origin == "observed" and bounds:
+            _err(
+                where,
+                "origin=observed 只记录工程现状，不能声明 min_ohm/max_ohm 要求；"
+                "独立阻值范围请使用 origin=required（缺省）",
+            )
+        for key in ("quote", "source"):
+            if spec.get(key) is not None:
+                _text(spec[key], f"{where}.{key}")
 
 
 def _check_rails(value):
