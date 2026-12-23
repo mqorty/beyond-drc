@@ -51,8 +51,14 @@ def _resolve_confirmed(bf) -> dict:
     if not isinstance(bf, dict) or not bf.get("confirmed"):
         raise ValueError("功能假设尚未经用户确认（confirmed=false）：请先对 describe 的问题收集答复并运行 confirm")
     confirmation = bf.get("confirmation") or {}
-    if confirmation.get("status") not in ("confirmed", "revised"):
-        raise ValueError("功能假设缺少有效的 confirmation 记录")
+    if confirmation.get("status") != "confirmed":
+        unresolved = confirmation.get("unresolved_blocks") or []
+        raise ValueError(
+            "功能假设只是已答复，尚未达成一致（status=revised"
+            + (f"，未解决块：{', '.join(unresolved)}" if unresolved else "")
+            + "）：旧假设不能继续生成意图；请先按不一致项运行 correct 提交结构化更正，"
+            "并对更正后的假设重新 confirm"
+        )
     return confirmation
 
 
@@ -196,6 +202,93 @@ def build_intent_plan(facts, bf) -> dict:
         )
     domain_by_designator = {d["designator"]: d for d in domain_targets}
 
+    # --- signal groups (observable topology, not a claim about driver) -----
+    connector_nets = set()
+    for designator in sorted(comps, key=natural_key):
+        if roles[designator] not in ("connector", "header"):
+            continue
+        for pin in comps[designator].get("pins") or []:
+            if pin.get("net") in signal_set:
+                connector_nets.add(pin["net"])
+    far_nets = set()
+    series_pairs = []
+    for item in series:
+        nets = item.get("nets") or []
+        if len(nets) != 2:
+            continue
+        a, b = nets
+        if a in signal_set and b in connector_nets:
+            far_nets.add(a)
+            series_pairs.append((a, b))
+        elif b in signal_set and a in connector_nets:
+            far_nets.add(b)
+            series_pairs.append((b, a))
+    clock_nets = {
+        net for clock in (bf.get("clocks") or []) for net in (clock.get("nets") or [])
+        if net in signal_set
+    }
+    control_nets = {
+        item.get("net") for item in (bf.get("control_nets") or [])
+        if item.get("net") in signal_set
+    }
+    signal_groups = []
+    remaining = set(signal_nets)
+
+    def add_group(group_id, label, why, selected, note):
+        selected = set(selected) & remaining
+        ordered = [n for n in signal_nets if n in selected]
+        if not ordered:
+            return
+        signal_groups.append(
+            {
+                "id": group_id,
+                "label": label,
+                "why": why,
+                "nets": ordered,
+                "note": note,
+            }
+        )
+        remaining.difference_update(ordered)
+
+    add_group(
+        "connector_side",
+        "连接器侧信号",
+        "这些网络直接出现在连接器/排针引脚上"
+        + ("（" + "、".join(sorted(connector_nets, key=natural_key)) + "）" if connector_nets else ""),
+        connector_nets,
+        "连接器侧高电平范围可能来自外部主机；若从板上断电/主机上电等状态不同，请使用 exceptions 或 unknown 区分，不要默认共用。",
+    )
+    add_group(
+        "device_side_after_series",
+        "器件侧（串阻后）信号",
+        "这些网络位于串阻的器件侧"
+        + (
+            "（" + "、".join(f"{a}←{comp_of(item)}" for a, b in series_pairs for item in [b]) + "）"
+            if False
+            else (
+                "（" + "、".join(f"{a}/{b}" for a, b in series_pairs) + "）"
+                if series_pairs
+                else ""
+            )
+        ),
+        far_nets,
+        "器件侧网络可能属于不同电源域或经电平转换器相连；请按实际参考域确认，必要时用 exceptions/unknown 单独列出。",
+    )
+    add_group(
+        "onboard_control_clock",
+        "板内控制/时钟信号",
+        "使能/复位等控制网络与晶振网络",
+        (control_nets | clock_nets),
+        "控制/时钟网的高电平通常由本地供电轨决定；若某网由其他域驱动，请用 exceptions 或 unknown 标注。",
+    )
+    add_group(
+        "other_signals",
+        "其余信号网络",
+        "未归入连接器侧/串阻后/控制时钟的其他数字或控制网络",
+        remaining,
+        "双向引脚或运行状态会改变方向的网络，不要默认共用同一电平范围；请用 exceptions/unknown 明确。",
+    )
+
     # --- questions ---------------------------------------------------------
     questions = []
 
@@ -228,16 +321,25 @@ def build_intent_plan(facts, bf) -> dict:
             evidence=rail.get("evidence") or [],
         )
 
-    if signal_nets:
-        preview = "、".join(signal_nets[:8]) + ("…" if len(signal_nets) > 8 else "")
+    for group in signal_groups:
+        preview = "、".join(group["nets"])
         add_question(
             "signal_high_v",
-            "signals",
+            group["id"],
             "range_v",
-            f"{len(signal_nets)} 个数字/控制信号网络（{preview}）的高电平范围（V）？回答如 [3.0, 3.6]，"
-            "会写入每个 signals.<net>.high_v（启用 R-006 相对供电偏移）；skip 则 R-006 不执行。",
-            "写入 signals.<每个数字/控制网络>.high_v",
+            f"信号组「{group['label']}」共 {len(group['nets'])} 个网络（{preview}）的高电平范围（V）？"
+            "回答如 [3.0, 3.6]，只写入本组列出网络；如组内个别网络不同，可回答 "
+            '{"value":[3.0,3.6],"exceptions":{"NET":[1.8,1.8]},"unknown":["NET2"]}；'
+            "skip 则本组不声明。组依据："
+            + group["why"]
+            + "。注意："
+            + group["note"],
+            f"写入 signals.<{group['id']} 组内网络>.high_v（启用 R-006 相对供电偏移）",
             evidence=[],
+            group=group["id"],
+            nets=group["nets"],
+            label=group["label"],
+            note=group["note"],
         )
 
     for rc in rc_candidates:
@@ -416,6 +518,7 @@ def build_intent_plan(facts, bf) -> dict:
         "derived_pullups": pullups,
         "questions": questions,
         "signal_nets": signal_nets,
+        "signal_groups": signal_groups,
         "external_rails": external_names,
         "rc_by_net": rc_by_net,
         "domain_by_designator": domain_by_designator,
@@ -497,22 +600,54 @@ def validate_intent_answers(plan: dict, answers) -> dict:
             continue
         if not isinstance(item, dict):
             raise ValueError(f"{qid}: 答复必须是对象（例如 {{\"value\": [3.0, 3.6]}} 或 {{\"skip\": true}}）")
-        bad = set(item) - {"value", "skip"}
+        bad = set(item) - {"value", "skip", "exceptions", "unknown"}
         if bad:
             raise ValueError(f"{qid}: 未知字段 {sorted(bad)}")
         skip = item.get("skip")
         if skip is not None and not isinstance(skip, bool):
             raise ValueError(f"{qid}: skip 必须是 true 或 false")
         if skip is True:
-            if "value" in item and item["value"] is not None:
-                raise ValueError(f"{qid}: skip=true 时不能再给出 value")
+            if any(item.get(k) is not None for k in ("value", "exceptions", "unknown")):
+                raise ValueError(f"{qid}: skip=true 时不能再给出 value/exceptions/unknown")
             normalized[qid] = {"skip": True}
             continue
         if "value" not in item or item["value"] is None:
             raise ValueError(f"{qid}: 未回答（请填 value，或写 {{\"skip\": true}} 表示不声明）")
         if isinstance(item["value"], str) and not item["value"].strip():
             raise ValueError(f"{qid}: value 不能是空字符串")
-        normalized[qid] = {"skip": False, "value": item["value"]}
+        question = q_by_id[qid]
+        exceptions = item.get("exceptions")
+        unknown = item.get("unknown")
+        if exceptions is not None or unknown is not None:
+            if question.get("kind") != "signal_high_v":
+                raise ValueError(f"{qid}: 只有 signal_high_v 分组问题支持 exceptions/unknown")
+        normalized_item = {"skip": False, "value": item["value"]}
+        allowed_nets = set(question.get("nets") or plan.get("signal_nets") or [])
+        if exceptions is not None:
+            if not isinstance(exceptions, dict) or not exceptions:
+                raise ValueError(f"{qid}: exceptions 必须是非空对象（网络→高电平范围）")
+            bad_nets = sorted(set(exceptions) - allowed_nets)
+            if bad_nets:
+                raise ValueError(f"{qid}: exceptions 含本组之外的网络 {bad_nets}")
+            for net, val in sorted(exceptions.items()):
+                if isinstance(val, str) and not val.strip():
+                    raise ValueError(f"{qid}: exceptions[{net}] 不能是空字符串")
+                if val is None:
+                    raise ValueError(f"{qid}: exceptions[{net}] 不能为 null")
+            normalized_item["exceptions"] = exceptions
+        if unknown is not None:
+            if not isinstance(unknown, list) or any(not isinstance(x, str) for x in unknown):
+                raise ValueError(f"{qid}: unknown 必须是网络名数组")
+            bad_nets = sorted(set(unknown) - allowed_nets)
+            if bad_nets:
+                raise ValueError(f"{qid}: unknown 含本组之外的网络 {bad_nets}")
+            if exceptions is not None:
+                both = sorted(set(unknown) & set(exceptions))
+                if both:
+                    raise ValueError(f"{qid}: unknown 与 exceptions 不能同时包含网络 {both}")
+            if unknown:
+                normalized_item["unknown"] = unknown
+        normalized[qid] = normalized_item
     if missing:
         raise ValueError("以下问题未回答：" + ", ".join(missing))
     return normalized
@@ -538,8 +673,13 @@ def build_intent(facts, bf, answers, plan=None) -> dict:
         if kind == "rail_voltage":
             rails[question["target"]] = {"voltage_v": value}
         elif kind == "signal_high_v":
-            for net in plan["signal_nets"]:
-                signals[net] = {"high_v": value}
+            group_nets = question.get("nets") or plan["signal_nets"]
+            unknown_nets = set(answer.get("unknown") or [])
+            exceptions = answer.get("exceptions") or {}
+            for net in group_nets:
+                if net in unknown_nets:
+                    continue
+                signals[net] = {"high_v": exceptions.get(net, value)}
         elif kind == "rc_reset":
             rc = plan["rc_by_net"][question["target"]]
             if not isinstance(value, dict):
@@ -568,7 +708,18 @@ def build_intent(facts, bf, answers, plan=None) -> dict:
             roles.setdefault(question["target"], {})["supply_by_pad"] = {
                 pad: rail for pad in domain["pads"]
             }
-        answered.append({"id": qid, "kind": kind, "target": question["target"], "value": value})
+        answered_entry = {"id": qid, "kind": kind, "target": question["target"], "value": value}
+        if kind == "signal_high_v":
+            applied = [
+                net for net in (question.get("nets") or plan["signal_nets"])
+                if net not in set(answer.get("unknown") or [])
+            ]
+            answered_entry["applied_nets"] = applied
+            if answer.get("unknown"):
+                answered_entry["unknown_nets"] = list(answer["unknown"])
+            if answer.get("exceptions"):
+                answered_entry["exceptions"] = dict(answer["exceptions"])
+        answered.append(answered_entry)
 
     if rails:
         params["rails"] = {k: rails[k] for k in sorted(rails, key=natural_key)}
@@ -602,6 +753,19 @@ def build_intent(facts, bf, answers, plan=None) -> dict:
         "skipped": [s["id"] for s in skipped],
         "derived": {"pullups": len(plan["derived_pullups"])},
         "sections": [k for k in ("pullups", "rails", "signals", "roles", "rc_models") if k in params],
+        "section_sources": {
+            key: _SECTION_SOURCES.get(key, "用户确认（intent 回答）")
+            for key in ("pullups", "rails", "signals", "roles", "rc_models")
+            if key in params
+        },
+        "section_hashes": {
+            key: _section_hash(params[key])
+            for key in ("pullups", "rails", "signals", "roles", "rc_models")
+            if key in params
+        },
+        "generated_params_sha256": _section_hash(
+            {k: v for k, v in params.items() if k != "_generated"}
+        ),
         "note": "由已确认功能假设与用户答案生成；skipped 的问题对应段不声明，相关规则保持未配置。",
     }
     final = {"schema_version": 2, "_generated": generated}
@@ -609,6 +773,138 @@ def build_intent(facts, bf, answers, plan=None) -> dict:
         if key in params:
             final[key] = params[key]
     return {"params": final, "plan": plan, "answers": normalized, "answered": answered, "skipped": skipped, "generated": generated}
+
+
+# ---------------------------------------------------------------------------
+# provenance
+
+
+_SECTION_SOURCES = {
+    "pullups": "工程观察（已确认功能假设派生）",
+    "rails": "用户确认（intent 回答）",
+    "signals": "用户确认（intent 回答）",
+    "roles": "用户确认（intent 回答）",
+    "rc_models": "用户确认（intent 回答）",
+}
+
+
+def _section_hash(value) -> str:
+    return "sha256:" + _sha256_text(_canonical(value))
+
+
+def analyze_params_provenance(params) -> dict:
+    """Per-section source labels and change summary for a params file."""
+    if not isinstance(params, dict):
+        return {
+            "generated": False,
+            "source": "user_supplied",
+            "verified": None,
+            "sections": [],
+            "modified_sections": [],
+            "added_sections": [],
+            "removed_sections": [],
+            "summary": "params 不是 JSON 对象",
+        }
+    generated = params.get("_generated")
+    if not isinstance(generated, dict):
+        return {
+            "generated": False,
+            "source": "外部补充（手写 params，无生成记录）",
+            "verified": None,
+            "sections": [
+                {"section": key, "source": "外部补充（手写 params）", "modified": True}
+                for key in params
+                if not str(key).startswith("_") and key != "schema_version"
+            ],
+            "modified_sections": sorted(
+                k for k in params if not str(k).startswith("_") and k != "schema_version"
+            ),
+            "added_sections": sorted(
+                k for k in params if not str(k).startswith("_") and k != "schema_version"
+            ),
+            "removed_sections": [],
+            "summary": "手写参数文件：每段来源均按外部补充处理，不代表由已确认功能假设生成",
+        }
+    known = list(_SECTION_SOURCES)
+    expected_hashes = generated.get("section_hashes") if isinstance(generated.get("section_hashes"), dict) else {}
+    source_labels = generated.get("section_sources") if isinstance(generated.get("section_sources"), dict) else {}
+    sections = []
+    modified, added, removed = [], [], []
+    for key in known:
+        if key not in params:
+            if key in expected_hashes:
+                removed.append(key)
+            continue
+        actual = _section_hash(params[key])
+        expected = expected_hashes.get(key)
+        if expected is None:
+            verified_section = False
+            label = "外部补充/无法验证（缺少生成时摘要）"
+            modified.append(key)
+        else:
+            verified_section = actual == expected
+            label = source_labels.get(key, _SECTION_SOURCES.get(key, "用户确认"))
+            if not verified_section:
+                label = "外部补充（手工改动，未由确认文件生成）"
+                modified.append(key)
+        sections.append(
+            {
+                "section": key,
+                "source": label,
+                "verified": verified_section,
+                "expected_sha256": expected,
+                "actual_sha256": actual,
+            }
+        )
+    for key in params:
+        if str(key).startswith("_") or key in known or key == "schema_version":
+            continue
+        added.append(key)
+        sections.append(
+            {
+                "section": key,
+                "source": "外部补充（手工添加）",
+                "verified": False,
+                "expected_sha256": None,
+                "actual_sha256": _section_hash(params[key]),
+            }
+        )
+    actual_overall = _section_hash({k: v for k, v in params.items() if k != "_generated"})
+    expected_overall = generated.get("generated_params_sha256")
+    if expected_overall is None:
+        overall_ok = False
+    else:
+        overall_ok = actual_overall == expected_overall
+    verified = bool(
+        overall_ok and not modified and not added and not removed and expected_hashes
+    )
+    changes = []
+    if modified:
+        changes.append("改动段：" + ", ".join(modified))
+    if added:
+        changes.append("新增段：" + ", ".join(added))
+    if removed:
+        changes.append("移除段：" + ", ".join(removed))
+    if expected_overall is not None and not overall_ok and not changes:
+        changes.append("内容与生成时摘要不一致")
+    summary_text = (
+        "与生成时摘要一致（未手工改动）"
+        if verified
+        else ("手工改动：" + "；".join(changes) if changes else "缺少生成摘要，无法校验完整性")
+    )
+    return {
+        "generated": True,
+        "by": generated.get("by"),
+        "skill_version": generated.get("skill_version"),
+        "verified": verified,
+        "sections": sections,
+        "modified_sections": sorted(modified),
+        "added_sections": sorted(added),
+        "removed_sections": sorted(removed),
+        "summary": summary_text,
+        "actual_params_sha256": actual_overall,
+        "generated_params_sha256": expected_overall,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -647,6 +943,11 @@ def render_intent_draft_markdown(plan: dict) -> str:
             lines.append(f"- 可选值：{', '.join(question['options'])}")
         lines.append(f"- 写入：{question['effect']}")
         lines.append("")
+    lines.append(
+        "> 区分三件事：下列「候选」只是工程线索，不等于已声明；用户回答写入阈值；"
+        "规则是否执行还取决于 schema 必需的字段是否齐全。"
+    )
+    lines.append("")
     lines.append("## 仍未自动声明（需手工补充为 params，或等待后续版本）")
     lines.append("")
     candidates = plan["candidates"]

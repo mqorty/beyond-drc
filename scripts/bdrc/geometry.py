@@ -309,6 +309,8 @@ def extract_geometry(paths, components, nets):
                             "y2_mm": round(float(a.get("endY")) * MIL_TO_MM, 4),
                             "width_mm": round(float(a.get("width") or 0) * MIL_TO_MM, 4),
                         }
+                        if item.record.get("id") is not None:
+                            track["primitive_id"] = str(item.record.get("id"))
                     except (TypeError, ValueError):
                         unparsed_primitives.append({
                             "type": "LINE", "net": net_name, "reason": "线段数值属性无法解析",
@@ -403,11 +405,17 @@ def extract_geometry(paths, components, nets):
                 if layer_id is not None:
                     layers_seen.add(layer_id)
                 for pad in footprints.get(fp_uuid, []):
-                    # Calibrated against lceda-pro 4.1.128 (ADS1220 L4/L5/L6 and
-                    # AD5941 C1): pad board position = component + R(angle)*local
-                    # for both top and bottom layers (bottom footprints are
-                    # already stored in the orientation used by the editor).
-                    rx, ry = _rotate(pad["x"], pad["y"], angle)
+                    # Calibrated against lceda-pro 4.1.128:
+                    #   top:    center + R(angle) * (local_x, local_y)
+                    #   bottom: center + R(angle) * (local_x, -local_y)
+                    # Verified with Q1 (SOT-23, asymmetric 3-pin) on both
+                    # layers at 0/90/180/270 degrees (8 samples, 2026-12-23);
+                    # a bottom footprint is mirrored about its local X axis
+                    # before rotation.  Symmetric 2-pin passives are unchanged.
+                    local_x, local_y = pad["x"], pad["y"]
+                    if layer_id == 2:
+                        local_y = -local_y
+                    rx, ry = _rotate(local_x, local_y, angle)
                     hole = pad.get("hole")
                     plated = pad.get("plated")
                     through = bool(hole) and plated is not False
@@ -448,7 +456,7 @@ def extract_geometry(paths, components, nets):
                     }
     return {
         "units": "mm",
-        "transform": "center + rot(angle) * local (calibrated with lceda-pro 4.1.128, top/bottom); pad rects are rotated axial bounding boxes",
+        "transform": "top: center + rot(angle)*local; bottom: center + rot(angle)*(local_x, -local_y) (calibrated with lceda-pro 4.1.128 Q1 8 samples); pad rects are rotated axial bounding boxes",
         "pads": {k: dict(sorted(v.items())) for k, v in sorted(pad_by_designator.items())},
         "tracks": tracks,
         "vias": vias,

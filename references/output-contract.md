@@ -12,8 +12,10 @@
 | `B-xx` | 功能假设块（`describe` 产物 `board_function.json`） | `B-01` |
 | `C-xx` | 功能假设待确认问题（`describe` 生成，`confirm` 收集答复） | `C-01` |
 | `M-xx` | 功能假设不一致项（报告「功能假设」段内，引用 `C-xx`） | `M-01` |
+| `K-xx` | 结构化更正记录（`correct` 产物 `corrections_applied[]`，关联 `C-xx/B-xx`） | `K-01` |
 
-- 编号在一次报告内唯一，Markdown 与 JSON 共用同一组编号（`B-/C-` 属于功能假设文件，`M-` 只在 report 中按顺序编号）。
+- 编号在一次报告内唯一，Markdown 与 JSON 共用同一组编号（`B-/C-/K-` 属于功能假设文件，`M-` 只在 report 中按顺序编号）。
+- **证据命名空间（v0.21）**：报告顶层 `evidence[]` 仍为 `E-xxx`；内嵌 `board_function` 段的证据统一改写为 `BF-E-xxx`（块/问题/答复/不一致项的引用同步改写）。摘要引用单个编号必须带命名空间，不能混用。
 - `E-xxx` 字段：`source`（工程依据文件的相对路径；R-004 的参数依据为 `--params` 文件路径）+ `locator` + `excerpt`。
 - 同一证据可被多条 finding 引用；每条 finding 至少关联 1 条证据。
 - `unknowns[].about` 必填：关联的规则号（`R-001`…）或 `project`（如 DRC 未提供/取证不完整）。
@@ -41,10 +43,11 @@ severity 由规则定义，不由模型调整。
 
 只有两种 verdict：
 
-- `review_required`：存在至少一条 `P0/P1/P2` finding，或 `summary.drc.all_green=false`（含 DRC 取证不完整），或 `summary.board_function.status="revised"`（用户确认时否定了功能假设的某些条目）。
+- `review_required`：存在至少一条 `P0/P1/P2` finding，或 `summary.drc.all_green=false`（含 DRC 取证不完整），或 `summary.board_function.status="revised"`（用户确认时否定了功能假设的某些条目，尚未达成一致）。
 - `no_finding_within_scope`：以上都不成立；报告可能仍含 `INFO` 观察项与未知项，需与覆盖表一并阅读。
+- `revised` 状态下：`intent` 拒绝生成；`review --board-function <revised>` 不带 `--params` 仍可运行（只执行工程级规则 R-001/002/003/018），报告标题为「## 功能假设（已答复，尚未达成一致）」并列出 `unresolved_blocks`；带 `--params` 一律 `ok:false`（退出码 2），旧意图不得继续生效。`confirmed` 时标题为「## 功能假设（已达成一致）」。
 
-输入无法解析（工程缺失、格式错误、参数非法、DRC 调用失败、`--board-function` 未确认或与工程不符）时 CLI 返回 `{"ok": false, "error": "..."}`、退出码 2，不生成报告，因此不存在第三种 verdict。
+输入无法解析（工程缺失、格式错误、参数非法、DRC 调用失败、`--board-function` 未确认或与工程不符、`revised` 仍携带 `--params`、更正文件无法解析）时 CLI 返回 `{"ok": false, "error": "..."}`、退出码 2，不生成报告，因此不存在第三种 verdict。
 
 ## report.json
 
@@ -131,7 +134,8 @@ severity 由规则定义，不由模型调整。
 - `next_questions[]`：由 `missing_inputs` 与 `unknowns` 合并生成 `Q-xxx`，字段 `{id, rule, target, field, reason_code, question, how_to_get}`；Agent 可直接按问题向用户收集参数/手册事实。
 - `coverage` 与 `missing_inputs`：`rules_executed` 只统计 configured 规则；`missing_inputs[]` 含 `target/field/reason_code/need/how_to_get`。`rules_with_findings` / `rules_with_unknowns` 分别统计有发现、含未知项的规则数。
 - `meta.input.params` / `meta.input.datasheet`：未提供时为 `null`；提供时记录路径、sha256（datasheet 另含 `schema_version` 与事实条数）。
-- `meta.input.board_function`：未传 `--board-function` 时为 `null`；传了则记录确认文件路径、sha256、`confirmation_digest` 与 `status`。`board_function` 顶层段未传时为 `null`（旧行为不变）；传了则内嵌该功能假设文件的 `headline/blocks/questions/answers/mismatches/unknowns/evidence`（证据编号 `E-` 是功能假设文件内自编的，与报告 rule finding 的 `E-xxx` 分属两张证据表，按所在对象区分）。
+- `meta.input.board_function`：未传 `--board-function` 时为 `null`；传了则记录确认文件路径、sha256、`confirmation_digest` 与 `status`。`board_function` 顶层段未传时为 `null`；传了则内嵌 `headline/agreed/status/digest/blocks/questions/answers/mismatches/unknowns/evidence/corrections_applied/unresolved_blocks/unresolved_questions/prior_confirmation/after_corrections`。**证据编号统一为 `BF-E-xxx`**（与顶层 `E-xxx` 永不重叠）。
+- `meta.input.params.provenance`：由 `intent` 生成的 params 含 `_generated.section_sources/section_hashes/generated_params_sha256`；加载时计算 `{generated, verified, sections:[{section,source,verified,expected_sha256,actual_sha256}], modified_sections, added_sections, removed_sections, summary}`。手工新增/改动的段标为「外部补充（手工改动/手工添加，未由确认文件生成）」，手写无 `_generated` 的 params 全部标「外部补充」。手工扩展仍被接受，但报告「## 意图参数来源」章节与 `summary` 会给出改动摘要。
 - DRC 联合门控：`summary.drc.netlist_errors` 统计全部 PCB 违规中的 `Netlist Error` 数；发现 Netlist Error 时除 R-009（仅依赖时序参数）外的原 deterministic finding 降级：P0/P1/P2→`P2 inferred`、INFO 保留 INFO 但 channel→inferred，claim 加“待验证（DRC 报 Netlist Error…）”，并追加 `about=project` 未知项。`not_configured` 规则不执行，也不产生 R-004 等“未提供参数”未知项。
 - 手册事实强度：`kind="guaranteed"` 且无未核验环境条件才可支撑 P0；`typical` 降 `P2 inferred`；`recommended/assumed/unspecified` 或条件无法核验把 P0 降为 `P1 inferred`，并在 claim 标注事实 ID 与阻塞原因。缺失 `kind` 按 `unspecified` 处理。
 - `meta.command` 记录实际复核命令（含 `--params`、`--datasheet`、`--out`、`--drc`、`--drc-all-violations`；含空格路径加双引号）。
@@ -148,7 +152,15 @@ severity 由规则定义，不由模型调整。
 
 - `confirmed:true`，`confirmation:{status:"confirmed"|"revised", answered, answers:[{question,block,claim,answer,correction,evidence}], mismatches:[{question,block,claimed,answer,correction,evidence,suggested_checks[]}], digest}`；`status="revised"` 当且仅当至少一条答复为 `no/corrected`。
 - `confirmation.digest = sha256(canonical{project.digest, headline, blocks(id,title,statement,channel), questions(id,block,claim), answers(question,answer,correction)})`；`review --board-function` 会重算该摘要，确认后改动任何断言/答复都会被拒绝（`ok:false`，退出码 2）。
-- 门控：`review --board-function` 只接受 `confirmed:true`、摘要一致且 `project.digest` 与当前工程一致的确认文件；`confirmed:false`（`describe` 原文件）或工程已改动的文件一律 `ok:false` 退出码 2，不生成报告。不带 `--board-function` 的 `review` 行为与 v0.14 完全一致。
+- 门控：`review --board-function` 只接受 `confirmed:true`、摘要一致且 `project.digest` 与当前工程一致的确认文件；`confirmed:false`（`describe`/`correct` 未再确认文件）或工程已改动的文件一律 `ok:false` 退出码 2，不生成报告。`status=revised` 可进入报告但不带 `--params`（只跑工程级规则）；带 `--params` 一律拒绝。不带 `--board-function` 的 `review` 行为与旧版一致。
+
+### v0.21 补充：未解决块、结构化更正与重新确认
+
+- `describe` 新增/调整字段：`device_roles[]`（每颗 IC 的角色候选 `{kind,label,support,oppose,supported,selected}`；可同时含选中与反对候选；`voltage_supervisor` 需复位类引脚加 `SENSE/CT/MR` 等监控专用引脚，不能仅凭 `NRST+VDD`）、`summary.unknown_rails`、`interfaces[].unconnected_pads`、`interfaces[].power_pins[{pad,net,direction:"undetermined",direction_source:"netlist_only"}]`、`interfaces[].label` 不再写「电源输入」而写「电源（方向待确认）」，接口语句显式给出「共 N 个焊盘，M 个有网络，未连焊盘…待查封装用途」与「GND 接 J2.2（共 1 个接地焊盘）」。信号角色使用经串阻追踪到的远端 IC 引脚名（`DIN/DOUT` 等）。
+- `confirm` 写出 `confirmation.unresolved_blocks`、`unresolved_questions`、`after_corrections`；每个 mismatch 增 `status:"unresolved"`。`status=revised` 即这些块未解决。
+- **`correct <board_function.confirmed.json> --corrections corrections.json [project] [--out DIR]`**：只接受 `status=revised` 的确认文件。`corrections.json`：`{schema_version:"1.0", project:{digest}, board_function:{confirmation_digest}, corrections:[{question,block?,kind,target,value,quote,source?}]}`；`source ∈ {user,datasheet,measured,other}`（默认 `user`）；`quote` 必填（用户原话）；`question` 必须属于本次 mismatch，`block` 若给出须与该问题所属块一致。当前 `kind` 仅支持 `interface_power_direction`：`target{interface,net}` 必须是该接口的电源引脚网络，`value ∈ {input,output,bidirectional,unknown}`。
+- 成功时写出未确认的 `board_function.corrected.json`（`confirmed:false, confirmation:null`）与 `.md`、`answers.corrected.template.json`：应用 `interface_power_direction` 会改写接口标签/电源方向、对应块语句、电源树（如 `output` 移除连接器来源，`DVDD` 及依赖其滤波链的 `AVDD` 改 `unknown` 并移除链、增加 `unknowns`）、`summary.external_rails/unknown_rails/headline` 与受影响 `questions` 的 `claim`，并把 `corrections_applied[]{id:K-xx,question,block,kind,target,value,output_label?,quote,source,field,applied,result}`、`prior_confirmation` 写入文件。输出目录中 `impact` 给出受影响块/轨/问题/链/外部轨前后差异。**必须对 corrected 文件再次 `confirm` 后才回到 `confirmed` 并可继续 `intent`/`review --params`。**
+- 无法解析/不支持的更正（`kind` 未知、目标/问题/块不匹配、空 `quote`、摘要不符等）→ `ok:false`（退出码 2），不写出 corrected 文件，原 `revised` 记录保持暂停。
 
 ## 意图参数文件（`intent` 产物，v0.16）
 
@@ -158,9 +170,10 @@ severity 由规则定义，不由模型调整。
   - `intent.draft.json`：`{schema_version:2, _status:"unconfirmed_template", _note, _generated:{by,skill_version,project_digest,board_function_confirmation_digest,derived:{pullups}}, _questions[], _candidates{}, pullups[]?}`。带 `_status` 会被 `validate_params` 拒绝，不能直接用于 `review`。`_questions[]` 字段：`{id:"I-xx", kind, target, value_type, question, effect, value_hint?, options?, evidence[]}`。
   - `intent.answers.template.json`：`{schema_version:"1.0", project:{digest}, board_function:{confirmation_digest}, answers:{"I-01":{"value":null},…}, _note}`。
   - `intent.md`：派生声明、问题、候选、未自动声明的段。
+- **v0.21 信号分组**：`signal_high_v` 不再一问覆盖所有网，而是按可观测拓扑拆为 `signal_groups`（`connector_side`、`device_side_after_series`、`onboard_control_clock`、`other_signals`，按 net 去重，顺序确定），每问带 `group/label/nets/note/why`。回答支持 `{"value":[lo,hi],"exceptions":{"NET":[lo,hi]},"unknown":["NET"]}`：`exceptions` 覆盖组内个别网络，`unknown` 的网不写入 `signals`；未知编号/组外网络/两者重叠/非组问题带 exceptions 一律拒绝。`answered[]` 记录 `applied_nets/unknown_nets/exceptions`。
 - **问题种类与映射**：`rail_voltage`（target=轨名，value `[min,max]`V → `rails.<net>.voltage_v`）；`signal_high_v`（target="signals"，value `[min,max]`V → 每个数字/控制信号 `signals.<net>.high_v`）；`rc_reset`（target=复位网络，value `{vstep_v,vth_v,min_release_ms?,max_release_ms?,r_tolerance?,c_tolerance?}` → `rc_models[]`，`target/resistor/capacitor` 取自工程）；`role_supply_domain`（target=位号，value=轨名字符串，`options` 列出候选轨 → `roles.<位号>.supply_by_pad` 覆盖该 IC 所有信号焊盘）。问题顺序固定：轨电压（自然序）→ 信号高电平 → RC → 参考供电域。
 - **带 `--answers`** 写出 `intent.json` 与 `intent.md`：
-  - `intent.json`：`schema_version:2`，`_generated:{by, skill_version, project_digest, board_function_confirmation_digest, answers_digest, answered[], skipped[], derived:{pullups}, sections[], note}`，随后是按需出现的 `pullups/rails/signals/roles/rc_models`；必须通过 `validate_params`（否则 `ok:false`）。
+  - `intent.json`：`schema_version:2`，`_generated:{by, skill_version, project_digest, board_function_confirmation_digest, answers_digest, answered[], skipped[], derived:{pullups}, sections[], section_sources{}, section_hashes{}, generated_params_sha256, note}`，随后是按需出现的 `pullups/rails/signals/roles/rc_models`；必须通过 `validate_params`（否则 `ok:false`）。`section_sources` 区分「工程观察（已确认功能假设派生）」与「用户确认（intent 回答）」；`review` 据此标注手工改动为外部补充。
   - `answers.json`：`{schema_version:"1.0", project:{digest}, board_function:{confirmation_digest}, answers:{"I-xx":{"value":…}|{"skip":true},…}, _note}`；必须逐条作答，`value:null`/空串、`skip` 与 `value` 同时给出、未知编号/字段、摘要不符、`_status=unconfirmed_template` 均拒绝；`skip` 的条目不写入任何段。
   - `role_supply_domain` 的轨名必须已在本次 `rails` 中声明（对应轨电压问题被 skip 时报错，要求先回答该轨或把本问题 skip）。
 - **交叉校验**：`review` 同时收到 `--params`（含 `_generated`）与 `--board-function` 时：`board_function_confirmation_digest != confirmation.digest` → `ok:false`（退出码 2，“params 是由另一个功能假设确认生成的 intent…”）；`project_digest != 当前工程摘要` → `ok:false`（“params 是由旧版本工程生成的 intent…”）。无 `_generated` 的手写 params 不做此校验。
@@ -177,12 +190,13 @@ severity 由规则定义，不由模型调整。
 
 ## report.md 版式（固定顺序）
 
-1. 标题、结论（verdict 原文 + 计数）、输入路径、生成时间/版本/命令、输入哈希
-   - （仅 `--board-function`）紧接其后为「## 功能假设（用户已确认）」：一句话、确认状态与确认摘要、块数与已答问题数、`revised` 时的不一致项 `M-xx` 与核对建议、块表（块/模块/断言/通道/证据定位）、确认答复列表
+1. 标题、结论（verdict 原文 + 计数 + 分栏）、输入路径、生成时间/版本/命令、输入哈希
+   - （仅 `--board-function`）紧接其后为「## 功能假设（已达成一致）」或 `revised` 时的「## 功能假设（已答复，尚未达成一致）」：一句话、确认状态与确认摘要、块数、未解决块、已应用结构化更正 `K-xx`（原话/对象/字段/来源）、`revised` 时的不一致项 `M-xx` 与核对建议、块表（证据为 `BF-E-xxx`）、确认答复列表
 2. 覆盖与未知项：规则表（规则、失效类、检查内容、状态、发现数、未知数）+ 规则状态统计（已配置/已检查/弃判/未配置）+ 未配置规则的输入需求（来自 `missing_inputs`）+ 未知项总数
 3. DRC 状态（仅 `--drc`）：来源与版本、`all_green`、`complete`、不完整时的 `issues`、每个 PCB 的 `state`/违规数、每页原理图 error/warn 数
 4. 发现：按 P0 → P1 → P2 → INFO 排序，每条含 claim、证据编号与定位、影响、验证方法、关联未知项
 5. 未知项表：编号、关联对象、缺失信息、获取方式
+5b. 「## 意图参数来源」（有 `--params` 时）：生成记录、完整性、逐段来源表（工程观察/用户确认/外部补充）与变更摘要；手工改动的段不得表述为用户确认过的假设
 6. 下一步问题（`next_questions`）：`Q-xxx · rule · target · reason_code · question`
 7. 验证清单：无 finding 且有未知项时写明“无 finding 待处理项；以下为未知项核实路径”；仅当 finding 与未知项都为空时才写“无待验证项”
 8. 证据索引：编号、来源、定位、摘录

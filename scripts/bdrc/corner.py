@@ -30,6 +30,8 @@ from .routing import _Geo, _hit, _param_evidence, _source
 TURN_EPS = 1e-6
 ANGLE_TOL_DEG = 0.05
 HAIRPIN_MAX_RUNG_SEGMENTS = 2
+COLLINEAR_SIN = math.sin(math.radians(0.05))
+VERTEX_QUANT_MM = 0.001
 
 
 def _infos_for(tracks):
@@ -37,8 +39,148 @@ def _infos_for(tracks):
     for index, track in enumerate(tracks):
         info = _seg_info(track)
         info["index"] = index
+        info["source_indexes"] = [index]
+        info["source_ids"] = [track.get("primitive_id")] if track.get("primitive_id") else []
         infos.append(info)
     return infos
+
+
+def _source_label(info):
+    ids = [str(x) for x in info.get("source_ids") or []]
+    idx = ",".join(str(i) for i in info.get("source_indexes") or [])
+    if ids:
+        return f"图元 {','.join(ids)}" + (f"（段 {idx}）" if idx else "")
+    return f"段 {idx}" if idx else "段 ?"
+
+
+def _merge_collinear(infos):
+    """Merge same-layer, same-width, branch-free collinear consecutive segments.
+
+    Physical geometry must not depend on how many collinear LINE records the
+    editor wrote between two corners.  Walking through degree-2 vertices only
+    (a T junction keeps its >=3 incident segments separate) keeps every merged
+    segment tied to its original primitive IDs / segment indexes.
+    """
+    usable = [
+        info for info in infos
+        if info["len"] > 0 and info["layer"] in (1, 2) and info["width"] >= 0
+    ]
+    if len(usable) < 2:
+        merged = []
+        for info in usable:
+            copy = dict(info)
+            merged.append(copy)
+        for idx, info in enumerate(merged):
+            info["index"] = idx
+        return merged
+
+    def vkey(info, end):
+        x = info["x1"] if end == 0 else info["x2"]
+        y = info["y1"] if end == 0 else info["y2"]
+        return (info["layer"], round(x, 3), round(y, 3))
+
+    adj = {}
+    for k, info in enumerate(usable):
+        for end in (0, 1):
+            adj.setdefault(vkey(info, end), []).append((k, end))
+    used = set()
+    merged = []
+    for start_k in range(len(usable)):
+        if start_k in used:
+            continue
+        used.add(start_k)
+        seed = usable[start_k]
+        chain = [start_k]
+        points = []  # (k, end) ordering from one far end to the other
+
+        def extend(k, end):
+            """Walk from segment k's endpoint `end` through collinear degree-2 links."""
+            current_k, current_end = k, end
+            trail = []
+            while True:
+                key = vkey(usable[current_k], current_end)
+                incident = adj.get(key) or []
+                if len(incident) != 2:
+                    break
+                nxt = None
+                for other_k, other_end in incident:
+                    if other_k == current_k or other_k in used:
+                        continue
+                    nxt = (other_k, other_end)
+                    break
+                if nxt is None:
+                    break
+                other_k, other_end = nxt
+                if usable[other_k]["width"] != usable[current_k]["width"]:
+                    break
+                # direction arriving at the vertex and leaving it
+                if current_end == 1:
+                    ax = usable[current_k]["x2"] - usable[current_k]["x1"]
+                    ay = usable[current_k]["y2"] - usable[current_k]["y1"]
+                else:
+                    ax = usable[current_k]["x1"] - usable[current_k]["x2"]
+                    ay = usable[current_k]["y1"] - usable[current_k]["y2"]
+                if other_end == 0:
+                    bx = usable[other_k]["x2"] - usable[other_k]["x1"]
+                    by = usable[other_k]["y2"] - usable[other_k]["y1"]
+                else:
+                    bx = usable[other_k]["x1"] - usable[other_k]["x2"]
+                    by = usable[other_k]["y1"] - usable[other_k]["y2"]
+                la = math.hypot(ax, ay) or 1.0
+                lb = math.hypot(bx, by) or 1.0
+                cross = abs(ax * by - ay * bx) / (la * lb)
+                dot = (ax * bx + ay * by) / (la * lb)
+                if cross > COLLINEAR_SIN or dot <= 0:
+                    break
+                used.add(other_k)
+                trail.append((other_k, other_end))
+                current_k, current_end = other_k, 1 - other_end
+            return trail
+
+        # extend forward from seed end 1, backward from seed end 0
+        forward = extend(start_k, 1)
+        backward = extend(start_k, 0)
+        # Build ordered list of (segment index, direction along chain)
+        ordered = []
+        for other_k, entry_end in reversed(backward):
+            # entering chain at entry_end, leaving at the other end
+            ordered.append((other_k, 1 - entry_end))
+        ordered.append((start_k, 1))
+        for other_k, entry_end in forward:
+            ordered.append((other_k, 1 - entry_end))
+        # Determine far endpoints using path orientation
+        first_k, first_dir = ordered[0]
+        last_k, last_dir = ordered[-1]
+        f = usable[first_k]
+        l = usable[last_k]
+        if first_dir == 1:
+            x1, y1 = f["x1"], f["y1"]
+        else:
+            x1, y1 = f["x2"], f["y2"]
+        if last_dir == 1:
+            x2, y2 = l["x2"], l["y2"]
+        else:
+            x2, y2 = l["x1"], l["y1"]
+        length = math.hypot(x2 - x1, y2 - y1)
+        merged.append(
+            {
+                "layer": seed["layer"],
+                "width": seed["width"],
+                "x1": x1, "y1": y1, "x2": x2, "y2": y2,
+                "len": length,
+                "ux": (x2 - x1) / length if length > 0 else 0.0,
+                "uy": (y2 - y1) / length if length > 0 else 0.0,
+                "source_indexes": sorted(
+                    i for k, _ in ordered for i in usable[k]["source_indexes"]
+                ),
+                "source_ids": [
+                    s for k, _ in ordered for s in usable[k]["source_ids"]
+                ],
+            }
+        )
+    for idx, info in enumerate(merged):
+        info["index"] = idx
+    return merged
 
 
 def _corner_pieces(infos):
@@ -72,6 +214,9 @@ def _corner_pieces(infos):
                 {
                     "layer": info["layer"], "x1": x1, "y1": y1, "x2": x2, "y2": y2,
                     "ux": info["ux"], "uy": info["uy"], "len": length,
+                    "width": info.get("width", 0.0),
+                    "source_indexes": list(info.get("source_indexes") or []),
+                    "source_ids": list(info.get("source_ids") or []),
                     "index": len(pieces),
                 }
             )
@@ -209,7 +354,8 @@ def rule_corner_amplitude(facts, params=None):
                 }
             )
             continue
-        infos = _infos_for(tracks)
+        raw_infos = _infos_for(tracks)
+        infos = _merge_collinear(raw_infos)
         issues = ctx.net_issues(net)
         channel = "deterministic" if not issues else "inferred"
         prefix = "" if channel == "deterministic" else (
@@ -243,7 +389,8 @@ def rule_corner_amplitude(facts, params=None):
                                 "source": _source(facts),
                                 "locator": (
                                     f"网络 {net} 拐角：层 {worst['layer']} ({worst['x']:.3f},{worst['y']:.3f})mm "
-                                    f"转折 {worst['turn_deg']:.1f}°（{worst['incident']} 段交汇）"
+                                    f"转折 {worst['turn_deg']:.1f}°（{worst['incident']} 段交汇；"
+                                    f"相邻段 {_source_label(a)} / {_source_label(b)}）"
                                 ),
                                 "excerpt": (
                                     f"BEND net={net} layer={worst['layer']} turn_deg={worst['turn_deg']:.1f} "
@@ -262,6 +409,20 @@ def rule_corner_amplitude(facts, params=None):
         if isinstance(amplitude, dict):
             pairs = _hairpin_pairs(infos)
             centers = [pair["center"] for pair in pairs]
+            if not pairs:
+                unknowns.append(
+                    {
+                        "missing": (
+                            f"{label} 声明了 amplitude 绕线幅度约束，但合并共线后未发现可测的 U 形发夹支腿对"
+                            f"（测量 0 对；共线合并前 {len(raw_infos)} 段→合并后 {len(infos)} 段），"
+                            "无法判定绕线幅度；未发现可测对象不等于通过"
+                        ),
+                        "how_to_get": (
+                            "确认该网络确有蛇形/U 形绕线（两侧支腿平行、投影重叠且一端经 ≤2 段连接），"
+                            "或检查 routing 中的网络名与 amplitude 约束是否对应"
+                        ),
+                    }
+                )
             if pairs:
                 lo = amplitude.get("min_mm")
                 hi = amplitude.get("max_mm")
@@ -273,7 +434,7 @@ def rule_corner_amplitude(facts, params=None):
                         hits.append(
                             _hit(
                                 "R-025", "FC-G10", "P1", channel,
-                                f"{prefix}{label} 绕线幅度过小：同网相邻支腿（U 形相连）中心线距 "
+                                f"{prefix}{label} 绕线幅度过小（U 形支腿中心距）：同网相邻支腿中心线距 "
                                 f"{worst['center']:.3f}mm 小于声明 amplitude.min_mm={float(lo):g}mm"
                                 f"（共 {len(bad_pairs)} 对支腿；最严重一对重叠 {worst['overlap']:.3f}mm）",
                                 "绕线幅度（相邻支腿中心距）过小会抬高同网耦合电容、降低等效阻抗，"
@@ -295,7 +456,7 @@ def rule_corner_amplitude(facts, params=None):
                         hits.append(
                             _hit(
                                 "R-025", "FC-G10", "P1", channel,
-                                f"{prefix}{label} 绕线幅度过大：同网相邻支腿中心线距 "
+                                f"{prefix}{label} 绕线幅度过大（U 形支腿中心距）：同网相邻支腿中心线距 "
                                 f"{worst['center']:.3f}mm 大于声明 amplitude.max_mm={float(hi):g}mm"
                                 f"（共 {len(bad_pairs)} 对支腿；该对重叠 {worst['overlap']:.3f}mm）",
                                 "幅度过大的蛇形占用面积大、环路面积与对参考面/邻近网络的耦合增大，"
@@ -310,6 +471,16 @@ def rule_corner_amplitude(facts, params=None):
                                 ],
                             )
                         )
+                if delta_limit is not None and len(centers) == 1:
+                    unknowns.append(
+                        {
+                            "missing": (
+                                f"{label} 声明 amplitude.max_delta_mm，但只测到 1 对 U 形支腿"
+                                "，无法判定幅度一致性"
+                            ),
+                            "how_to_get": "确认绕线是否还有其它支腿对，或去掉 max_delta_mm 约束",
+                        }
+                    )
                 if delta_limit is not None and len(centers) >= 2:
                     delta = max(centers) - min(centers)
                     if delta > float(delta_limit) + TURN_EPS:
@@ -318,7 +489,7 @@ def rule_corner_amplitude(facts, params=None):
                         hits.append(
                             _hit(
                                 "R-025", "FC-G10", "P1", channel,
-                                f"{prefix}{label} 绕线幅度不一致：同网相邻支腿中心距极差 {delta:.3f}mm"
+                                f"{prefix}{label} 绕线幅度不一致（U 形支腿中心距）：同网相邻支腿中心距极差 {delta:.3f}mm"
                                 f"（{min(centers):.3f}–{max(centers):.3f}mm，共 {len(pairs)} 对支腿）"
                                 f"超过声明 amplitude.max_delta_mm={float(delta_limit):g}mm",
                                 "幅度忽大忽小意味着蛇形绕线不均匀：窄处自耦合强、宽处环路面积大，"

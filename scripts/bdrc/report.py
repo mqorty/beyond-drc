@@ -254,6 +254,12 @@ def build_report(
         )
         fingerprint = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
         base_reason = RULE_REASON_CODES.get(hit["rule"], hit["rule"].lower())
+        if hit["severity"] == "INFO":
+            consequence = "observation"
+        elif hit["channel"] == "deterministic" and hit["severity"] in ("P0", "P1"):
+            consequence = "spec_conflict"
+        else:
+            consequence = "risk_to_verify"
         findings.append(
             {
                 "id": f"F-{number:03d}",
@@ -266,6 +272,11 @@ def build_report(
                 "class": hit["cls"],
                 "severity": hit["severity"],
                 "channel": hit["channel"],
+                "assessment": {
+                    "evidence_strength": hit["channel"],
+                    "consequence": consequence,
+                    "next_step": "verify_and_fix" if consequence in ("spec_conflict", "risk_to_verify") else "observe",
+                },
                 "claim": hit["claim"],
                 "evidence": [evidence_id(ref) for ref in hit["evidence"]],
                 "unknowns": [unknown_id(entry, hit["rule"]) for entry in hit.get("unknowns", [])],
@@ -377,18 +388,52 @@ def build_report(
     bf_section = None
     if isinstance(board_function, dict) and board_function.get("confirmation"):
         conf = board_function["confirmation"]
+        # Give hypothesis evidence its own namespace (BF-E-xxx) so it can never
+        # be confused with review evidence (REV-E-xxx) when quoting a single ID.
+        bf_id_map = {
+            item.get("id"): f"BF-{item.get('id')}"
+            for item in board_function.get("evidence") or []
+            if isinstance(item, dict) and item.get("id")
+        }
+
+        def _map_refs(refs):
+            return [bf_id_map.get(ref, ref) for ref in (refs or [])]
+
+        def _map_items(items, evidence_key="evidence"):
+            mapped = []
+            for item in items or []:
+                if not isinstance(item, dict):
+                    continue
+                entry = dict(item)
+                if evidence_key in entry:
+                    entry[evidence_key] = _map_refs(entry.get(evidence_key))
+                if "suggested_checks" in entry:
+                    entry["suggested_checks"] = list(entry.get("suggested_checks") or [])
+                mapped.append(entry)
+            return mapped
+
         bf_section = {
             "present": True,
             "confirmed": bool(board_function.get("confirmed")),
+            "agreed": conf.get("status") == "confirmed",
             "status": conf.get("status"),
             "digest": conf.get("digest"),
             "headline": (board_function.get("summary") or {}).get("headline"),
-            "blocks": board_function.get("blocks") or [],
-            "questions": board_function.get("questions") or [],
-            "answers": conf.get("answers") or [],
-            "mismatches": conf.get("mismatches") or [],
+            "blocks": _map_items(board_function.get("blocks") or []),
+            "questions": _map_items(board_function.get("questions") or []),
+            "answers": _map_items(conf.get("answers") or []),
+            "mismatches": _map_items(conf.get("mismatches") or []),
             "unknowns": board_function.get("unknowns") or [],
-            "evidence": board_function.get("evidence") or [],
+            "evidence": [
+                {**item, "id": bf_id_map.get(item.get("id"), item.get("id"))}
+                for item in board_function.get("evidence") or []
+                if isinstance(item, dict)
+            ],
+            "corrections_applied": board_function.get("corrections_applied") or [],
+            "unresolved_blocks": conf.get("unresolved_blocks") or [],
+            "unresolved_questions": conf.get("unresolved_questions") or [],
+            "prior_confirmation": board_function.get("prior_confirmation"),
+            "after_corrections": bool(board_function.get("corrections_applied")),
         }
     bf_mismatch = bool(bf_section and bf_section["status"] == "revised")
     actionable = counts["P0"] + counts["P1"] + counts["P2"] > 0 or drc_blocking or bf_mismatch
@@ -421,14 +466,40 @@ def build_report(
             "board_function": (
                 {
                     "confirmed": bf_section["confirmed"],
+                    "agreed": bf_section["agreed"],
                     "status": bf_section["status"],
                     "digest": bf_section["digest"],
                     "blocks": len(bf_section["blocks"]),
                     "mismatches": len(bf_section["mismatches"]),
+                    "unresolved_blocks": len(bf_section["unresolved_blocks"]),
+                    "corrections_applied": len(bf_section["corrections_applied"]),
                 }
                 if bf_section
                 else None
             ),
+            "triage": {
+                "spec_conflicts": sum(
+                    1 for f in findings if (f.get("assessment") or {}).get("consequence") == "spec_conflict"
+                ),
+                "risks_to_verify": sum(
+                    1 for f in findings if (f.get("assessment") or {}).get("consequence") == "risk_to_verify"
+                ),
+                "observations": sum(
+                    1 for f in findings if (f.get("assessment") or {}).get("consequence") == "observation"
+                ),
+                "evidence_strength": {
+                    "deterministic": sum(1 for f in findings if f["channel"] == "deterministic"),
+                    "inferred": sum(1 for f in findings if f["channel"] == "inferred"),
+                },
+                "pending_unknowns": len(unknown_list),
+                "next_actions": sorted(
+                    {
+                        (f.get("suggestion") or {}).get("action")
+                        for f in findings
+                        if (f.get("suggestion") or {}).get("action")
+                    }
+                ),
+            },
             "coverage": {
                 "rules_total": len(RULES),
                 "rules_configured": len(configured_rules),
@@ -471,6 +542,15 @@ def render_markdown(report: dict, facts: dict) -> str:
         f"（P0 {counts['P0']} / P1 {counts['P1']} / P2 {counts['P2']} / INFO {counts['INFO']}，"
         f"发现 {counts['findings']} 项，未知项 {counts['unknowns']} 项）"
     )
+    triage = summary.get("triage") or {}
+    if triage:
+        lines.append(
+            f"- 分栏：明确规格冲突 {triage.get('spec_conflicts', 0)} 项；待验证风险 "
+            f"{triage.get('risks_to_verify', 0)} 项；观察/偏好 {triage.get('observations', 0)} 项；"
+            f"证据强度 deterministic {triage.get('evidence_strength', {}).get('deterministic', 0)} / "
+            f"inferred {triage.get('evidence_strength', {}).get('inferred', 0)}；"
+            f"未知项 {triage.get('pending_unknowns', 0)} 项"
+        )
     lines.append(
         f"- 输入：`{meta['input']['path']}`（元件 {coverage['components']} 个，网络 {coverage['nets']} 个）"
     )
@@ -483,7 +563,10 @@ def render_markdown(report: dict, facts: dict) -> str:
 
     bf_sec = report.get("board_function")
     if bf_sec:
-        lines.append("## 功能假设（用户已确认）")
+        if bf_sec.get("status") == "confirmed":
+            lines.append("## 功能假设（已达成一致）")
+        else:
+            lines.append("## 功能假设（已答复，尚未达成一致）")
         lines.append("")
         lines.append(f"- 一句话：{bf_sec.get('headline')}")
         mismatches = bf_sec.get("mismatches") or []
@@ -492,6 +575,8 @@ def render_markdown(report: dict, facts: dict) -> str:
             if bf_sec.get("status") == "confirmed"
             else f"有 {len(mismatches)} 处与用户答复不一致，先核对"
         )
+        if bf_sec.get("corrections_applied"):
+            status_note += f"；已应用结构化更正 {len(bf_sec['corrections_applied'])} 条"
         lines.append(
             f"- 确认状态：`{bf_sec.get('status')}` — {status_note}；确认摘要 `{bf_sec.get('digest')}`"
         )
@@ -500,6 +585,18 @@ def render_markdown(report: dict, facts: dict) -> str:
             f"/{len(bf_sec.get('questions') or [])}；推断块 "
             f"{sum(1 for b in bf_sec.get('blocks') or [] if b.get('channel') == 'inferred')} 个"
         )
+        if bf_sec.get("unresolved_blocks"):
+            lines.append(
+                "- 尚未解决的块："
+                + "、".join(bf_sec["unresolved_blocks"])
+                + "（依赖这些块的意图与参数结论暂停，仅保留工程级连通性检查）"
+            )
+        for item in bf_sec.get("corrections_applied") or []:
+            lines.append(
+                f"- 结构化更正 {item.get('id')}（{item.get('question')}/{item.get('block')} · {item.get('kind')} · "
+                f"来源 {item.get('source')}）：对象 `{json.dumps(item.get('target'), ensure_ascii=False)}` → "
+                f"`{item.get('value')}`；原话「{item.get('quote')}」；已改写 `{item.get('field')}`"
+            )
         if mismatches:
             lines.append("")
             lines.append("**功能假设与用户答复不一致，先按下列事项核对，再采信规则结论：**")
@@ -630,6 +727,28 @@ def render_markdown(report: dict, facts: dict) -> str:
             f"| {unknown['id']} | {unknown['about']} | {unknown['missing']} | {unknown['how_to_get']} |"
         )
     lines.append("")
+    params_meta_md = (meta.get("input") or {}).get("params") or {}
+    prov = params_meta_md.get("provenance")
+    if prov:
+        lines.append("## 意图参数来源")
+        lines.append("")
+        lines.append(
+            f"- 生成记录：`{prov.get('by') or '无'}`；完整性："
+            + ("与生成摘要一致" if prov.get("verified") else f"存在手工改动/无法校验（{prov.get('summary')}）")
+        )
+        if prov.get("sections"):
+            lines.append("| 参数段 | 来源 | 生成摘要校验 |")
+            lines.append("| :--- | :--- | :--- |")
+            for section in prov["sections"]:
+                ok = "一致" if section.get("verified") else "外部补充/已改动"
+                lines.append(f"| {section.get('section')} | {section.get('source')} | {ok} |")
+            lines.append("")
+        lines.append(
+            f"- 变更摘要：{prov.get('summary')}。生成文件来自「工程观察/用户确认」，"
+            "手工新增或改动的条目属于「外部补充」，不代表用户确认过的功能假设。"
+        )
+        lines.append("")
+
     if report.get("next_questions"):
         lines.append("## 下一步问题（next_questions）")
         lines.append("")

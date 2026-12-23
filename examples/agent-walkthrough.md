@@ -18,7 +18,7 @@ python scripts/beyond_drc.py describe tests/fixtures/AD5941-EIS --out out/descri
 ```
 
 ```json
-{"ok": true, "out": "out/describe", "files": ["board_function.json", "board_function.md", "answers.template.json"], "headline": "AD5941BCPZ（U1）核心板：接口 2 个（J1 电极/模拟；J2 SPI/复位/GPIO/电源输入），供电轨 AVDD/DVDD/IOVDD（另 4 个内部/基准轨），时钟 1 个（16MHz）", "blocks": 10, "questions": 8, "unknowns": 0}
+{"ok": true, "out": "out/describe", "files": ["board_function.json", "board_function.md", "answers.template.json"], "headline": "AD5941BCPZ（U1）核心板：接口 2 个（J1 电极/模拟；J2 SPI/复位/GPIO/电源（方向待确认）），供电轨 AVDD/DVDD/IOVDD（另 4 个内部/基准轨），电源器件 U2（电压监控/复位器件）、U3（VIN→VOUT 功率通路器件（负载开关或线性稳压）），时钟 1 个（16MHz）", "blocks": 10, "questions": 8, "unknowns": 0}
 ```
 
 2. 读 `board_function.md`，把 `inferred` 断言说成“我读作…”并逐条提问：整板功能、J1（CE/WE/RE 接 U1 的 CE0/SE0/RE0，读作电极/模拟接口）、J2（HOST_SPI 经 R8–R11 22Ω 接 U1，RESET#/GPIO0–2/DVDD/GND，读作 SPI+复位+GPIO+电源输入）、电源树（U2 监控 DVDD 输出 IOVDD_EN → U3 使能，DVDD 经 FB1+R1 得 AVDD）、时钟 Y1 16MHz、控制网络 IOVDD_EN 与 RESET#、未识别到保护器件。`deterministic` 块（去耦清单、上拉/下拉/串阻）不需要确认。
@@ -33,11 +33,18 @@ python scripts/beyond_drc.py confirm out/describe/board_function.json --answers 
 {"ok": true, "out": "out/describe", "files": ["board_function.confirmed.json", "board_function.confirmed.md"], "status": "confirmed", "mismatches": 0, "digest": "sha256:…"}
 ```
 
-4. 若用户对某条答 `no` 或 `corrected`（例如“J1 不是电极接口，是三针调试口”），`status` 为 `revised`，`board_function.confirmed.md` 与后续 `report.md` 的「功能假设（用户已确认）」段会先列 `M-xx` 不一致项（我读作什么、证据编号、建议核对），此时不要拿被否定的假设继续下结论。
+4. 若用户对某条答 `no` 或 `corrected`（例如 `C-03`：“J2 的 DVDD 是电源输出，不是输入”），`status` 为 `revised`，`confirmation.unresolved_blocks=["B-03"]`；此时 `intent` 与 `review --params` 直接 `ok:false`（退出码 2，“尚未达成一致/旧意图不得继续生效”），但 `review --board-function <revised>` 不带参数仍只跑工程级规则并把标题写成「功能假设（已答复，尚未达成一致）」。不要拿被否定的假设继续下结论。
+   用户给出结构化更正（原话+对象+来源）时：
+   ```bash
+   python scripts/beyond_drc.py correct out/describe/board_function.confirmed.json \
+     --corrections corrections.json --out out/describe/corrected
+   # corrections.json: kind=interface_power_direction, target={interface:J2, net:DVDD}, value=output, quote=用户原话, source=user
+   ```
+   输出 `board_function.corrected.json`（`confirmed:false`；`DVDD/AVDD` 变 `unknown`、外部轨仅 `IOVDD`、意图后续问题随之减少；含 `corrections_applied[K-01]` 与影响摘要）。这是未确认文件，`intent` 仍拒绝；必须用它再 `confirm`（`answers.corrected.template.json`）后，才回到 `confirmed` 并可继续。无法解析的更正直接 `ok:false`，修订记录保持暂停。
 
-5. 确认一致后生成意图（v0.16）：`python scripts/beyond_drc.py intent tests/fixtures/AD5941-EIS --board-function out/describe/board_function.confirmed.json --out out/intent`。输出 `{"ok": true, "questions": 7, "derived_pullups": 3, "question_kinds": ["rail_voltage", "rc_reset", "role_supply_domain", "signal_high_v"]}`，并写出 `intent.draft.json`、`intent.answers.template.json`、`intent.md`。Agent 逐条向用户问 `I-01…I-07`（轨电压范围、信号高电平、RC 复位阈值与释放时间、U1/U3 的参考供电域）；不知道的写 `{"skip": true}`，不得代填。把答案填入 `answers.json` 后再运行同一 `intent` 命令并加 `--answers answers.json`，得到合法 `intent.json`（`_generated` 记录确认摘要与答案摘要）。
+5. 确认一致后生成意图（v0.21）：`python scripts/beyond_drc.py intent tests/fixtures/AD5941-EIS --board-function out/describe/board_function.confirmed.json --out out/intent`。输出 `{"ok": true, "questions": 9, "derived_pullups": 3, "question_kinds": ["rail_voltage", "rc_reset", "role_supply_domain", "signal_high_v"]}`，并写出 `intent.draft.json`、`intent.answers.template.json`、`intent.md`。Agent 逐条向用户问 `I-01…I-09`：3 个外部轨电压、3 组信号高电平（连接器侧 8 网 / 串阻后器件侧 4 网 / 板内控制 IOVDD_EN；支持 `exceptions`/`unknown` 区分例外与不知道）、RC 复位参数、U1/U3 参考供电域；不知道的写 `{"skip": true}`，不得代填。把答案填入 `answers.json` 后再运行同一 `intent` 命令并加 `--answers answers.json`，得到合法 `intent.json`（`_generated` 记录确认摘要、答案摘要、`section_sources/section_hashes/generated_params_sha256`）。若之后手工添加了 `pullups`/`rails` 条目，`review` 报告「## 意图参数来源」会把它标成「外部补充（手工改动）」，不代表用户确认。
 
-6. 用生成的意图复核：`review … --board-function out/describe/board_function.confirmed.json --params out/intent/intent.json`；报告把「功能假设（用户已确认）」放在覆盖表之前，再给规则发现。未确认就传 `--board-function`、或用另一个确认文件生成的 intent，都会 `ok:false`（退出码 2）。
+6. 用生成的意图复核：`review … --board-function out/describe/board_function.confirmed.json --params out/intent/intent.json`；报告把「功能假设（已达成一致）」放在覆盖表之前（证据编号 `BF-E-xxx`，与顶层 `E-xxx` 分开），摘要带 `triage` 分栏（明确规格冲突/待验证风险/观察），再给规则发现。未确认就传 `--board-function`、`revised` 携带 `--params`、或用另一个确认文件生成的 intent，都会 `ok:false`（退出码 2）。
 
 ## 场景 1：用户问“DRC 过了能不能打样”
 

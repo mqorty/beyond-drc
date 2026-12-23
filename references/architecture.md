@@ -96,7 +96,7 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - 无属性或无位号的 `COMPONENT` 记录（未放置/占位）被跳过并计入 `ignored_component_records`。
 - `PAD_NET` 焊盘号为空（`["PAD_NET", 元件id, "", 引用]`）视为历史/原始记录，计入 `ignored_padnet_records`（XL6019 工程实测 251 行）。
 - 多 PCB 文件：空 PCB 文件被忽略；**只支持一个非空 PCB 板**，检测到多个非空 PCB 文件时直接报错（`multiple populated boards`），避免不同板同名网络被合并。
-- 网表来自 PCB 侧 `PAD_NET`；原理图页只用于 `Value` 覆盖。`geometry.json` 由 `bdrc.geometry` 抽取：`COMPONENT(x,y,angle,layerId)` + `FOOTPRINT.PAD` 局部坐标按 `center + R(angle)·local` 变换到板坐标（单位 mm；经 lceda-pro 4.1.128 对 ADS1220 底面 L4/L5/L6 与 AD5941 C1 校准，底面不额外镜像；焊盘为轴向包围盒近似）；`LINE`/`VIA`/`POUR` 解析记录属性；`POURED` 填充按 `["POURED", pourId]` 关联到 `POUR`，坐标单位为 0.01 inch（×0.254mm），`L`/`ARC` 命令解析为多边形环（ARC 以 ≤15° 弦采样），`fill:false` 描边片段保留为带宽度连接条；`VIA` 无起始/结束层字段，非 NORMAL 过孔类型使对应网络连通性记未知项。
+- 网表来自 PCB 侧 `PAD_NET`；原理图页只用于 `Value` 覆盖。`describe` 的角色候选（`device_roles[]`）对每颗 IC 保存 `support/oppose/selected`，`voltage_supervisor` 需复位类 + SENSE/CT/MR 等监控专用脚，`NRST+VDD` 不足以成立；MCU 线索（多 GPIO/调试/BOOT/时钟）作为反对证据；主器件排序不排除功率器件。接口信号角色用经串阻追踪到的远端引脚名；电源脚方向初始 `undetermined`。`geometry.json` 由 `bdrc.geometry` 抽取：`COMPONENT(x,y,angle,layerId)` + `FOOTPRINT.PAD` 局部坐标；顶层按 `center + R(angle)·(local_x, local_y)`，**底面按 `center + R(angle)·(local_x, −local_y)`**（经 lceda-pro 4.1.128 无头会话回读 Q1 三脚非对称封装顶/底面 × 0/90/180/270° 共 8 组焊盘坐标标定，2026-12-23；旧版按顶面处理导致底面三脚器件两焊盘互换并造成 R-018 假开路）；焊盘为旋转后轴向包围盒近似；`LINE` 记录若有 `id` 写入 `primitive_id` 供几何规则保留原始图元映射；`LINE`/`VIA`/`POUR` 解析记录属性；`POURED` 填充按 `["POURED", pourId]` 关联到 `POUR`，坐标单位为 0.01 inch（×0.254mm），`L`/`ARC` 命令解析为多边形环（ARC 以 ≤15° 弦采样），`fill:false` 描边片段保留为带宽度连接条；`VIA` 无起始/结束层字段，非 NORMAL 过孔类型使对应网络连通性记未知项。
 - 多页原理图在 `project.json.sheets` 记录页清单与哈希，并抽取各页实例属性用于 `Value` 覆盖（冲突见上）。
 - 实际解析过的工程：公开 fixture AD5941-EIS（42 元件 / 36 网络）、6 块 OSHWHub 外部验证板（25–101 元件，见 `docs/validation-boards.md`）以及本机 PromptBadge-32x8（四页，338 元件 / 112 网络，仅本地冒烟）；上述工程 `unresolved_pins` 均为 0。
 
@@ -143,7 +143,7 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 | `scripts/bdrc/io_guard.py` | 只读输出守卫（工程内输出/符号链接/输出文件回指工程一律拒绝），CLI/模板/基准工具共用 |
 | `scripts/bdrc/geometry.py` | 离线焊盘坐标变换与旋转后轴向尺寸、走线/过孔/覆铜边界与 POURED 填充（自适应 ARC 采样、描边）抽取、重复/不完整焊盘记账 |
 | `scripts/bdrc/copper.py` | 铜连通图（同网同层接触建边、通孔/过孔跨层、Union-Find）、焊盘/覆铜多边形布尔与孔洞奇偶、代表点最短路 |
-| `scripts/bdrc/report.py` | 编号分配、证据/未知项去重、DRC 状态段、JSON 与 Markdown 渲染 |
+| `scripts/bdrc/report.py` | 编号分配（顶层 `E-` / 功能假设 `BF-E-` 命名空间）、证据/未知项去重、DRC 状态段、triage 与 finding assessment、更正记录与参数来源、JSON 与 Markdown 渲染 |
 | `scripts/bdrc/cli_drc.py` | `--drc`：临时副本 + 无头会话逐文档执行 DRC/ERC；`summarize_drc` 完整性判定 |
 
 ## 规则契约
@@ -173,3 +173,10 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - 相同输入与版本 → 相同输出；唯一变化字段是 `meta.generated_at`（以及 `--drc` 的外部编辑器结果顺序）。
 - 排序：元件按自然序（`C2 < C10`），网络按字典序，发现按 `severity → rule → claim`（`P0 < P1 < P2 < INFO`）。
 - 输出行尾为 `\n`，JSON 缩进 2、`ensure_ascii=False`。
+
+## v0.21 数据流补充
+
+- `confirm` 产出 `confirmation.status=revised` 时写 `unresolved_blocks/unresolved_questions`，每个 mismatch 带 `status="unresolved"`。
+- `correct` 读 revised 确认文件与 `corrections.json`，在内存中改写接口/块/电源树/问题，输出未确认的 `board_function.corrected.json`（`confirmed=false`）；`prior_confirmation` 保存修订前摘要与不一致项，`corrections_applied` 保存 `K-xx` 原话/对象/字段/来源/结果。再 `confirm` 后 `corrections_applied` 随文件保留，`confirmation.after_corrections=true`。
+- `intent` 生成的 `intent.json` 在 `_generated` 保存 `section_sources/section_hashes/generated_params_sha256`；`review` 加载时用 `analyze_params_provenance` 对照生成摘要，把改动/新增段标为外部补充，写入 `meta.input.params.provenance` 与 Markdown「## 意图参数来源」。
+- `corner._merge_collinear`（R-025）：按同层同宽、顶点度=2、共线连续合并线段，合并结果带 `source_indexes/source_ids`；拆段不影响拐角/幅度结果。无可测支腿/仅 1 对支腿时产生动态未知项。

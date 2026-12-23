@@ -86,6 +86,18 @@ def _same_net_parallel_pairs(infos):
 
 def _pair_evidence(facts, net, pair, detail):
     a, b = pair["a"], pair["b"]
+    def _source_text(info):
+        idx = info.get("source_indexes")
+        ids = info.get("source_ids") or []
+        if not idx and not ids:
+            return ""
+        parts = []
+        if ids:
+            parts.append("图元 " + ",".join(str(x) for x in ids))
+        if idx:
+            parts.append("段 " + ",".join(str(x) for x in idx))
+        return "（原始 " + " / ".join(parts) + "）"
+
     return {
         "source": _source(facts),
         "locator": (
@@ -93,6 +105,7 @@ def _pair_evidence(facts, net, pair, detail):
             f"({a['x1']:.3f},{a['y1']:.3f})→({a['x2']:.3f},{a['y2']:.3f}) w={a['width']:g}mm 与 "
             f"({b['x1']:.3f},{b['y1']:.3f})→({b['x2']:.3f},{b['y2']:.3f}) w={b['width']:g}mm；"
             f"边缘间距 {pair['gap']:.3f}mm，重叠长度 {pair['overlap']:.3f}mm；{detail}"
+            f"{_source_text(a)}{_source_text(b)}"
         ),
         "excerpt": (
             f"MEANDER net={net} layer={a['layer']} gap={pair['gap']:.3f}mm "

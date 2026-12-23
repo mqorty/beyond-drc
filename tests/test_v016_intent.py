@@ -39,7 +39,9 @@ GOOD_ANSWERS = {
     "I-02": {"value": [3.13, 3.47]},
     "I-03": {"value": [1.71, 1.89]},
     "I-04": {"value": [1.71, 1.89]},
-    "I-05": {
+    "I-05": {"value": [1.71, 1.89]},
+    "I-06": {"value": [1.71, 1.89]},
+    "I-07": {
         "value": {
             "vstep_v": [1.71, 1.89],
             "vth_v": [0.6, 0.9],
@@ -47,8 +49,8 @@ GOOD_ANSWERS = {
             "max_release_ms": 20,
         }
     },
-    "I-06": {"value": "IOVDD"},
-    "I-07": {"value": "IOVDD"},
+    "I-08": {"value": "IOVDD"},
+    "I-09": {"value": "IOVDD"},
 }
 
 
@@ -75,7 +77,11 @@ class IntentPlanTests(IntentBase):
         kinds = [q["kind"] for q in questions]
         rail_qs = [q for q in questions if q["kind"] == "rail_voltage"]
         self.assertEqual([q["target"] for q in rail_qs], ["AVDD", "DVDD", "IOVDD"])
-        self.assertEqual(kinds.count("signal_high_v"), 1)
+        self.assertEqual(kinds.count("signal_high_v"), 3)
+        self.assertEqual(
+            [q["target"] for q in questions if q["kind"] == "signal_high_v"],
+            ["connector_side", "device_side_after_series", "onboard_control_clock"],
+        )
         rc_qs = [q for q in questions if q["kind"] == "rc_reset"]
         self.assertEqual([q["target"] for q in rc_qs], ["RESET#"])
         domain_qs = [q for q in questions if q["kind"] == "role_supply_domain"]
@@ -165,10 +171,10 @@ class IntentDraftAndValidationTests(IntentBase):
         with self.assertRaises(ValueError):
             validate_intent_answers(self.plan, bad)
         bad = self.answers()
-        bad["answers"].pop("I-05")
+        bad["answers"].pop("I-07")
         with self.assertRaises(ValueError) as ctx:
             validate_intent_answers(self.plan, bad)
-        self.assertIn("I-05", str(ctx.exception))
+        self.assertIn("I-07", str(ctx.exception))
         bad = self.answers()
         bad["answers"]["I-01"] = {"value": [3.13, 3.47], "skip": True}
         with self.assertRaises(ValueError):
@@ -232,7 +238,8 @@ class IntentBuildTests(IntentBase):
 
     def test_partial_skip_does_not_declare_section(self):
         overrides = json.loads(json.dumps(GOOD_ANSWERS))
-        overrides["I-04"] = {"skip": True}
+        for qid in ("I-04", "I-05", "I-06"):
+            overrides[qid] = {"skip": True}
         result = build_intent(self.facts, self.confirmed, self.answers(overrides))
         self.assertNotIn("signals", result["params"])
         self.assertIn("rails", result["params"])
@@ -245,34 +252,36 @@ class IntentBuildTests(IntentBase):
             build_intent(self.facts, self.confirmed, self.answers(overrides))
         self.assertIn("voltage_v", str(ctx.exception))
         overrides = json.loads(json.dumps(GOOD_ANSWERS))
-        overrides["I-05"] = {"value": {"vstep_v": [1.7, 1.9]}}
+        overrides["I-07"] = {"value": {"vstep_v": [1.7, 1.9]}}
         with self.assertRaises(ValueError):
             build_intent(self.facts, self.confirmed, self.answers(overrides))
         overrides = json.loads(json.dumps(GOOD_ANSWERS))
-        overrides["I-05"] = {"value": {"vstep_v": [1.7, 1.9], "vth_v": [0.6, 0.9], "bogus": 1}}
+        overrides["I-07"] = {"value": {"vstep_v": [1.7, 1.9], "vth_v": [0.6, 0.9], "bogus": 1}}
         with self.assertRaises(ValueError) as ctx:
             build_intent(self.facts, self.confirmed, self.answers(overrides))
         self.assertIn("未知字段", str(ctx.exception))
         overrides = json.loads(json.dumps(GOOD_ANSWERS))
-        overrides["I-05"] = {"value": "not-an-object"}
+        overrides["I-07"] = {"value": "not-an-object"}
         with self.assertRaises(ValueError):
             build_intent(self.facts, self.confirmed, self.answers(overrides))
 
     def test_domain_answer_needs_declared_rail(self):
         overrides = json.loads(json.dumps(GOOD_ANSWERS))
         overrides["I-03"] = {"skip": True}
+        overrides["I-08"] = {"value": "IOVDD"}
+        overrides["I-09"] = {"skip": True}
         with self.assertRaises(ValueError) as ctx:
             build_intent(self.facts, self.confirmed, self.answers(overrides))
         self.assertIn("参考轨", str(ctx.exception))
         overrides = json.loads(json.dumps(GOOD_ANSWERS))
-        overrides["I-06"] = {"value": "DVDD"}
+        overrides["I-08"] = {"value": "DVDD"}
         params = build_intent(self.facts, self.confirmed, self.answers(overrides))["params"]
         self.assertEqual(params["roles"]["U1"]["supply_by_pad"]["15"], "DVDD")
 
     def test_answers_digest_changes_with_answers(self):
         first = build_intent(self.facts, self.confirmed, self.answers())["generated"]["answers_digest"]
         overrides = json.loads(json.dumps(GOOD_ANSWERS))
-        overrides["I-06"] = {"value": "DVDD"}
+        overrides["I-08"] = {"value": "DVDD"}
         second = build_intent(self.facts, self.confirmed, self.answers(overrides))["generated"]["answers_digest"]
         self.assertNotEqual(first, second)
         self.assertTrue(first.startswith("sha256:"))

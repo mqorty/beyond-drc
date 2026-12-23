@@ -15,14 +15,17 @@ from bdrc.cli_drc import run_drc
 from bdrc.datasheet import load_datasheet
 from bdrc.describe import (
     apply_answers,
+    apply_corrections,
     describe_facts,
     project_digest,
     validate_hypothesis,
     verify_confirmed,
     write_confirmed,
+    write_corrected,
     write_describe,
 )
 from bdrc.intent import (
+    analyze_params_provenance,
     build_intent,
     build_intent_plan,
     write_intent,
@@ -183,6 +186,56 @@ def cmd_confirm(args) -> int:
     return 0
 
 
+def cmd_correct(args) -> int:
+    bf_path = Path(args.board_function)
+    try:
+        board_function = json.loads(bf_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ProjectError(f"{bf_path}: board_function 文件无法读取或不是合法 JSON ({exc})")
+    out = Path(args.out) if args.out else (bf_path.parent / "corrected")
+    project_path = (board_function.get("project") or {}).get("path") or ""
+    if project_path and Path(project_path).exists():
+        _ensure_out_outside_project(
+            out,
+            project_path,
+            (
+                "board_function.corrected.json",
+                "board_function.corrected.md",
+                "answers.corrected.template.json",
+            ),
+        )
+    corr_path = Path(args.corrections)
+    try:
+        corrections = json.loads(corr_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ProjectError(f"{corr_path}: corrections 文件无法读取或不是合法 JSON ({exc})")
+    try:
+        validate_hypothesis(board_function)
+    except ValueError as exc:
+        raise ProjectError(f"{bf_path}: {exc}")
+    facts = build_facts(project_path or args.project)
+    try:
+        result = apply_corrections(board_function, corrections, facts)
+    except ValueError as exc:
+        raise ProjectError(f"{corr_path}: {exc}")
+    corrected = result["board_function"]
+    written = write_corrected(corrected, out)
+    _emit(
+        {
+            "ok": True,
+            "out": _display_path(out),
+            "files": [p.name for p in written],
+            "corrections_applied": len(corrected.get("corrections_applied") or []),
+            "status": "unconfirmed_after_correction",
+            "impact": result["impact"],
+            "headline": corrected["summary"]["headline"],
+            "external_rails": corrected["summary"]["external_rails"],
+            "unknown_rails": corrected["summary"].get("unknown_rails") or [],
+        }
+    )
+    return 0
+
+
 def cmd_intent(args) -> int:
     bf_path = Path(args.board_function)
     try:
@@ -200,7 +253,10 @@ def cmd_intent(args) -> int:
         verify_confirmed(board_function, facts)
     except ValueError as exc:
         raise ProjectError(f"{bf_path}: {exc}")
-    plan = build_intent_plan(facts, board_function)
+    try:
+        plan = build_intent_plan(facts, board_function)
+    except ValueError as exc:
+        raise ProjectError(f"{bf_path}: {exc}")
     if getattr(args, "answers", None):
         ans_path = Path(args.answers)
         try:
@@ -265,7 +321,11 @@ def cmd_review(args) -> int:
             raise ProjectError(f"{params_path}: 无法读取参数文件 ({exc})")
         params_display = f" --params {_quote(_display_path(params_path))}"
         params["_meta"] = {"path": _display_path(params_path), "sha256": digest}
-        facts["_params_meta"] = {"path": _display_path(params_path), "sha256": digest}
+        facts["_params_meta"] = {
+            "path": _display_path(params_path),
+            "sha256": digest,
+            "provenance": analyze_params_provenance(params),
+        }
     datasheet = None
     datasheet_display = ""
     if getattr(args, "datasheet", None):
@@ -299,6 +359,21 @@ def cmd_review(args) -> int:
             "confirmation_digest": board_function["confirmation"]["digest"],
             "status": board_function["confirmation"]["status"],
         }
+    if (
+        board_function is not None
+        and (board_function.get("confirmation") or {}).get("status") == "revised"
+    ):
+        unresolved = (board_function.get("confirmation") or {}).get("unresolved_blocks") or []
+        if params is not None:
+            raise ProjectError(
+                "功能假设已答复但尚未达成一致（status=revised，未解决块："
+                f"{', '.join(unresolved) or '见 mismatches'}）：旧假设生成的 --params 意图不得继续生效；"
+                "请先运行 correct 提交结构化更正并重新 confirm，再重新生成 intent"
+            )
+        if getattr(args, "datasheet", None):
+            # datasheet facts alone do not depend on disputed structural blocks;
+            # keep them allowed so evidence checks can continue.
+            pass
     if (
         params is not None
         and board_function is not None
@@ -374,6 +449,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_conf.add_argument("--answers", required=True, help="answers JSON (see answers.template.json)")
     p_conf.add_argument("--out", help="output directory (default: next to the board_function file)")
     p_conf.set_defaults(func=cmd_confirm)
+
+    p_correct = sub.add_parser(
+        "correct",
+        help="apply structured corrections to a revised confirmation and write an unconfirmed corrected hypothesis",
+    )
+    p_correct.add_argument("board_function", help="board_function.confirmed.json with status=revised")
+    p_correct.add_argument(
+        "--corrections", required=True,
+        help="corrections JSON with user quote, structured target/value and source",
+    )
+    p_correct.add_argument("project", nargs="?", help="project path (optional; normally in board_function)")
+    p_correct.add_argument("--out", help="output directory (default: next to the board_function file /corrected)")
+    p_correct.set_defaults(func=cmd_correct)
 
     p_intent = sub.add_parser(
         "intent",

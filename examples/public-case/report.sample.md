@@ -1,8 +1,9 @@
 # beyond-drc 复核报告：AD5941-EIS
 
 - 结论：`review_required` — 发现需处理或核对的事项，详见下文。（P0 0 / P1 2 / P2 1 / INFO 2，发现 5 项，未知项 4 项）
+- 分栏：明确规格冲突 1 项；待验证风险 2 项；观察/偏好 2 项；证据强度 deterministic 3 / inferred 2；未知项 4 项
 - 输入：`tests/fixtures/AD5941-EIS`（元件 42 个，网络 36 个）
-- 生成：2026-12-18T11:17:52+08:00；beyond-drc 0.14.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/v014-case`
+- 生成：2026-12-23T15:31:59+08:00；beyond-drc 0.21.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/public-case-reproduce`
 - 输入哈希：`AD5941-EIS.eprj3` sha256 `ea0e435db6b4…`
 - 输入哈希：`pcb/PCB1.epcb2` sha256 `59f05642cf68…`
 - 输入哈希：`sch/Schematic1/AD5941 Front End.esch2` sha256 `3a1e90a584d0…`
@@ -30,8 +31,15 @@
 | R-016 | FC-G02 | 散热焊盘区域内同网络过孔数少于声明要求 | 未配置 | 0 | 0 |
 | R-017 | FC-G03 | 禁布区内存在被禁止的走线/过孔/覆铜/器件 | 未配置 | 0 | 0 |
 | R-018 | FC-I08 | 同一网络焊盘在铜层上未连通（开路/断开铜岛） | 已检查 | 1 | 0 |
+| R-019 | FC-G04 | 差分对走线不同层/长度差/过孔/线宽/耦合比例不满足声明 | 未配置 | 0 | 0 |
+| R-020 | FC-G05 | 高速网走线长度/过孔/层/线宽不满足声明 | 未配置 | 0 | 0 |
+| R-021 | FC-G06 | 高速/差分走线下方参考平面存在超过声明的缺口 | 未配置 | 0 | 0 |
+| R-022 | FC-G07 | 高速/差分网存在超过声明的桩线/分支或违反点到点拓扑 | 未配置 | 0 | 0 |
+| R-023 | FC-G08 | 等长组内走线长度差超过声明 max_delta_mm | 未配置 | 0 | 0 |
+| R-024 | FC-G09 | 等长绕线自耦合间距/耦合长度或与其它网络间距不满足声明 | 未配置 | 0 | 0 |
+| R-025 | FC-G10 | 高速网拐角转折角/绕线幅度几何质量不满足声明 | 未配置 | 0 | 0 |
 
-规则状态：共 18 条，已配置 5 条（其中已检查 5 条、弃判 0 条），未配置 13 条；4 条有发现，3 条含未知项；未知项 4 项（见文末清单）。
+规则状态：共 25 条，已配置 5 条（其中已检查 5 条、弃判 0 条），未配置 20 条；4 条有发现，3 条含未知项；未知项 4 项（见文末清单）。
 
 未配置规则的输入需求：
 - R-005：需要 `params.rails/signals + datasheet_facts.json` — 声明网络电压区间并在 datasheet_facts.json 中补充引脚绝对最大额定
@@ -47,6 +55,13 @@
 - R-015：需要 `params.geometry.decap_max_mm + params.roles(decoupling)` — 声明去耦距离阈值并将去耦电容映射到目标引脚
 - R-016：需要 `params.roles(thermal_pad) + geometry` — 声明散热焊盘角色、最少过孔数并确保焊盘/过孔几何可解析
 - R-017：需要 `params.geometry.keepouts + geometry` — 声明禁布区区域/源器件与禁止对象类别
+- R-019：需要 `params.routing.diff_pairs` — 声明差分对（p/n、max_skew_mm、max_vias、layers、线宽范围、coupled 等）
+- R-020：需要 `params.routing.high_speed.nets` — 声明高速网及其约束（max_length_mm / max_vias / layers / 线宽范围）
+- R-021：需要 `params.routing.reference_nets + max_plane_gap_mm` — 声明参考网络与允许缺口（可为每个网/差分对单独覆盖）
+- R-022：需要 `params.routing.high_speed.nets[].max_stub_mm / topology` — 声明桩线长度上限或 point_to_point 拓扑要求（也可写在 diff_pairs 条目上）
+- R-023：需要 `params.routing.length_groups` — 声明等长组（nets 至少 2 个）与其允许长度差 max_delta_mm
+- R-024：需要 `params.routing.*.meander` — 声明绕线质量要求 meander{min_self_gap_mm, coupling_range_mm+max_coupled_length_mm, min_other_gap_mm}
+- R-025：需要 `params.routing.*.corner / amplitude` — 声明拐角上限 corner.max_turn_deg 或绕线幅度范围 amplitude{min_mm,max_mm,max_delta_mm}
 
 ## 发现
 
@@ -124,6 +139,15 @@
 | U-003 | R-002 | U2（TPS3808G33DBVR）手册中 CT 引脚悬空时的行为定义 | 器件手册引脚功能表与应用信息 |
 | U-004 | R-003 | 所列器件类型（是否 ESD/保护器件）、接口外露程度与引脚绝对最大额定值 | 器件手册应用信息 + 接口规格说明 |
 
+## 意图参数来源
+
+- 生成记录：`无`；完整性：存在手工改动/无法校验（手写参数文件：每段来源均按外部补充处理，不代表由已确认功能假设生成）
+| 参数段 | 来源 | 生成摘要校验 |
+| :--- | :--- | :--- |
+| pullups | 外部补充（手写 params） | 外部补充/已改动 |
+
+- 变更摘要：手写参数文件：每段来源均按外部补充处理，不代表由已确认功能假设生成。生成文件来自「工程观察/用户确认」，手工新增或改动的条目属于「外部补充」，不代表用户确认过的功能假设。
+
 ## 下一步问题（next_questions）
 
 - Q-001 · R-005 · project · `r-005.not_configured`：请提供 params.rails/signals + datasheet_facts.json：声明网络电压区间并在 datasheet_facts.json 中补充引脚绝对最大额定
@@ -139,10 +163,17 @@
 - Q-011 · R-015 · project · `r-015.not_configured`：请提供 params.geometry.decap_max_mm + params.roles(decoupling)：声明去耦距离阈值并将去耦电容映射到目标引脚
 - Q-012 · R-016 · project · `r-016.not_configured`：请提供 params.roles(thermal_pad) + geometry：声明散热焊盘角色、最少过孔数并确保焊盘/过孔几何可解析
 - Q-013 · R-017 · project · `r-017.not_configured`：请提供 params.geometry.keepouts + geometry：声明禁布区区域/源器件与禁止对象类别
-- Q-014 · R-001 · R-001 · `r-001.unknown`：各供电轨的器件手册去耦容值/数量要求（当前仅核对跨接电容存在性）（获取方式：查阅器件手册推荐去耦网络与容值，核对对应 C 位号取值）
-- Q-015 · project · project · `project.unknown`：lceda-pro DRC/ERC 结果未提供，本报告不复核 DRC 状态（获取方式：在 lceda-pro 中运行 DRC/ERC，或用 review --drc 在临时副本上执行）
-- Q-016 · R-002 · U2 · `r-002.unknown`：U2（TPS3808G33DBVR）手册中 CT 引脚悬空时的行为定义（获取方式：器件手册引脚功能表与应用信息）
-- Q-017 · R-003 · R-003 · `r-003.unknown`：所列器件类型（是否 ESD/保护器件）、接口外露程度与引脚绝对最大额定值（获取方式：器件手册应用信息 + 接口规格说明）
+- Q-014 · R-019 · project · `r-019.not_configured`：请提供 params.routing.diff_pairs：声明差分对（p/n、max_skew_mm、max_vias、layers、线宽范围、coupled 等）
+- Q-015 · R-020 · project · `r-020.not_configured`：请提供 params.routing.high_speed.nets：声明高速网及其约束（max_length_mm / max_vias / layers / 线宽范围）
+- Q-016 · R-021 · project · `r-021.not_configured`：请提供 params.routing.reference_nets + max_plane_gap_mm：声明参考网络与允许缺口（可为每个网/差分对单独覆盖）
+- Q-017 · R-022 · project · `r-022.not_configured`：请提供 params.routing.high_speed.nets[].max_stub_mm / topology：声明桩线长度上限或 point_to_point 拓扑要求（也可写在 diff_pairs 条目上）
+- Q-018 · R-023 · project · `r-023.not_configured`：请提供 params.routing.length_groups：声明等长组（nets 至少 2 个）与其允许长度差 max_delta_mm
+- Q-019 · R-024 · project · `r-024.not_configured`：请提供 params.routing.*.meander：声明绕线质量要求 meander{min_self_gap_mm, coupling_range_mm+max_coupled_length_mm, min_other_gap_mm}
+- Q-020 · R-025 · project · `r-025.not_configured`：请提供 params.routing.*.corner / amplitude：声明拐角上限 corner.max_turn_deg 或绕线幅度范围 amplitude{min_mm,max_mm,max_delta_mm}
+- Q-021 · R-001 · R-001 · `r-001.unknown`：各供电轨的器件手册去耦容值/数量要求（当前仅核对跨接电容存在性）（获取方式：查阅器件手册推荐去耦网络与容值，核对对应 C 位号取值）
+- Q-022 · project · project · `project.unknown`：lceda-pro DRC/ERC 结果未提供，本报告不复核 DRC 状态（获取方式：在 lceda-pro 中运行 DRC/ERC，或用 review --drc 在临时副本上执行）
+- Q-023 · R-002 · U2 · `r-002.unknown`：U2（TPS3808G33DBVR）手册中 CT 引脚悬空时的行为定义（获取方式：器件手册引脚功能表与应用信息）
+- Q-024 · R-003 · R-003 · `r-003.unknown`：所列器件类型（是否 ESD/保护器件）、接口外露程度与引脚绝对最大额定值（获取方式：器件手册应用信息 + 接口规格说明）
 
 ## 验证清单
 

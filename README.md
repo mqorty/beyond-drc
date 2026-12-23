@@ -2,7 +2,7 @@
 
 面向原理图与 PCB 的通用 AI 设计复核（Agent Skill）。
 
-beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**读懂板子**再**查它会不会坏**：`describe` 从网表/属性推断这块板在做什么（电源树、接口与信号路径、控制网络、时钟），逐条带证据并区分直读事实与命名推断；`confirm` 让用户确认功能假设、记录答复并把 `no/corrected` 列为不一致项；`intent` 再从已确认的功能假设自动生成 `--params` 意图（拓扑声明直接派生，数值意图只问少量问题，可 skip）；最后 `review` 按失效类别运行 25 条确定性规则，输出带证据编号的 JSON / Markdown 报告与验证清单。默认只读。
+beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**读懂板子**再**查它会不会坏**：`describe` 从网表/属性推断这块板在做什么（电源树、接口与信号路径、控制网络、时钟），逐条带证据并区分直读事实与命名推断；`confirm` 让用户确认功能假设、记录答复并把 `no/corrected` 列为不一致项；`correct` 对已答复的不一致项应用结构化更正（保存原话/对象/来源/影响），必须重新 `confirm` 后才回到一致；`intent` 再从已确认的功能假设自动生成 `--params` 意图（拓扑声明直接派生，数值意图按可观测分组只问少量问题，支持组内例外/未知）；最后 `review` 按失效类别运行 25 条确定性规则，输出带证据编号（`BF-E-` 与 `E-` 分命名空间）与参数来源标注的 JSON / Markdown 报告与验证清单。默认只读。
 
 `#嘉立创EDA AI生态热身赛`
 
@@ -13,6 +13,18 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **事实与风险分离**：`P0/P1/P2` 为待处理项，`INFO` 为观察项，`inferred` 条目的 claim 以“待验证”开头，`unknown` 只进未知项表。
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
+
+## v0.21.0 评审修复：把「可信」落到坐标、更正、分组与来源（2026-12-23）
+
+针对专业评审提出的六个问题做定向修复（不扩规则数）：
+
+- **底面三脚非对称封装坐标标定**：用 lceda-pro 4.1.128 无头会话回读 Q1（SOT-23）顶/底面 × 0/90/180/270° 共 8 组焊盘坐标，确认底面变换为 `center + R(angle)·(local_x, −local_y)`（局部 Y 镜像后再旋转）。修正 `geometry.py` 后 D-001/D-002/N-002 上 `$1N12/$1N57` 两条 R-018 假开路消失（原走线端点恰好落在互换后的另一焊盘位置）。
+- **更正写进记录并改变下一步**：`confirm` 的 `revised` 记录标 `unresolved_blocks/unresolved_questions`，`intent` 与 `review --params` 直接拒绝；新增 `correct` 子命令（`corrections.json` 保存用户原话 `quote`、结构化字段 `target/value/kind`、`source`、`applicable block/question`、`impact`），当前支持 `interface_power_direction`。公开板上把 J2 的 DVDD 由输入改为输出后：`DVDD/AVDD` 变为来源未识别轨、外部轨只剩 `IOVDD`、滤波链移除、意图问题随之减少；原始工程不变；无法解析的更正 `ok:false` 并保持暂停。报告标题区分「已达成一致」与「已答复，尚未达成一致」。
+- **器件角色与接口口径**：`describe` 为每颗 IC 保存角色候选 `support/oppose/selected`（`mcu`、`voltage_supervisor`、`switching_regulator`、`power_switch_or_linear`）；`voltage_supervisor` 需监控专用脚（SENSE/CT/MR），`NRST+VDD` 不再足够；MCU 线索作为反对证据并能成为主器件（F103 不再读成监控器），主器件排序不排除功率器件；接口信号角色用经串阻追踪到的远端引脚名（含 `DIN/DOUT`）；接口语句改为“共 12 个焊盘，10 个有网络，未连焊盘 11、12 待查封装用途 / GND 接 J2.2（共 1 个接地焊盘）”，电源脚方向标待确认。
+- **意图按可观测拓扑分组**：信号高电平问题拆为连接器侧 / 串阻后器件侧 / 板内控制时钟 / 其他 组，每组列出全部网络；回答支持 `{"value":[lo,hi],"exceptions":{...},"unknown":[...]}`，非法越组/重叠拒绝。
+- **R-025 拆段不变性**：合并同层同宽无分叉共线连续段后再算拐角/幅度，保留原始图元 ID/段索引映射；同一 U 形 1/2/3/4/7 段结果一致；无可测支腿或仅 1 对支腿无法判极差时明确记未知项而不是静默通过；措辞明确为“U 形支腿中心距”。
+- **证据作用域与来源**：报告内嵌功能假设证据统一为 `BF-E-xxx`（顶层 `E-xxx` 不变）；`intent.json` 的 `_generated` 增加 `section_sources/section_hashes/generated_params_sha256`，报告输出「意图参数来源」逐段标注「工程观察/用户确认/外部补充」与手工改动摘要；`summary.triage` 与 finding `assessment` 分开呈现明确规格冲突/待验证风险/观察、证据强度与下一步动作。
+- **评测**：新增 `tests/test_v021_review.py` 24 项（8 组编辑器标定样本与底层 R-018、共线合并与拆段/旋转/重命名、角色候选与远端引脚、分组例外/未知、更正发布与拦截、报告命名空间/分栏/来源），全量 **470 测试通过**；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK。
 
 ## v0.20.0 拐角与绕线幅度几何质量（R-025，`scripts/bdrc/corner.py`）
 
@@ -65,7 +77,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **先读懂板子（`describe`）**：只读工程即可运行，不需要 `intent.json`。`scripts/bdrc/describe.py` 推断：核心器件与功率器件（引脚名 `RESET/MR/SENSE/CT` → 电压监控；`SW+FB` → 开关稳压；`VIN+VOUT` → 功率通路）；电源轨（来源=连接器引入/稳压输出/磁珠+电阻滤波链，内部与基准轨单列，去耦电容与负载清单，网名中的电压线索）；连接器接口与信号路径（经串行电阻 ≤2 跳追到 IC 引脚，按命名推断 SPI/I2C/UART/USB/SWD/GPIO/复位/电极）；时钟（晶振、振荡脚、负载电容、频率）；使能/复位控制网络；上拉/下拉/串阻；保护器件候选；差分对候选；未知项。
 - **断言分通道**：每块断言带 `B-xx` 编号、`E-xxx` 证据与通道——`deterministic`（直接读出：去耦清单、上拉/串阻、信号路径连接）或 `inferred`（功能推断：接口用途、电源树、控制关系）。**只有 `inferred` 块生成确认问题 `C-xx`**。
 - **用户确认（`confirm`）**：逐条答复 `yes / no / corrected`；`revised` 时输出 `M-xx` 不一致项（我读作什么、你的答复/更正、相关证据、建议核对与修改步骤）；`confirmation.digest` 覆盖 headline+blocks+questions+answers，确认后改动断言会被拒绝；`project.digest`（工程文件哈希摘要）变化则确认失效。
-- **门控（`review --board-function`）**：只接受已确认且与当前工程一致的文件，否则 `ok:false`（退出码 2）；报告 `schema_version` 仍为 `1.1`，新增 `board_function` 段与「## 功能假设（用户已确认）」章节（置于覆盖表之前）；`status=revised` 使 verdict 为 `review_required`。不带 `--board-function` 时与原行为完全一致。
+- **门控（`review --board-function`）**：只接受已确认且与当前工程一致的文件，否则 `ok:false`（退出码 2）；报告 `schema_version` 仍为 `1.1`，新增 `board_function` 段与「## 功能假设（已达成一致）」章节（置于覆盖表之前）；`status=revised` 使 verdict 为 `review_required`。不带 `--board-function` 时与原行为完全一致。
 - **评测**：新增 `tests/test_v015_describe.py` 21 个用例（公开 fixture 上的分类/轨道/接口路径/时钟/问题覆盖/确定性、确认与篡改/工程变化拒绝、合成事实边界、报告 verdict 翻转、CLI describe→confirm→review 全链路与只读守卫）；全量 321 测试通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13 未回归。
 
 ## v0.14.0 Soundness & Reproducibility（GPT-6.3-Astra 第三轮评审）
@@ -77,7 +89,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **Agent 闭环**：报告升级 `schema_version="1.1"`，新增 `next_questions[]`（未配置输入 + 未知项的结构化问题）、finding `target_key/reason_code`、unknown `target/field/reason_code`；`fingerprint` 只取规则与结构身份（位号/焊盘/网络/事实 ID/归一化参数定位，不含路径与数组下标）；规则状态：仅动态未知为 `abstained`，固定/残留未知为 `evaluated_with_unknowns`。
 - **评测**：新增公开 `benchmark/replay_manifest_v1.json` + `tools/benchmark_replay.py`（16 个公开最小事实重放，使用公开官方手册事实 JSON，16/16）；`benchmark_v2.py` 严格化（反例必须无动态未知、违规不得有额外同类 finding，30 个合成样本）；`benchmark_project.py` 修复本地工程缺失时 `Path("")` 被当存在的 bug，汇总 `registered/executed/passed/failed/skipped`，案例错误带 `kind/reasons`；`calibration.py` 用完整违规列表多重集差分并给 CAL-D 固定真值（GND 33 焊盘/1 连通组/0 未知/54 fill），28 项标定；真实手册基准 18 例按新语义修订（5 违规/5 反例/8 弃判），详见 `docs/real-datasheet-benchmark.md`。
 
-## 已实现规则（v0.20.0）
+## 已实现规则（v0.21.0）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -270,7 +282,7 @@ python examples/public-case/reproduce.py
 ## 发布包
 
 ```bash
-python tools/build_release.py   # 生成 dist/beyond-drc-0.14.0.zip（确定性压缩，输出 sha256）
+python tools/build_release.py   # 生成 dist/beyond-drc-<version>.zip（确定性压缩，输出 sha256）
 ```
 
 发布包采用白名单：只含 `SKILL.md`、`README.md`、`LICENSE`、`scripts/`、`references/`、`examples/`（其中 `examples/public-case/AD5941-EIS` 为随案例打包的公开 fixture，保证解压后可运行 `reproduce.py`）；`tools/`、`tests/`、`docs/`、`out/` 不入包。重复构建字节一致。
@@ -281,7 +293,7 @@ python tools/build_release.py   # 生成 dist/beyond-drc-0.14.0.zip（确定性�
 python -m unittest discover -s tests -v
 ```
 
-446 个测试，覆盖记录流解析、fixture 事实抽取、25 条规则的正负例/未知项、严格 schema（含嵌套字段/成对 timing）、事实强度分级（guaranteed/recommended/assumed/typical/unspecified）、R-014 最小/最大预算语义、R-013 PPTC 弃判、只读守卫、报告 schema 1.1/指纹/reason_code/next_questions、DRC Netlist 门控、几何/铜图完整性、公开重放清单、工程基准与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+470 个测试，覆盖记录流解析、fixture 事实抽取、25 条规则的正负例/未知项、严格 schema（含嵌套字段/成对 timing）、事实强度分级（guaranteed/recommended/assumed/typical/unspecified）、R-014 最小/最大预算语义、R-013 PPTC 弃判、只读守卫、报告 schema 1.1/指纹/reason_code/next_questions、DRC Netlist 门控、几何/铜图完整性、公开重放清单、工程基准与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -294,6 +306,7 @@ beyond-drc/
 ├── SKILL.md                       # Agent Skill 入口
 ├── README.md
 ├── references/
+│   ├── rules.md                   # 规则表、参数/手册/DRC 细节与 v0.21 边界（按需加载）
 │   ├── scope.md                   # 范围与只读约定
 │   ├── architecture.md            # 数据流与模块职责
 │   ├── failure-taxonomy.md        # 失效类目录（FC-xx）
@@ -306,12 +319,12 @@ beyond-drc/
 │   ├── agent-walkthrough.md       # Agent 交互实录示例
 │   └── public-case/               # 公开可复现案例（参数/预期/复现脚本/报告样例）
 ├── scripts/
-│   ├── beyond_drc.py              # CLI 入口：facts / describe / confirm / intent / review
+│   ├── beyond_drc.py              # CLI 入口：facts / describe / confirm / correct / intent / review
 │   ├── template_facts.py          # 生成未确认 params/datasheet 模板
 │   └── bdrc/
 │       ├── records.py             # .esch2/.epcb2 记录流读取
 │       ├── eprj3.py               # 工程索引与 PCB 事实抽取
-│       ├── describe.py            # 功能假设推断（describe）与用户确认/门控（confirm/verify）
+│       ├── describe.py            # 功能假设推断、确认、结构化更正与门控（describe/confirm/correct/verify）
 │       ├── intent.py              # 已确认功能假设 → --params 草案/问题/answers 合并（intent）
 │       ├── routing.py             # 高速/差分走线与参考平面检查（R-019 ~ R-021）
 │       ├── topology.py            # 桩线/分支拓扑与等长组匹配（R-022 ~ R-023）
@@ -344,7 +357,8 @@ beyond-drc/
 │   ├── test_v018_topology.py      # v0.18 桩线/分支拓扑（R-022）与等长组（R-023）测试
 │   ├── test_v019_meander.py       # v0.19 等长绕线自耦合/间距（R-024）与 schema 测试
 │   ├── test_v020_corner_amplitude.py # v0.20 拐角/绕线幅度质量（R-025）测试
-│   └── test_*.py                  # 其余 unittest 测试（共 446 个）
+│   ├── test_v021_review.py        # v0.21 底层坐标/更正/分组/来源/报告修复测试
+│   └── test_*.py                  # 其余 unittest 测试（共 470 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
 │   ├── build_release.py           # 白名单发布包（dist/beyond-drc-<version>.zip）
 │   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）

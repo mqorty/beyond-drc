@@ -242,6 +242,18 @@
 - 测试 421→446（`tests/test_v020_corner_amplitude.py` 25 项）；benchmark_v2 30/30、重放 16/16、工程基准 13/13、公开复现 OK；发布包 dist/beyond-drc-0.20.0.zip（42 文件，sha256 1613af71…）；版本 0.20.0。
 - 仍未做：圆弧半径/倒角尺寸、拐角等效电长度缩短、过孔/焊盘/覆铜邻近、蛇形周期/密度、相对目标长度容差；B 类其余（载流/爬电/ESD/晶振区）。
 
+## D-036 v0.21.0 评审修复：坐标标定、更正传播、角色/接口、分组、拆段不变性与来源（2026-12-23）
+- 依据 `beyond-drc_AI-Agent赛道专业评审_2026-12-23.md` 的六个优先问题（不扩规则数，规则仍 25 条）：
+  1. **§3.2 底面三脚非对称封装**：用 lceda-pro 4.1.128 无头会话在 D-001 临时副本回读 Q1（SOT-23：1:(39.37,-37.4)、2:(39.37,37.4)、3:(-39.37,0) mil，中心 (2250.7845,-3382.1415) mil）顶/底面 × 0/90/180/270° 共 8 组焊盘坐标；确认底面 `center + R(angle)·(local_x, −local_y)`（局部 Y 镜像后再旋转），修正 `geometry.py`。旧版把底面当顶面使 Q1.1/Q1.2 两焊盘互换，导致 `$1N12/$1N57` 走线端点看似连到“另一网络焊盘”而报两条 R-018 假开路；修正后 D-001/D-002/N-002 复跑不再报这两条。
+  2. **§3.1 纠正传播**：`confirm` 写 `status=revised`、`unresolved_blocks/questions`、mismatch `status=unresolved`；`intent` 拒绝 `revised`；`review --board-function <revised>` 只允许无 `--params` 工程级检查并标题「已答复，尚未达成一致」，带 `--params` 直接 `ok:false`。新增 `correct` 子命令与 `correct=corrections.json`（保留用户原话 `quote`、结构化 `target/value/kind`、`source`、适用问题/块与影响）；`interface_power_direction` 在公开 fixture 上把 J2.DVDD 改为输出后：DVDD/AVDD `class=unknown`、滤波链移除、外部轨仅 IOVDD、意图轨电压问题 3→1 且 U1/U3 参考域问题消失，原工程不变；未确认 corrected 文件仍被 `intent` 拒绝，重 `confirm` 后才恢复；无法解析/对象不符的更正 `ok:false` 且不写出 corrected 文件。
+  3. **§3.3 器件分类/接口**：`describe` 生成 `device_roles`（候选带 `support/oppose/selected`），`voltage_supervisor` 需 `SENSE/CT/MR` 等监控专用脚，`NRST+VDD` 只单列反对；MCU 线索作为纯电源角色的反对证据且能成为主器件（F103 `U1` 主控候选）；主器件排序不排除功率器件并把电源器件列入标题；接口信号角色结合串阻后远端引脚名（`DIN/DOUT`）；`interfaces` 增 `unconnected_pads`、电源脚 `direction=undetermined/direction_source=netlist_only`，语句改为焊盘数/已连数/未连焊盘待查、`GND 接 J2.2（共 1 个接地焊盘）`。
+  4. **§3.4 意图分组**：`intent` 信号高电平按可观测拓扑分组（connector_side / device_side_after_series / onboard_control_clock / other_signals），每组显式列网络；答案支持 `exceptions/unknown`，越组/重叠/非分组问题使用即拒绝。
+  5. **§3.5 R-025 拆段不变性**：`corner._merge_collinear` 合并同层同宽、顶点度=2、共线连续段并保留 `source_indexes/source_ids`；1/2/3/4/7 段 U 形结果一致；无可测支腿或仅 1 对支腿（无法判 max_delta）记动态未知项；文案明确“绕线幅度（U 形支腿中心距）”。
+  6. **§3.6 证据作用域/来源/分栏**：报告内嵌功能假设证据改为 `BF-E-xxx`（顶层 `E-xxx` 不变，引用同步改写）；`intent._generated` 增 `section_sources/section_hashes/generated_params_sha256`，`review` 输出 `meta.input.params.provenance` + 「意图参数来源」章节（手工新增/改动标外部补充并给变更摘要）；`summary.triage` 与 finding `assessment` 分开证据强度/后果/下一步。
+- 评审记录另建议 `docs/submission-2000.md`/`tests/README.md` 旧计数改为当前值、`SKILL.md` 精简并将规则表/字段细节下沉至 `references/rules.md`（用户指南与研发文档分离，附解压后跨目录调用示例）；同步文档。
+- 测试：新增 `tests/test_v021_review.py` 24 项；全量 446→470 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK；版本 0.21.0。
+- 仍未做：更正类型目前仅接口电源方向（其余仅保留暂停）；R-025 不识别圆弧半径/倒角；非矩形/多层/内电层/盲埋孔仍为原边界；评审中的 U2.CT 手册时间窗交互、盲测/对照实验未在本轮自动实现。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

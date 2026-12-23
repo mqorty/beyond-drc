@@ -8,7 +8,7 @@ python -m unittest discover -s tests -v
 
 仅使用标准库 `unittest`，离线、无 GUI、无网络。
 
-## 测试清单（300 个）
+## 测试清单（470 个）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
@@ -20,11 +20,20 @@ python -m unittest discover -s tests -v
 | `tests/test_engineering_rules.py` | 20 | R-005/006 耐压与相对供电偏移正负例/跨界/未知；R-009 时序违反/边界/缺数据；R-014 余量超额/降额/单位/不完整；R-015 几何距离/阈值/缺坐标；datasheet 加载冲突/非法；fixture 离线焊盘抽取 |
 | `tests/test_p1_rules.py` | 56 | R-007 钳位注入（P0 下限超限/P1 区间跨界/掉电耐受/缺模型/缺断电电压/无钳位）；R-008 有向反灌路径（二极管/NMOS/PMOS 体二极管/背靠背阻断/缺模型）；R-010 PG→EN 互锁（固定电平/上拉固定/直连/桥接电阻/断连/反相电平/未建模器件）；R-011 RC 释放估算（电容解析/过快/跨界/过慢/容差/缺阈值/额外负载/缺要求/接地错误）；R-012 TVS 匹配（Vc 超声明值 P0/超 abs max inferred/正常/VRWM 不足/峰值未覆盖/脉冲不匹配/未接网络/入口不一致）；R-016 散热过孔（不足/达标/全局阈值/缺几何/属性缺失/缺阈值） |
 | `tests/test_p2_rules.py` | 38 | R-013 保险丝（合规/额定电压 P0/分断能力 P0 与跨界 inferred/并联旁路/同网未串联/未跨接/缺电路电压与 rails 回退/缺短路电流/缺手册事实/时间-电流超限/曲线未覆盖/缺器件）；R-017 禁布区（走线/过孔/覆铜/器件冲突、豁免、层过滤、bbox_mm、穿越矩形、大覆铜包含区域、margin、缺源器件几何、缺区域定义、空铜几何、覆铜无法解析、非法 margin/forbid）；覆铜路径解析与 fixture 覆铜多边形 |
-| `tests/test_copper.py` | 41 | 铜连通图（走线/间隙/异网/过孔跨层/通孔焊盘/覆铜填充与孔洞/描边连接/缺几何与未知过孔类型/最短路）；POURED 路径与 ARC 采样/填充与描边解析/区域孔洞布尔；底面器件坐标变换（不镜像校准）；R-018 开路/连通/单焊盘/未知/无几何/fixture DVDD 开路；R-017 孔洞内不冲突/铜面冲突/描边冲突；R-012/R-013 铜层连通与入口顺序正反例 |
+| `tests/test_copper.py` | 41 | 铜连通图（走线/间隙/异网/过孔跨层/通孔焊盘/覆铜填充与孔洞/描边连接/缺几何与未知过孔类型/最短路）；POURED 路径与 ARC 采样/填充与描边解析/区域孔洞布尔；底面器件坐标变换（局部 Y 镜像后旋转；顶/底面 × 四角度 8 组编辑器读数）；R-018 开路/连通/单焊盘/未知/无几何/fixture DVDD 开路；R-017 孔洞内不冲突/铜面冲突/描边冲突；R-012/R-013 铜层连通与入口顺序正反例 |
 | `tests/test_release.py` | 3 | 发布包白名单（含运行时文件、排除 `tools/tests/docs/out` 与缓存）、ZIP 确定性与禁止条目、CLI 构建与 sha256 |
 | `tests/test_v011_trust.py` | 17 | 全量参数 schema（25 组畸形输入 + CLI 退出码 2 无 traceback）、区间逆序/跨界比较、R-006 多电源域绑定与跨界降级、R-007 网络绑定与对称限值、R-008 多断电轨、手册 v2（id 唯一/sha256/精确引脚/条件冲突/typical 降级）、报告 configured/status、missing_inputs 与未知项按 about 去重 |
 | `tests/test_v012_evidence.py` | 27 | v0.12 证据闭环：schema 角色/层/时序对象/null、R-005 显式事实、R-006 supply_by_pad 与声明轨连接、R-007 正向限值/空网络、R-008 虚构轨、R-009 别名冲突、R-011 vstep/2F、R-012 脉冲归一/保证缺口/回流端、R-013 旁路分类/CN、R-014 source_pin、NPTH/多层/圆角净空/重复焊盘、报告指纹/建议/DRC Netlist 门控/R-016 状态、模板与工程清单 |
 | `tests/test_v014_soundness.py` | 20 | v0.14：schema 3 显式 kind/区间与单位/1vs1.0、recommended/assumed/环境条件降级、R-007 模型假设、R-014 最小/最大与直流供电域、R-006 supply_by_pad、R-013 PPTC/区间交叉、DNP 电容/值冲突、重名引脚、R-017 SAT/包围盒降级、R-018 未解析图元阻断 exact_simple、timing 成对/嵌套字段/模板拒绝、只读守卫、报告 schema 1.1/reason_code/next_questions、Netlist 门控保留 R-009、公开重放清单 |
+| `tests/test_v015_describe.py` | 21 | v0.15 功能假设：shape/headline、电源器件/轨道/接口/时钟/控制/未知项、仅 inferred 生问、确认答复与篡改/摘要拒绝、报告 revised 翻转与全链路、out 只读守卫 |
+| `tests/test_v016_intent.py` | 21 | v0.16 意图：问题顺序（轨电压/信号分组/RC/参考域）、派生 pullups、候选不自动声明、模板/缺答/未知编号/双向摘要拒绝、非法区间与 RC 字段、参考域需已声明轨、全答/全 skip、review 交叉校验与只读守卫 |
+| `tests/test_v017_routing.py` | 37 | v0.17 R-019~R-021：差分对等长/层/过孔/线宽/耦合、高速网长度/过孔/层/线宽、参考平面缺口、几何不完整降级、schema 与 CLI 夹具实跑 |
+| `tests/test_v018_topology.py` | 23 | v0.18 R-022 桩线/分支树拓扑（点对点/悬空/环路/多连通/跨层过孔）与 R-023 等长组极差、schema 与 CLI |
+| `tests/test_v019_meander.py` | 19 | v0.19 R-024 同网自耦合间距/耦合长度与其它网络间距（差分伙伴排除）、采样与降级、schema 与 CLI |
+| `tests/test_v020_corner_amplitude.py` | 25 | v0.20 R-025 拐角转折角（T 节点/容差/折线弧）与绕线幅度范围/极差、schema 与 CLI |
+| `tests/test_v021_review.py` | 24 | v0.21 评审修复：底面 8 组编辑器读数与假开路消除、角色候选支持/反对（MCU 不误判监控器）、远端引脚接口角色与接口措辞、意图信号分组与 exceptions/unknown、更正传播与重新确认/非法更正拒绝、R-025 共线拆段不变性与无可测支腿未知、BF-E 命名空间/分栏/来源标注 |
+
+> 合计 470 个用例（`python -m unittest discover -s tests`）；v0.21 新增 24 项均已通过。
 
 > `--drc` 的真实无头会话依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器；DRC 的报告逻辑由注入用例覆盖。
 

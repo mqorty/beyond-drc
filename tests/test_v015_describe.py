@@ -136,7 +136,10 @@ class DescribeFixtureTests(unittest.TestCase):
         self.assertEqual(spi_path["to"], ["U1.CS#"])
         self.assertEqual(signals["RESET#"]["paths"][0]["to"], ["U1.RESET#"])
         self.assertEqual(signals["RESET#"]["paths"][0]["series"], [])
-        self.assertEqual(j2["power_pins"], [{"pad": "1", "net": "DVDD"}])
+        self.assertEqual(
+            j2["power_pins"],
+            [{"pad": "1", "net": "DVDD", "direction": "undetermined", "direction_source": "netlist_only"}],
+        )
         self.assertEqual(j2["unconnected_pins"], 2)
 
     def test_clock_and_control(self):
@@ -287,7 +290,7 @@ class SyntheticDescribeTests(unittest.TestCase):
         self.assertEqual(rails["VOUT1"]["source"][0]["kind"], "regulator_output")
         self.assertEqual(rails["N1"]["class"], "unknown")
         self.assertTrue(any(u["about"] == "rail:N1" for u in bf["unknowns"]))
-        self.assertTrue(any(u["about"] == "component:U2" for u in bf["unknowns"]))
+        self.assertTrue(any(u["about"] == "component:U1" for u in bf["unknowns"]))
         device = bf["power"]["devices"][0]
         self.assertEqual(device["kind"], "power_switch_or_linear")
         self.assertEqual(device["enable_net"], "EN1")
@@ -340,7 +343,7 @@ class ReportAndCliTests(unittest.TestCase):
             from bdrc.report import render_markdown
 
             md = render_markdown(report, self.facts)
-            self.assertIn("## 功能假设（用户已确认）", md)
+            self.assertIn("## 功能假设（已答复，尚未达成一致）", md)
             self.assertIn("M-01", md)
             self.assertIn("revised", md)
 
@@ -417,7 +420,7 @@ class ReportAndCliTests(unittest.TestCase):
             self.assertEqual(report["board_function"]["status"], "confirmed")
             self.assertEqual(report["meta"]["input"]["board_function"]["status"], "confirmed")
             md = (tmp_path / "r1" / "report.md").read_text(encoding="utf-8")
-            self.assertIn("## 功能假设（用户已确认）", md)
+            self.assertIn("## 功能假设（已达成一致）", md)
             self.assertLess(md.index("## 功能假设"), md.index("## 覆盖与未知项"))
 
     def test_cli_describe_rejects_out_inside_project(self):

@@ -51,7 +51,7 @@ _POWER_LABELS = {
     "power_switch_or_linear": "VIN→VOUT 功率通路器件（负载开关或线性稳压）",
 }
 
-_SPI_TOKENS = {"CS", "SCLK", "SCK", "MOSI", "MISO", "SDI", "SDO", "SS", "NSS"}
+_SPI_TOKENS = {"CS", "SCLK", "SCK", "MOSI", "MISO", "SDI", "SDO", "SS", "NSS", "DIN", "DOUT"}
 _PROTO_TOKENS = {
     "spi": {"CS", "SCLK", "SCK", "MOSI", "MISO", "SDI", "SDO"},
     "i2c": {"SDA", "SCL"},
@@ -62,7 +62,7 @@ _PROTO_TOKENS = {
 _PROTO_LABELS = {
     "spi": "SPI", "i2c": "I2C", "uart": "UART", "usb": "USB",
     "swd": "SWD/JTAG", "electrode": "电极/模拟", "gpio": "GPIO",
-    "reset": "复位", "power": "电源输入",
+    "reset": "复位", "power": "电源（方向待确认）",
 }
 _PROTECTION_HINTS = (
     "TVS", "SMAJ", "SMBJ", "SMCJ", "SMF", "PESD", "ESD", "TPD", "USBLC",
@@ -136,15 +136,135 @@ def _net_tokens(net):
     return {token for token in re.split(r"[^A-Z0-9]+", str(net or "").upper()) if token}
 
 
+_RESET_PINS = {"RESET", "NRST", "RST"}
+_SUPERVISOR_ONLY_PINS = {"SENSE", "CT", "MR", "MRST", "WDI"}
+_POWER_IN_PINS = {"VIN", "VI", "IN"}
+_POWER_OUT_PINS = {"VOUT", "VO", "OUT"}
+_GPIO_PIN_RE = re.compile(r"^(?:P[A-K]\d+|GPIO\d+|IO\d+)$")
+
+
+def _role_candidates_from_pins(names, pin_count):
+    """Candidate roles for one IC with supporting and opposing evidence.
+
+    A device may hold several candidate roles (selected or rejected); every
+    candidate stores both support and oppose evidence.  Naming alone never
+    proves a function: weak signatures such as NRST + VDD are rejected with
+    an explicit reason, and MCU-like clues (many Px/PAx pins, debug, boot,
+    clock) are stored as support for ``mcu`` and as opposing evidence against
+    power-only roles.
+    """
+    names = set(names)
+    gpio_like = sorted(n for n in names if _GPIO_PIN_RE.match(n))
+    debug = sorted(n for n in names if n in {"SWDIO", "SWCLK", "TCK", "TMS", "TDI", "TDO", "JTAG"})
+    boot = sorted(n for n in names if n.startswith("BOOT"))
+    clock = sorted(n for n in names if n in {"XTALI", "XTALO", "OSCIN", "OSCOUT", "XI", "XO"})
+    reset = sorted(n for n in names if n in _RESET_PINS or n == "MR")
+    mcu_like = len(gpio_like) >= 8 or (bool(debug) and bool(clock)) or (
+        len(gpio_like) >= 4 and bool(clock) and bool(boot)
+    )
+    mcu_clues = []
+    if gpio_like:
+        mcu_clues.append(f"{len(gpio_like)} 个 GPIO/端口引脚")
+    if debug:
+        mcu_clues.append(f"调试引脚 {', '.join(debug)}")
+    if boot:
+        mcu_clues.append(f"启动配置引脚 {', '.join(boot)}")
+    if clock:
+        mcu_clues.append(f"时钟引脚 {', '.join(clock)}")
+    if reset:
+        mcu_clues.append(f"复位引脚 {', '.join(reset)}")
+    candidates = []
+
+    def add(kind, label, support, oppose, selected):
+        candidates.append(
+            {
+                "kind": kind,
+                "label": label,
+                "support": sorted(dict.fromkeys(support)),
+                "oppose": sorted(dict.fromkeys(oppose)),
+                "supported": bool(support),
+                "selected": bool(selected),
+            }
+        )
+
+    if mcu_like:
+        oppose = []
+        if pin_count < 16:
+            oppose.append(f"引脚数较少（{pin_count}）")
+        add("mcu", "主控/MCU 候选", mcu_clues, oppose, True)
+
+    power_oppose = []
+    if mcu_like:
+        power_oppose.append(
+            "存在 MCU 类线索（" + "、".join(mcu_clues[:3]) + "），单一电源引脚特征不足以判定为纯电源器件"
+        )
+
+    # ---- voltage supervisor ------------------------------------------------
+    has_reset = bool(names & (_RESET_PINS | {"MR"}))
+    sup_markers = sorted(names & _SUPERVISOR_ONLY_PINS)
+    power_pins_named = sorted(names & {"VDD", "VCC", "VIN"})
+    if has_reset:
+        support = [f"复位类引脚 {', '.join(reset)}"]
+        oppose = list(power_oppose)
+        if sup_markers:
+            support.append(f"监控专用引脚 {', '.join(sup_markers)}")
+        else:
+            oppose.append("缺少监控专用引脚（SENSE/CT/MR），仅有复位+电源引脚不足以证明复位输出/电压监控功能")
+        if power_pins_named:
+            support.append(f"电源引脚 {', '.join(power_pins_named)}")
+        if pin_count <= 12 and sup_markers:
+            support.append(f"引脚数 {pin_count}（小型监控/复位器件常见）")
+        elif pin_count > 12:
+            oppose.append(f"引脚数较多（{pin_count}）")
+        selected = bool(sup_markers) and not mcu_like and pin_count <= 12
+        add("voltage_supervisor", _POWER_LABELS["voltage_supervisor"], support, oppose, selected)
+
+    # ---- switching regulator ----------------------------------------------
+    sw_support, sw_oppose = [], list(power_oppose)
+    sw_nodes = sorted(names & {"SW", "LX"})
+    fb_pins = sorted(names & {"FB", "ADJ", "VFB", "BST", "BS"})
+    if sw_nodes and fb_pins:
+        sw_support.append(f"开关节点 {', '.join(sw_nodes)}")
+        sw_support.append(f"反馈/自举引脚 {', '.join(fb_pins)}")
+        if names & _POWER_IN_PINS or names & _POWER_OUT_PINS:
+            sw_support.append(
+                f"功率脚 {', '.join(sorted(names & (_POWER_IN_PINS | _POWER_OUT_PINS)))}"
+            )
+        add(
+            "switching_regulator",
+            _POWER_LABELS["switching_regulator"],
+            sw_support,
+            sw_oppose,
+            not mcu_like,
+        )
+
+    # ---- power switch / linear regulator -----------------------------------
+    ps_support, ps_oppose = [], list(power_oppose)
+    in_pins = sorted(names & _POWER_IN_PINS)
+    out_pins = sorted(names & _POWER_OUT_PINS)
+    if in_pins and out_pins:
+        ps_support.append(f"输入引脚 {', '.join(in_pins)} 与输出引脚 {', '.join(out_pins)}")
+        extra = sorted(names & {"ON", "EN", "ENABLE", "SHDN", "CT", "QOD"})
+        if extra:
+            ps_support.append(f"控制/辅助引脚 {', '.join(extra)}")
+        if pin_count > 12:
+            ps_oppose.append(f"引脚数较多（{pin_count}），不像单路负载开关/线性稳压器")
+        add(
+            "power_switch_or_linear",
+            _POWER_LABELS["power_switch_or_linear"],
+            ps_support,
+            ps_oppose,
+            not mcu_like and pin_count <= 12,
+        )
+
+    return candidates
+
+
 def _classify_power(names):
-    if ("RESET" in names or "NRST" in names or "RST" in names) and (
-        names & {"SENSE", "CT", "MR", "MRST", "VDD", "VCC"}
-    ):
-        return "voltage_supervisor"
-    if ("SW" in names or "LX" in names) and (names & {"FB", "ADJ", "VFB", "BST", "BS"}):
-        return "switching_regulator"
-    if "VIN" in names and "VOUT" in names:
-        return "power_switch_or_linear"
+    """Backward-compatible strongest power kind from the strict candidates."""
+    for cand in _role_candidates_from_pins(names, len(names)):
+        if cand["kind"] in _POWER_LABELS:
+            return cand["kind"]
     return None
 
 
@@ -267,8 +387,22 @@ def describe_facts(facts, input_display="") -> dict:
         if role[designator] != "ic":
             continue
         pins = [p for p in comps[designator].get("pins") or [] if p.get("net")]
+        all_pin_names = {
+            _norm_pin(p.get("pin")) for p in comps[designator].get("pins") or [] if p.get("pin")
+        }
         names = {_norm_pin(p.get("pin")) for p in pins if p.get("pin")}
-        kind = _classify_power(names)
+        role_candidates = _role_candidates_from_pins(
+            all_pin_names, len(comps[designator].get("pins") or [])
+        )
+        power_kinds = [
+            c["kind"] for c in role_candidates
+            if c["kind"] in _POWER_LABELS and c.get("selected")
+        ]
+        kind = None
+        for preferred in ("voltage_supervisor", "switching_regulator", "power_switch_or_linear"):
+            if preferred in power_kinds:
+                kind = preferred
+                break
         if not kind:
             continue
 
@@ -289,6 +423,7 @@ def describe_facts(facts, input_display="") -> dict:
             "reset_net": net_of("RESET", "NRST", "RST") if kind == "voltage_supervisor" else None,
             "sense_net": net_of("SENSE") if kind == "voltage_supervisor" else None,
             "delay_net": net_of("CT") if kind == "voltage_supervisor" else None,
+            "role_candidates": role_candidates,
         }
         evidence = [comp_ev(designator)]
         for key in ("vin_net", "vout_net", "enable_net", "reset_net", "sense_net", "delay_net"):
@@ -297,6 +432,19 @@ def describe_facts(facts, input_display="") -> dict:
         device["evidence"] = list(dict.fromkeys(evidence))
         power_devices.append(device)
         power_designators.add(designator)
+
+    all_role_candidates = {}
+    for designator in sorted(comps, key=natural_key):
+        if role[designator] != "ic":
+            continue
+        all_role_candidates[designator] = _role_candidates_from_pins(
+            {
+                _norm_pin(p.get("pin"))
+                for p in comps[designator].get("pins") or []
+                if p.get("pin")
+            },
+            len(comps[designator].get("pins") or []),
+        )
 
     # --- passive bookkeeping ----------------------------------------------
     pullups, pulldowns, series, series_adj, two_net_passives = [], [], [], {}, []
@@ -583,7 +731,14 @@ def describe_facts(facts, input_display="") -> dict:
             if _is_ground(net):
                 ground_pins.append(pad)
             elif net in rail_nets:
-                power_pins.append({"pad": pad, "net": net})
+                power_pins.append(
+                    {
+                        "pad": pad,
+                        "net": net,
+                        "direction": "undetermined",
+                        "direction_source": "netlist_only",
+                    }
+                )
             else:
                 pins_here = [n["pin"] for n in net_nodes.get(net) or [] if role[n["designator"]] == "ic"]
                 paths = []
@@ -614,11 +769,17 @@ def describe_facts(facts, input_display="") -> dict:
                                 paths.append({"series": next_chain, "to": hits})
                             elif depth + 1 < 2:
                                 queue.append((other, next_chain, depth + 1))
+                far_pins = [
+                    target.split(".", 1)[1]
+                    for path in paths
+                    for target in (path.get("to") or [])
+                    if isinstance(target, str) and "." in target
+                ]
                 signals.append(
                     {
                         "net": net,
                         "pad": pad,
-                        "role": net_role(net, pins_here),
+                        "role": net_role(net, list(pins_here) + far_pins),
                         "paths": paths,
                     }
                 )
@@ -648,12 +809,16 @@ def describe_facts(facts, input_display="") -> dict:
         if power_pins:
             kinds.append("power")
         labels = [_PROTO_LABELS.get(k, k) for k in kinds]
+        unconnected_pads = [
+            str(p.get("pad")) for p in pins if not p.get("net")
+        ]
         interface = {
             "designator": designator,
             "mpn": comps[designator].get("manufacturer_part"),
             "pin_count": len(pins),
             "connected_pins": len(connected),
             "unconnected_pins": len(pins) - len(connected),
+            "unconnected_pads": unconnected_pads,
             "kinds": kinds,
             "label": (" + ".join(labels) + "接口") if labels else "连接器（用途未识别）",
             "signals": signals,
@@ -714,10 +879,19 @@ def describe_facts(facts, input_display="") -> dict:
                 f"电源轨 {rail['net']} 未识别到供电来源（无连接器引脚、稳压/开关器件输出或滤波链来源）",
                 "在工程中核对该轨连接或网络命名；若由未建模器件提供，请在 params/datasheet 中补充",
             )
-    core_ics = [
-        d for d in sorted(comps, key=natural_key) if role[d] == "ic" and d not in power_designators
-    ]
-    core_ics.sort(key=lambda d: (-len(comps[d].get("pins") or []), natural_key(d)))
+    def main_rank(designator):
+        candidates = all_role_candidates.get(designator) or []
+        has_mcu = any(c["kind"] == "mcu" and c.get("selected") for c in candidates)
+        has_power = any(c["kind"] in _POWER_LABELS and c.get("selected") for c in candidates)
+        pins = len(comps[designator].get("pins") or [])
+        score = pins + (4 if has_power else 0)
+        return (
+            0 if has_mcu else 1,
+            -score,
+            natural_key(designator),
+        )
+
+    core_ics = [d for d in sorted(comps, key=main_rank) if role[d] == "ic"]
     if core_ics:
         main = core_ics[0]
         if not comps[main].get("manufacturer_part") and not comps[main].get("value"):
@@ -789,8 +963,15 @@ def describe_facts(facts, input_display="") -> dict:
     main_label = "（未识别核心器件）"
     if core_ics:
         main = core_ics[0]
+        main_candidates = all_role_candidates.get(main) or []
+        main_role = next(
+            (c["label"] for c in main_candidates if c.get("selected")),
+            None,
+        )
+        role_suffix = f"，{main_role}" if main_role else ""
         main_label = (
-            f"{comps[main].get('manufacturer_part') or comps[main].get('value') or '器件'}（{main}）"
+            f"{comps[main].get('manufacturer_part') or comps[main].get('value') or '器件'}"
+            f"（{main}{role_suffix}）"
         )
     external_rails = [r["net"] for r in rails if r["class"] == "external"]
     internal_rails = [r["net"] for r in rails if r["class"] == "internal"]
@@ -801,11 +982,15 @@ def describe_facts(facts, input_display="") -> dict:
     clock_short = "、".join(
         f"{c['frequency_hint'] or '频率未知'}" for c in clocks
     )
+    power_short = [
+        f"{d['designator']}（{d['label']}）" for d in power_devices
+    ]
     headline = (
         f"{main_label}核心板：接口 {len(interfaces)} 个"
         + (f"（{'；'.join(iface_short)}）" if iface_short else "")
         + f"，供电轨 {'/'.join(external_rails) or '未识别'}"
         + (f"（另 {len(internal_rails)} 个内部/基准轨）" if internal_rails else "")
+        + (f"，电源器件 {'、'.join(power_short)}" if power_short else "")
         + (f"，时钟 {len(clocks)} 个（{clock_short}）" if clocks else "，未识别到独立时钟器件")
     )
     headline_evidence = []
@@ -834,11 +1019,26 @@ def describe_facts(facts, input_display="") -> dict:
             else:
                 path_text = f"{signal['net']}（未在工程中连到 IC 引脚）"
             parts.append(path_text)
+        pad_desc = f"共 {interface['pin_count']} 个焊盘，{interface['connected_pins']} 个有网络"
+        if interface.get("unconnected_pads"):
+            pad_desc += f"，未连焊盘 {', '.join(interface['unconnected_pads'])} 待查封装用途"
+        ground_text = ""
+        if interface["ground_pins"]:
+            ground_text = (
+                f"；GND 接 {interface['designator']}.{', '.join(interface['ground_pins'])}"
+                f"（共 {len(interface['ground_pins'])} 个接地焊盘）"
+            )
+        power_text = ""
+        if interface["power_pins"]:
+            power_text = "；电源引脚 " + "、".join(
+                f"{p['net']} 接 {interface['designator']}.{p['pad']}（方向待确认）"
+                for p in interface["power_pins"]
+            )
         statement = (
-            f"{interface['designator']}（{interface['pin_count']} 脚，{interface['mpn'] or '型号未知'}）："
+            f"{interface['designator']}（{pad_desc}；{interface['mpn'] or '型号未知'}）："
             + ("；".join(parts) if parts else "无信号引脚")
-            + (f"；电源 {', '.join(p['net'] for p in interface['power_pins'])}" if interface["power_pins"] else "")
-            + (f"；地 {len(interface['ground_pins'])} 脚" if interface["ground_pins"] else "")
+            + power_text
+            + ground_text
             + f"。按网络/引脚命名读作：{interface['label']}"
         )
         add_block(
@@ -1020,6 +1220,16 @@ def describe_facts(facts, input_display="") -> dict:
                 "mpn": comps[d].get("manufacturer_part"),
                 "value": comps[d].get("value"),
                 "pins": len(comps[d].get("pins") or []),
+                "role_candidates": [
+                    {
+                        "kind": c["kind"],
+                        "label": c["label"],
+                        "support": c["support"],
+                        "oppose": c["oppose"],
+                        "selected": c.get("selected"),
+                    }
+                    for c in (all_role_candidates.get(d) or [])
+                ],
             }
             for d in core_ics[:5]
         ],
@@ -1046,6 +1256,16 @@ def describe_facts(facts, input_display="") -> dict:
         "clocks": clocks,
         "control_nets": control_nets,
         "passives": {"pullups": pullups, "pulldowns": pulldowns, "series": series},
+        "device_roles": [
+            {
+                "designator": d,
+                "mpn": comps[d].get("manufacturer_part"),
+                "pins": len(comps[d].get("pins") or []),
+                "candidates": all_role_candidates.get(d) or [],
+            }
+            for d in sorted(all_role_candidates, key=natural_key)
+            if all_role_candidates.get(d)
+        ],
         "protection": {"candidates": protection_candidates},
         "differential_pairs": differential_pairs,
         "unknowns": unknowns,
@@ -1064,6 +1284,19 @@ def _confirmation_digest(bf, answers=None) -> str:
     payload = {
         "project": (bf.get("project") or {}).get("digest"),
         "headline": (bf.get("summary") or {}).get("headline"),
+        "corrections_applied": [
+            {
+                "id": c.get("id"),
+                "question": c.get("question"),
+                "block": c.get("block"),
+                "kind": c.get("kind"),
+                "target": c.get("target"),
+                "value": c.get("value"),
+                "quote": c.get("quote"),
+                "source": c.get("source"),
+            }
+            for c in (bf.get("corrections_applied") or [])
+        ],
         "blocks": [
             {
                 "id": b.get("id"),
@@ -1236,6 +1469,7 @@ def apply_answers(bf, answers) -> dict:
                     "claimed": question.get("claim"),
                     "answer": answer["answer"],
                     "correction": answer["correction"],
+                    "status": "unresolved",
                     "evidence": question.get("evidence") or [],
                     "suggested_checks": checks,
                 }
@@ -1247,6 +1481,11 @@ def apply_answers(bf, answers) -> dict:
         "answered": len(confirmation_answers),
         "answers": confirmation_answers,
         "mismatches": mismatches,
+        "unresolved_blocks": sorted(
+            {m["block"] for m in mismatches if m.get("block")}
+        ),
+        "unresolved_questions": sorted(m["question"] for m in mismatches),
+        "after_corrections": bool(bf.get("corrections_applied")),
     }
     confirmed["confirmation"]["digest"] = _confirmation_digest(confirmed)
     return confirmed
@@ -1264,6 +1503,521 @@ def verify_confirmed(bf, facts) -> None:
         raise ValueError(
             "功能假设基于的工程内容已变化（工程文件哈希不一致）：请重新运行 describe → 向用户确认 → confirm"
         )
+
+
+
+# ---------------------------------------------------------------------------
+# structured corrections (v0.21)
+
+
+_CORRECTION_TOP_KEYS = {"schema_version", "project", "board_function", "corrections", "_note"}
+_CORRECTION_ENTRY_KEYS = {"question", "block", "kind", "target", "value", "quote", "source"}
+_CORRECTION_DIRECTIONS = {
+    "input": "输入",
+    "output": "输出",
+    "bidirectional": "双向",
+    "unknown": "未定",
+}
+_CORRECTION_SOURCES = {"user", "datasheet", "measured", "other"}
+_DIRECTION_TOKEN = "电源（方向待确认）"
+
+
+def _validate_correction_doc(bf, doc):
+    if not isinstance(doc, dict):
+        raise ValueError("corrections 顶层必须是 JSON 对象")
+    extra = set(doc) - _CORRECTION_TOP_KEYS
+    if extra:
+        raise ValueError(f"corrections 文件含未知字段：{sorted(extra)}")
+    if doc.get("schema_version") != "1.0":
+        raise ValueError("corrections 的 schema_version 必须为 \"1.0\"")
+    project = doc.get("project")
+    if not isinstance(project, dict) or project.get("digest") != (bf.get("project") or {}).get("digest"):
+        raise ValueError("corrections.project.digest 与当前功能假设的工程摘要不一致")
+    link = doc.get("board_function")
+    if not isinstance(link, dict) or link.get("confirmation_digest") != (bf.get("confirmation") or {}).get("digest"):
+        raise ValueError(
+            "corrections.board_function.confirmation_digest 与当前已答复确认记录不一致："
+            "请针对这次 revised 记录提交更正"
+        )
+    entries = doc.get("corrections")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("corrections 必须是非空数组")
+    mismatches = {
+        m.get("question"): m for m in (bf.get("confirmation") or {}).get("mismatches") or []
+    }
+    interfaces = {i.get("designator"): i for i in bf.get("interfaces") or []}
+    interface_block = {}
+    for block in bf.get("blocks") or []:
+        if block.get("area") == "interface" and str(block.get("title") or "").startswith("接口 "):
+            interface_block[str(block["title"])[3:]] = block.get("id")
+    questions = {q.get("id"): q for q in bf.get("questions") or []}
+    normalized = []
+    for index, entry in enumerate(entries):
+        where = f"corrections[{index}]"
+        if not isinstance(entry, dict):
+            raise ValueError(f"{where} 必须是对象")
+        extra = set(entry) - _CORRECTION_ENTRY_KEYS
+        if extra:
+            raise ValueError(f"{where} 含未知字段：{sorted(extra)}")
+        qid = entry.get("question")
+        if not isinstance(qid, str) or not qid:
+            raise ValueError(f"{where}.question 缺失或不是字符串")
+        if qid not in mismatches:
+            raise ValueError(f"{where}.question={qid!r} 不是这次确认答复中的不一致项，无法关联更正对象")
+        question = questions.get(qid) or {}
+        if entry.get("block") is not None and entry.get("block") != question.get("block"):
+            raise ValueError(
+                f"{where}.block={entry.get('block')!r} 与该问题所属块 {question.get('block')!r} 不一致"
+            )
+        kind = entry.get("kind")
+        if kind not in ("interface_power_direction",):
+            raise ValueError(
+                f"{where}.kind={kind!r} 无法解析：当前仅支持 interface_power_direction；"
+                "相关结论保持暂停，不能把原假设继续当成已同意的输入"
+            )
+        quote = entry.get("quote")
+        if not isinstance(quote, str) or not quote.strip():
+            raise ValueError(f"{where}.quote 必须保留用户原话（非空字符串）")
+        source = entry.get("source", "user")
+        if source not in _CORRECTION_SOURCES:
+            raise ValueError(f"{where}.source 必须是 {sorted(_CORRECTION_SOURCES)} 之一")
+        target = entry.get("target")
+        if not isinstance(target, dict):
+            raise ValueError(f"{where}.target 必须是对象")
+        if set(target) - {"interface", "net"}:
+            raise ValueError(f"{where}.target 含未知字段：{sorted(set(target) - {'interface', 'net'})}")
+        interface_name = target.get("interface")
+        net = target.get("net")
+        if not isinstance(interface_name, str) or not isinstance(net, str) or not interface_name or not net:
+            raise ValueError(f"{where}.target 必须含 interface 与 net")
+        interface = interfaces.get(interface_name)
+        if interface is None:
+            raise ValueError(f"{where}.target.interface={interface_name!r} 不在功能假设的接口清单中")
+        power_nets = [p.get("net") for p in interface.get("power_pins") or []]
+        if net not in power_nets:
+            raise ValueError(
+                f"{where}.target.net={net!r} 不是接口 {interface_name} 的电源/地引脚网络（{power_nets}）"
+            )
+        block_id = interface_block.get(interface_name)
+        if not block_id or question.get("block") != block_id:
+            raise ValueError(
+                f"{where}.question={qid!r} 所属块 {question.get('block')!r} 不是接口 {interface_name} 的确认块 {block_id!r}"
+            )
+        value = entry.get("value")
+        if value not in _CORRECTION_DIRECTIONS:
+            raise ValueError(
+                f"{where}.value={value!r} 必须是 {sorted(_CORRECTION_DIRECTIONS)} 之一"
+            )
+        normalized.append(
+            {
+                "question": qid,
+                "block": block_id,
+                "kind": kind,
+                "target": {"interface": interface_name, "net": net},
+                "value": value,
+                "quote": quote.strip(),
+                "source": source,
+            }
+        )
+    return normalized
+
+
+def _power_via_label(comps, chain_via):
+    parts = []
+    for designator in chain_via:
+        comp = comps.get(designator) or {}
+        kind = _role(designator)
+        if kind == "ferrite_bead":
+            parts.append(f"{designator}(磁珠)")
+        elif kind == "resistor":
+            parts.append(f"{designator}({comp.get('value') or '阻值未知'})")
+        else:
+            parts.append(f"{designator}({comp.get('value') or kind})")
+    return " → ".join(parts)
+
+
+def _render_power_statement(bf, comps):
+    parts = []
+    rail_by_net = {r.get("net"): r for r in (bf.get("power") or {}).get("rails") or []}
+    for device in (bf.get("power") or {}).get("devices") or []:
+        if device.get("kind") == "voltage_supervisor":
+            extra = []
+            if device.get("reset_net"):
+                extra.append(f"RESET 输出接 {device['reset_net']}")
+            if device.get("sense_net"):
+                extra.append(f"检测 {device['sense_net']}")
+            caps = (rail_by_net.get(device.get("delay_net")) or {}).get("decoupling") or []
+            if caps:
+                extra.append(
+                    "延时脚 CT 经 "
+                    + "、".join(f"{c['designator']}({c.get('value') or '值未知'})" for c in caps)
+                    + " 到 GND"
+                )
+            parts.append(
+                f"{device['designator']}（{device.get('mpn') or '型号未知'}，{device.get('label')}）"
+                f"监控 {device.get('vin_net') or '?'}"
+                + ("，" + "，".join(extra) if extra else "")
+            )
+        else:
+            enable = f"，使能端接 {device['enable_net']}" if device.get("enable_net") else ""
+            parts.append(
+                f"{device['designator']}（{device.get('mpn') or '型号未知'}，{device.get('label')}）"
+                f"由 {device.get('vin_net') or '?'} 输出 {device.get('vout_net') or '?'}{enable}"
+            )
+    for chain in (bf.get("power") or {}).get("filter_chains") or []:
+        parts.append(
+            f"{chain['to']} 由 {chain['from']} 经 {_power_via_label(comps, chain.get('via') or [])} 得到"
+        )
+    for rail in (bf.get("power") or {}).get("rails") or []:
+        if rail.get("class") == "internal":
+            caps = rail.get("decoupling") or []
+            suffix = (
+                "，外接 "
+                + "、".join(f"{c['designator']}({c.get('value') or '值未知'})" for c in caps)
+                if caps
+                else ""
+            )
+            parts.append(f"{rail['net']} 为内部生成/基准轨{suffix}")
+    return ("；".join(parts) + "。") if parts else "未识别到电源器件。"
+
+
+def apply_corrections(bf, corrections_doc, facts) -> dict:
+    """Apply structured corrections to a revised confirmation.
+
+    Returns a new *unconfirmed* board_function (``confirmed=false``) whose
+    modified blocks/questions must be shown to and confirmed by the user
+    again.  The original project is never touched.  Invalid or unparseable
+    corrections raise ValueError so the revised record stays unresolved.
+    """
+    validate_hypothesis(bf)
+    if not bf.get("confirmed") or not isinstance(bf.get("confirmation"), dict):
+        raise ValueError("需要已答复的 board_function.confirmed.json（confirmed=true）")
+    old_conf = bf["confirmation"]
+    if old_conf.get("status") != "revised":
+        raise ValueError(
+            "只有仍有未解决不一致项（status=revised）的确认记录才需要提交结构化更正"
+        )
+    entries = _validate_correction_doc(bf, corrections_doc)
+    comps = {c["designator"]: c for c in (facts.get("components") or [])}
+    out = copy.deepcopy(bf)
+    old_digest = old_conf.get("digest")
+    if out.get("prior_confirmation") is None:
+        out["prior_confirmation"] = {
+            "digest": old_digest,
+            "status": old_conf.get("status"),
+            "mismatches": copy.deepcopy(old_conf.get("mismatches") or []),
+        }
+    applied = list(out.get("corrections_applied") or [])
+    impacts = {
+        "blocks": [],
+        "rails": [],
+        "questions": [],
+        "removed_chains": [],
+        "unknowns_added": [],
+        "external_rails": {
+            "before": list((out.get("summary") or {}).get("external_rails") or []),
+            "after": [],
+        },
+    }
+    changed_blocks = set()
+    added_unknown_keys = set()
+
+    def add_unknown(about, missing, how_to_get):
+        if about in added_unknown_keys:
+            return
+        added_unknown_keys.add(about)
+        out.setdefault("unknowns", []).append(
+            {"about": about, "missing": missing, "how_to_get": how_to_get}
+        )
+        impacts["unknowns_added"].append(about)
+
+    for entry in entries:
+        kid = f"K-{len(applied) + 1:02d}"
+        target = entry["target"]
+        interface_name, net = target["interface"], target["net"]
+        value = entry["value"]
+        direction_label = _CORRECTION_DIRECTIONS[value]
+        interface = next(
+            i for i in out["interfaces"] if i.get("designator") == interface_name
+        )
+        old_interface_label = interface.get("label")
+        new_token = f"电源{direction_label}（用户更正）"
+        if _DIRECTION_TOKEN in (old_interface_label or ""):
+            interface["label"] = (old_interface_label or "").replace(_DIRECTION_TOKEN, new_token)
+        else:
+            interface["label"] = f"{old_interface_label or interface_name}+{new_token}"
+        interface.setdefault("power_directions", [])
+        pin_records = []
+        for pin in interface.get("power_pins") or []:
+            if pin.get("net") == net:
+                pin["direction"] = value
+                pin["direction_source"] = f"user_correction:{kid}"
+                pin_records.append({"pad": pin.get("pad"), "net": net, "direction": value})
+        interface.setdefault("corrections", []).append(
+            {
+                "id": kid,
+                "question": entry["question"],
+                "kind": entry["kind"],
+                "target": target,
+                "value": value,
+                "quote": entry["quote"],
+                "source": entry["source"],
+            }
+        )
+        for record in pin_records:
+            if record not in interface["power_directions"]:
+                interface["power_directions"].append(record)
+
+        # find and update interface block statement
+        block_id = entry["block"]
+        block = next((b for b in out["blocks"] if b.get("id") == block_id), None)
+        if block is not None:
+            statement = str(block.get("statement") or "")
+            statement = statement.replace(_DIRECTION_TOKEN, new_token)
+            for pin in interface.get("power_pins") or []:
+                if pin.get("net") == net:
+                    old_piece = f"{net} 接 {interface_name}.{pin.get('pad')}（方向待确认）"
+                    new_piece = (
+                        f"{net} 接 {interface_name}.{pin.get('pad')}"
+                        f"（{direction_label}，用户更正 {kid}）"
+                    )
+                    statement = statement.replace(old_piece, new_piece)
+            block["statement"] = statement
+            block["corrected_by"] = kid
+            changed_blocks.add(block_id)
+
+        # ---- rail/source consequences -------------------------------------
+        rails = out["power"]["rails"]
+        rail_by_net = {r["net"]: r for r in rails}
+        rail = rail_by_net.get(net)
+        if rail is not None:
+            old_class = rail.get("class")
+            sources = rail.get("source") or []
+            if value == "output":
+                removed = [
+                    s for s in sources
+                    if s.get("kind") == "connector_external"
+                    and s.get("designator") == interface_name
+                ]
+                rail["source"] = [s for s in sources if s not in removed]
+                for s in removed:
+                    s["removed_by_correction"] = kid
+                if not rail["source"]:
+                    rail["class"] = "unknown"
+                else:
+                    rail["class"] = "external"
+            elif value == "input":
+                if not any(
+                    s.get("kind") == "connector_external" and s.get("designator") == interface_name
+                    for s in sources
+                ):
+                    pin = next(
+                        (p for p in interface.get("power_pins") or [] if p.get("net") == net), {}
+                    )
+                    rail.setdefault("source", []).append(
+                        {
+                            "kind": "connector_external",
+                            "designator": interface_name,
+                            "pin": pin.get("pad"),
+                            "label": new_token,
+                            "added_by_correction": kid,
+                        }
+                    )
+                rail["class"] = "external"
+            else:
+                rail["class"] = rail.get("class") or "unknown"
+            if old_class != rail["class"]:
+                impacts["rails"].append(
+                    {"net": net, "from": old_class, "to": rail["class"], "correction": kid}
+                )
+            if rail["class"] == "unknown":
+                add_unknown(
+                    f"rail:{net}",
+                    f"用户更正 {interface_name}.{net} 为「{direction_label}」后，轨 {net} 未识别到输入供电来源"
+                    f"（原判定来源 {interface_name} 已被更正移除）；不能继续按外部供电轨提问电压/耐压",
+                    "如该轨由板上其他器件供电，请在工程中核对连接或补充结构化更正；"
+                    "否则确认供电方向与来源后重新 describe/correct",
+                )
+
+        # prune filter chains whose origin is no longer an external rail
+        for _ in range(len(rails) + 1):
+            rail_by_net = {r["net"]: r for r in rails}
+            external = {r["net"] for r in rails if r.get("class") == "external"}
+            kept, removed = [], []
+            for chain in out["power"].get("filter_chains") or []:
+                if chain.get("from") in external:
+                    kept.append(chain)
+                else:
+                    removed.append(chain)
+            if not removed:
+                break
+            out["power"]["filter_chains"] = kept
+            for chain in removed:
+                destination = rail_by_net.get(chain.get("to"))
+                if destination is not None:
+                    before = destination.get("class")
+                    srcs = destination.get("source") or []
+                    destination["source"] = [
+                        s for s in srcs
+                        if not (
+                            s.get("kind") == "rail_filter_chain"
+                            and s.get("from") == chain.get("from")
+                        )
+                    ]
+                    for s in srcs:
+                        if s not in destination["source"]:
+                            s["removed_by_correction"] = kid
+                    if not destination["source"]:
+                        destination["class"] = "unknown"
+                    else:
+                        destination["class"] = "external"
+                    impacts["removed_chains"].append(
+                        {"from": chain.get("from"), "to": chain.get("to"), "via": chain.get("via"), "correction": kid}
+                    )
+                    add_unknown(
+                        f"rail:{chain.get('to')}",
+                        f"上游轨 {chain.get('from')} 经更正不再是外部供电来源后，滤波/隔离链 "
+                        f"{chain.get('from')} → {' → '.join(chain.get('via') or [])} → {chain.get('to')} 的来源不再成立，"
+                        f"轨 {chain.get('to')} 改为「{destination['class']}」",
+                        "核对上游供电来源或补充更正后再确认；该轨不参与外部轨电压问题",
+                    )
+                    if before != destination["class"]:
+                        impacts["rails"].append(
+                            {"net": chain.get("to"), "from": before, "to": destination["class"], "correction": kid}
+                        )
+
+        # update power block statement
+        power_block = next(
+            (b for b in out["blocks"] if b.get("area") == "power"), None
+        )
+        if power_block is not None:
+            power_block["statement"] = _render_power_statement(out, comps)
+            power_block["corrected_by"] = kid
+            changed_blocks.add(power_block["id"])
+            if value == "output":
+                unknown_rails = [
+                    r["net"] for r in out["power"]["rails"] if r.get("class") == "unknown"
+                ]
+                if unknown_rails:
+                    suffix = f"用户更正后未识别来源轨：{'、'.join(unknown_rails)}（不作为外部供电轨）。"
+                    if not power_block["statement"].endswith(suffix):
+                        power_block["statement"] += suffix
+
+        # topology headline block
+        topo_block = next(
+            (b for b in out["blocks"] if b.get("area") == "topology"), None
+        )
+        if topo_block is not None:
+            topo_block["statement"] = topo_block.get("statement", "").replace(
+                _DIRECTION_TOKEN, new_token
+            )
+            changed_blocks.add(topo_block["id"])
+
+        applied.append(
+            {
+                "id": kid,
+                "question": entry["question"],
+                "block": entry["block"],
+                "kind": entry["kind"],
+                "target": target,
+                "value": value,
+                "value_label": direction_label,
+                "quote": entry["quote"],
+                "source": entry["source"],
+                "field": f"interfaces.{interface_name}.power_pins[{net}].direction",
+                "applied": True,
+                "result": {
+                    "interface": interface_name,
+                    "label_before": old_interface_label,
+                    "label_after": interface["label"],
+                },
+            }
+        )
+
+    # ---- summary + headline updates --------------------------------------
+    rails = out["power"]["rails"]
+    old_external = list((bf.get("summary") or {}).get("external_rails") or [])
+    new_external = sorted(r["net"] for r in rails if r.get("class") == "external")
+    new_internal = sorted(r["net"] for r in rails if r.get("class") == "internal")
+    unknown_rails = sorted(r["net"] for r in rails if r.get("class") == "unknown")
+    out["summary"]["external_rails"] = new_external
+    out["summary"]["internal_rails"] = new_internal
+    out["summary"]["unknown_rails"] = unknown_rails
+    impacts["external_rails"]["after"] = new_external
+
+    headline = str((out.get("summary") or {}).get("headline") or "")
+    old_rail_text = "/".join(old_external) or "未识别"
+    new_rail_text = "/".join(new_external) or "未识别"
+    if old_rail_text != new_rail_text:
+        headline = headline.replace(f"供电轨 {old_rail_text}", f"供电轨 {new_rail_text}")
+    if unknown_rails:
+        old_internal_text = f"（另 {len((bf.get('summary') or {}).get('internal_rails') or [])} 个内部/基准轨）"
+        new_internal_text = (
+            f"（另 {len(new_internal)} 个内部/基准轨，{len(unknown_rails)} 个未识别来源轨）"
+        )
+        if old_internal_text in headline:
+            headline = headline.replace(old_internal_text, new_internal_text)
+    if _DIRECTION_TOKEN in headline:
+        # direction token can appear inside interface short label; derive label from interface
+        for interface in out.get("interfaces") or []:
+            if interface.get("power_directions"):
+                new_token = f"电源{_CORRECTION_DIRECTIONS[interface['power_directions'][0]['direction']]}（用户更正）"
+                headline = headline.replace(_DIRECTION_TOKEN, new_token)
+    out["summary"]["headline"] = headline
+    topo_block_final = next(
+        (b for b in out.get("blocks") or [] if b.get("area") == "topology"), None
+    )
+    if topo_block_final is not None:
+        topo_block_final["statement"] = headline
+        topo_block_final["corrected_by"] = applied[-1]["id"] if applied else None
+        changed_blocks.add(topo_block_final["id"])
+
+    # update questions for changed blocks so the new confirmation asks about corrected text
+    changed_questions = []
+    blocks_by_id = {b["id"]: b for b in out.get("blocks") or []}
+    for question in out.get("questions") or []:
+        block = blocks_by_id.get(question.get("block"))
+        if block and question.get("block") in changed_blocks:
+            question["claim"] = block.get("statement")
+            question["question"] = (
+                f"{block.get('title')}：我读作「{block.get('statement')}」——这与你的设计意图一致吗？"
+            )
+            question["updated_by_correction"] = applied[-1]["id"] if applied else None
+            changed_questions.append(question["id"])
+    impacts["questions"] = changed_questions
+    impacts["blocks"] = sorted(changed_blocks)
+    out["corrections_applied"] = applied
+    out["confirmed"] = False
+    out["confirmation"] = None
+    # recompute corrected summary counts / blocks
+    out["summary"]["blocks"] = len(out.get("blocks") or [])
+    out["summary"]["inferred_blocks"] = sum(
+        1 for b in out.get("blocks") or [] if b.get("channel") == "inferred"
+    )
+    out["summary"]["deterministic_blocks"] = sum(
+        1 for b in out.get("blocks") or [] if b.get("channel") == "deterministic"
+    )
+    impacts["summary"] = {
+        "external_rails": {"before": old_external, "after": new_external},
+        "unknown_rails": unknown_rails,
+        "headline_before": (bf.get("summary") or {}).get("headline"),
+        "headline_after": headline,
+    }
+    return {"board_function": out, "applied": applied, "impact": impacts}
+
+
+def write_corrected(bf: dict, out_dir) -> list:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = [
+        out / "board_function.corrected.json",
+        out / "board_function.corrected.md",
+        out / "answers.corrected.template.json",
+    ]
+    paths[0].write_text(_dump_json(bf), encoding="utf-8", newline="\n")
+    paths[1].write_text(render_hypothesis_markdown(bf), encoding="utf-8", newline="\n")
+    paths[2].write_text(_dump_json(answers_template(bf)), encoding="utf-8", newline="\n")
+    return paths
 
 
 # ---------------------------------------------------------------------------
@@ -1401,6 +2155,22 @@ def render_hypothesis_markdown(bf: dict) -> str:
     else:
         lines.append("无。")
     lines.append("")
+
+    if bf.get("corrections_applied"):
+        lines.append("## 已应用的结构化更正（待再次确认）")
+        lines.append("")
+        for item in bf["corrections_applied"]:
+            lines.append(
+                f"- {item.get('id')}（{item.get('question')}/{item.get('block')} · {item.get('kind')} · 来源 {item.get('source')}）："
+                f"对象 `{json.dumps(item.get('target'), ensure_ascii=False)}` → `{item.get('value')}`；"
+                f"原话「{item.get('quote')}」；字段 `{item.get('field')}`"
+            )
+        lines.append("")
+        lines.append(
+            "这些更正已改写对应模块/电源树与后续问题，但仍需用户对更正后的假设再次 `confirm`；"
+            "在此之前不得用于 `intent` 或 `review --params`。"
+        )
+        lines.append("")
 
     if not bf.get("confirmed"):
         lines.append("## 需要你确认的问题")
