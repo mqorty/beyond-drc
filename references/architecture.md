@@ -180,3 +180,11 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - `correct` 读 revised 确认文件与 `corrections.json`，在内存中改写接口/块/电源树/问题，输出未确认的 `board_function.corrected.json`（`confirmed=false`）；`prior_confirmation` 保存修订前摘要与不一致项，`corrections_applied` 保存 `K-xx` 原话/对象/字段/来源/结果。再 `confirm` 后 `corrections_applied` 随文件保留，`confirmation.after_corrections=true`。
 - `intent` 生成的 `intent.json` 在 `_generated` 保存 `section_sources/section_hashes/generated_params_sha256`；`review` 加载时用 `analyze_params_provenance` 对照生成摘要，把改动/新增段标为外部补充，写入 `meta.input.params.provenance` 与 Markdown「## 意图参数来源」。
 - `corner._merge_collinear`（R-025）：按同层同宽、顶点度=2、共线连续合并线段，合并结果带 `source_indexes/source_ids`；拆段不影响拐角/幅度结果。无可测支腿/仅 1 对支腿时产生动态未知项。
+
+## v0.22 数据流补充
+
+- `describe_facts(facts, input_display, corrections=...)` 可接受当前生效的结构化更正列表；电源轨来源/类别、滤波链、接口电源方向与标签、标题、块语句、问题与未知项在同一次生成中派生，不修改 `facts`。
+- `apply_corrections` 以 `correction_history`（含 `superseded_by`）保留历史、以 `active_corrections/corrections_applied` 保存唯一生效值；每次输出都重新执行 `describe_facts`，并重算 `hypothesis_revision`。
+- `answers_template` 与 `apply_answers` 校验 `hypothesis_revision`，防止旧答卷确认新版问题。
+- `analyze_params_provenance` 在 CLI 写入运行元数据 `_meta` 之前调用；整体摘要与分段共用 `_business_payload`（排除 `_*` 和 `schema_version`）。
+- `corner._merge_collinear` 逆向遍历恢复正序时使用原始 `entry_end`，任意记录顺序/端点方向表示下几何结果一致。

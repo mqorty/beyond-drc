@@ -135,7 +135,7 @@ severity 由规则定义，不由模型调整。
 - `coverage` 与 `missing_inputs`：`rules_executed` 只统计 configured 规则；`missing_inputs[]` 含 `target/field/reason_code/need/how_to_get`。`rules_with_findings` / `rules_with_unknowns` 分别统计有发现、含未知项的规则数。
 - `meta.input.params` / `meta.input.datasheet`：未提供时为 `null`；提供时记录路径、sha256（datasheet 另含 `schema_version` 与事实条数）。
 - `meta.input.board_function`：未传 `--board-function` 时为 `null`；传了则记录确认文件路径、sha256、`confirmation_digest` 与 `status`。`board_function` 顶层段未传时为 `null`；传了则内嵌 `headline/agreed/status/digest/blocks/questions/answers/mismatches/unknowns/evidence/corrections_applied/unresolved_blocks/unresolved_questions/prior_confirmation/after_corrections`。**证据编号统一为 `BF-E-xxx`**（与顶层 `E-xxx` 永不重叠）。
-- `meta.input.params.provenance`：由 `intent` 生成的 params 含 `_generated.section_sources/section_hashes/generated_params_sha256`；加载时计算 `{generated, verified, sections:[{section,source,verified,expected_sha256,actual_sha256}], modified_sections, added_sections, removed_sections, summary}`。手工新增/改动的段标为「外部补充（手工改动/手工添加，未由确认文件生成）」，手写无 `_generated` 的 params 全部标「外部补充」。手工扩展仍被接受，但报告「## 意图参数来源」章节与 `summary` 会给出改动摘要。
+- `meta.input.params.provenance`：由 `intent` 生成的 params 含 `_generated.section_sources/section_hashes/generated_params_sha256`；加载时先对业务参数计算（运行元数据 `_meta`/`_*` 与 `schema_version` 不参与摘要），再输出 `{generated, verified, sections:[{section,source,verified,expected_sha256,actual_sha256}], sections_declared, modified_sections, added_sections, removed_sections, summary}`。全跳过且没有任何业务段时 `verified=true, sections_declared=[]`。手工新增/改动的段标为「外部补充（手工改动/手工添加，未由确认文件生成）」，手写无 `_generated` 的 params 全部标「外部补充」。手工扩展仍被接受，但报告「## 意图参数来源」章节与 `summary` 会给出改动摘要。
 - DRC 联合门控：`summary.drc.netlist_errors` 统计全部 PCB 违规中的 `Netlist Error` 数；发现 Netlist Error 时除 R-009（仅依赖时序参数）外的原 deterministic finding 降级：P0/P1/P2→`P2 inferred`、INFO 保留 INFO 但 channel→inferred，claim 加“待验证（DRC 报 Netlist Error…）”，并追加 `about=project` 未知项。`not_configured` 规则不执行，也不产生 R-004 等“未提供参数”未知项。
 - 手册事实强度：`kind="guaranteed"` 且无未核验环境条件才可支撑 P0；`typical` 降 `P2 inferred`；`recommended/assumed/unspecified` 或条件无法核验把 P0 降为 `P1 inferred`，并在 claim 标注事实 ID 与阻塞原因。缺失 `kind` 按 `unspecified` 处理。
 - `meta.command` 记录实际复核命令（含 `--params`、`--datasheet`、`--out`、`--drc`、`--drc-all-violations`；含空格路径加双引号）。
@@ -146,7 +146,7 @@ severity 由规则定义，不由模型调整。
 
 - `board_function.json`：`{schema_version:"1.0", kind:"board_function_hypothesis", skill_version, project:{name,path,digest}, confirmed:false, confirmation:null, summary:{headline,blocks,inferred_blocks,deterministic_blocks,components,nets,core_ics,external_rails,internal_rails}, blocks[], questions[], power:{devices,rails,filter_chains}, interfaces[], clocks[], control_nets[], passives:{pullups,pulldowns,series}, protection:{candidates}, differential_pairs[], unknowns[], evidence[]}`。全部由工程文件推出，不使用 `--params` / `--datasheet`；`project.digest` 是工程名+工程文件 sha256 表的摘要，用于发现工程被改动。
 - `board_function.md`：同一内容的可读版（一句话、模块假设、电源树表、接口与信号路径表、控制网络与时钟、未知项、需要用户确认的问题或确认记录/不一致项、证据索引）。
-- `answers.template.json`：`{schema_version, project:{name,digest}, answers:{"C-01":{"answer":"","correction":""},…}, _status:"unconfirmed_template", _note}`。必须逐条填写并删除 `_status` 后才能提交。
+- `answers.template.json`：`{schema_version, project:{name,digest}, hypothesis_revision, answers:{"C-01":{"answer":"","correction":""},…}, _status:"unconfirmed_template", _note}`。`hypothesis_revision = sha256(canonical{project.digest, headline, 生效更正(id,target,value), questions(id,block,claim)})`，绑定本轮问题版本；必须逐条填写并删除 `_status` 后才能提交。
 
 `confirm <board_function.json> --answers answers.json [--out DIR]`：校验 `answers` 全部问题已答、`answer ∈ {yes,no,corrected}`、`corrected` 必须带 `correction`，写出 `board_function.confirmed.json` 与 `board_function.confirmed.md`：
 
@@ -161,6 +161,15 @@ severity 由规则定义，不由模型调整。
 - **`correct <board_function.confirmed.json> --corrections corrections.json [project] [--out DIR]`**：只接受 `status=revised` 的确认文件。`corrections.json`：`{schema_version:"1.0", project:{digest}, board_function:{confirmation_digest}, corrections:[{question,block?,kind,target,value,quote,source?}]}`；`source ∈ {user,datasheet,measured,other}`（默认 `user`）；`quote` 必填（用户原话）；`question` 必须属于本次 mismatch，`block` 若给出须与该问题所属块一致。当前 `kind` 仅支持 `interface_power_direction`：`target{interface,net}` 必须是该接口的电源引脚网络，`value ∈ {input,output,bidirectional,unknown}`。
 - 成功时写出未确认的 `board_function.corrected.json`（`confirmed:false, confirmation:null`）与 `.md`、`answers.corrected.template.json`：应用 `interface_power_direction` 会改写接口标签/电源方向、对应块语句、电源树（如 `output` 移除连接器来源，`DVDD` 及依赖其滤波链的 `AVDD` 改 `unknown` 并移除链、增加 `unknowns`）、`summary.external_rails/unknown_rails/headline` 与受影响 `questions` 的 `claim`，并把 `corrections_applied[]{id:K-xx,question,block,kind,target,value,output_label?,quote,source,field,applied,result}`、`prior_confirmation` 写入文件。输出目录中 `impact` 给出受影响块/轨/问题/链/外部轨前后差异。**必须对 corrected 文件再次 `confirm` 后才回到 `confirmed` 并可继续 `intent`/`review --params`。**
 - 无法解析/不支持的更正（`kind` 未知、目标/问题/块不匹配、空 `quote`、摘要不符等）→ `ok:false`（退出码 2），不写出 corrected 文件，原 `revised` 记录保持暂停。
+
+### v0.22 补充：从事实重算、历史/生效分离与答卷版本绑定
+
+- `apply_corrections` 每次以 `describe_facts(facts, corrections=当前生效更正)` 重算：电源轨/滤波链/接口标签与电源针脚文案/标题/块语句/问题/未知项均由同一结构生成，不再对旧文本做全局替换。更正粒度 `(interface, net)`；同一批对同一对象给出冲突值直接拒绝（相同值去重）；同批更正可涉及多个对象。
+- `board_function.corrected.json` 额外包含：`hypothesis_revision`、`correction_history[]{id,question,block,kind,target,value,quote,source,superseded_by?,active}`、`active_corrections`（等同 `corrections_applied`，仅当前生效值）、`interfaces[].power_directions/corrections`、`interfaces[].base_label`。被新更正覆盖的旧记录保留在 `correction_history` 并标 `superseded_by`/`active:false`，不参与计算；同一对象输出→改回输入的最终结构与从头直接设为输入一致（允许 K 编号与历史元数据不同）。接口有多个电源轨且方向不一致时标签逐轨显示（如 `电源（+5V 方向待确认、+3.3V 输出）`），只更正一个 (`interface`, `net`) 不改动其他接口的文字与方向。
+- `correct` 在重算前核对当前工程摘要与确认摘要；工程已变化或更正文件不合法 → `ok:false`（退出码 2）。
+- `confirm` 校验 `answers.hypothesis_revision`：功能假设含 `corrections_applied` 时，缺少或不匹配一律拒绝并列出需按新版 `answers.corrected.template.json` 重新确认的问题编号（CLI 退出码 2）；未更正的假设若提供该字段也须匹配。
+- 报告 `board_function` 段增 `correction_history` 与 `hypothesis_revision`；`assessment` 为 `{judged_object, known_result, system_impact, priority, evidence_strength, consequence, next_step}`。`consequence`：`INFO`→`observation`；`deterministic`（含 P2 阈值越界）→`spec_conflict`；`inferred`→`risk_to_verify`。
+- `intent.md` 派生 signals 按最终参数实际区间分组列出网名（`N 网 X～Y V（网…）`）并单列未知网；回答记录保留 `exceptions/unknown`。`intent.json` 的 `generated_params_sha256` 与来源分析共用业务载荷（排除 `_*` 与 `schema_version`），CLI 原样复核不再误判手工改动。
 
 ## 意图参数文件（`intent` 产物，v0.16）
 

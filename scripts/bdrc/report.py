@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import __version__
+from .describe import hypothesis_revision
 from .rules import RULES
 
 SEVERITY_ORDER = {"P0": 0, "P1": 1, "P2": 2, "INFO": 3}
@@ -67,6 +68,34 @@ RULE_REASON_CODES = {
     "R-023": "length_group_mismatch",
     "R-024": "meander_quality",
     "R-025": "corner_amplitude_quality",
+}
+
+RULE_JUDGED_OBJECTS = {
+    "R-001": "各供电轨的去耦电容支路（轨↔GND）",
+    "R-002": "控制类候选引脚的悬空/端接状态",
+    "R-003": "连接器引脚与 IC 引脚的直接连接路径",
+    "R-004": "声明的上拉网络：电阻支路是否存在及等效阻值范围",
+    "R-005": "引脚电压区间与手册绝对最大额定",
+    "R-006": "引脚相对本地供电轨的偏移与手册允许值",
+    "R-007": "断电轨/信号经钳位的注入电流与手册允许值",
+    "R-008": "已上电轨到断电轨的反灌路径",
+    "R-009": "声明上电顺序的最小时间间隔",
+    "R-010": "声明的 PG→EN 硬件互锁连接",
+    "R-011": "RC 复位释放时间估算与声明窗口",
+    "R-012": "TVS 参数与正常电压/允许瞬态",
+    "R-013": "保险丝串联路径、额定电压与分断能力",
+    "R-014": "电源轨负载预算与降额后输出能力",
+    "R-015": "去耦电容焊盘到目标引脚的距离与声明阈值",
+    "R-016": "散热焊盘区域内同网络过孔数与声明要求",
+    "R-017": "禁布区内的走线/过孔/覆铜/器件",
+    "R-018": "同一网络焊盘在铜层的连通性",
+    "R-019": "声明的差分对：同层/等长/过孔/线宽/耦合比例",
+    "R-020": "声明的高速网：长度/过孔/层/线宽约束",
+    "R-021": "高速/差分走线下方的参考平面覆盖",
+    "R-022": "高速/差分网的桩线/分支与点到点拓扑",
+    "R-023": "声明等长组内的走线长度差",
+    "R-024": "等长绕线的自耦合间距/耦合长度/邻近间距",
+    "R-025": "高速网拐角转折角与 U 形绕线支腿中心距",
 }
 
 VERDICT_TEXT = {
@@ -256,10 +285,19 @@ def build_report(
         base_reason = RULE_REASON_CODES.get(hit["rule"], hit["rule"].lower())
         if hit["severity"] == "INFO":
             consequence = "observation"
-        elif hit["channel"] == "deterministic" and hit["severity"] in ("P0", "P1"):
+        elif hit["channel"] == "deterministic":
+            # deterministic threshold/consistency result stays a definite
+            # conflict regardless of P0/P1/P2 priority (e.g. 100k > 10k).
             consequence = "spec_conflict"
         else:
             consequence = "risk_to_verify"
+        known_result = (
+            "观察/线索，不单独构成违规"
+            if consequence == "observation"
+            else "违反声明约束或工程一致性要求（可复算）"
+            if consequence == "spec_conflict"
+            else "待验证：现有证据不足以判定是否违反要求"
+        )
         findings.append(
             {
                 "id": f"F-{number:03d}",
@@ -273,6 +311,10 @@ def build_report(
                 "severity": hit["severity"],
                 "channel": hit["channel"],
                 "assessment": {
+                    "judged_object": RULE_JUDGED_OBJECTS.get(hit["rule"], hit["cls"]),
+                    "known_result": known_result,
+                    "system_impact": hit["impact"],
+                    "priority": hit["severity"],
                     "evidence_strength": hit["channel"],
                     "consequence": consequence,
                     "next_step": "verify_and_fix" if consequence in ("spec_conflict", "risk_to_verify") else "observe",
@@ -430,6 +472,8 @@ def build_report(
                 if isinstance(item, dict)
             ],
             "corrections_applied": board_function.get("corrections_applied") or [],
+            "correction_history": board_function.get("correction_history") or [],
+            "hypothesis_revision": hypothesis_revision(board_function),
             "unresolved_blocks": conf.get("unresolved_blocks") or [],
             "unresolved_questions": conf.get("unresolved_questions") or [],
             "prior_confirmation": board_function.get("prior_confirmation"),

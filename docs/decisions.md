@@ -254,6 +254,18 @@
 - 测试：新增 `tests/test_v021_review.py` 24 项；全量 446→470 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK；版本 0.21.0。
 - 仍未做：更正类型目前仅接口电源方向（其余仅保留暂停）；R-025 不识别圆弧半径/倒角；非矩形/多层/内电层/盲埋孔仍为原边界；评审中的 U2.CT 手册时间窗交互、盲测/对照实验未在本轮自动实现。
 
+## D-037 v0.22.0 第二轮评审修复：更正重算/来源/乱序合并/分组一致与角色语义（2026-12-23）
+- 依据 `beyond-drc_v0.21.0_复审与修改建议.md`（四优先项 + 工程语义 + 分栏），不扩规则（仍 25 条）：
+  1. **更正可撤回、限定对象、从事实重算**：`describe_facts(facts, input_display, corrections=...)` 接收当前生效更正序列，电源轨/滤波链/接口标签与针脚文案/标题/块/问题/未知项一次生成，不再对旧文本全局替换；`apply_corrections` 校验当前工程摘要、同批 `(interface, net)` 冲突报错（同值去重），`correction_history` 记录每次更正与被 `superseded_by` 覆盖关系，`active_corrections/corrections_applied` 仅保留最新生效值；同一对象输出→改回输入的最终结构等于从头直接输入（除 K 编号/历史元数据）。F103 仅改 J2/+3.3V 时 J2 的 +5V 与 J1/J3/J4 保持逐字不变；接口多轨方向不一致时逐轨显示。
+  2. **答卷版本绑定**：`hypothesis_revision = sha256(project + headline + 生效更正 + 问题清单)` 写入功能假设与 `answers_template`；已更正假设拒绝缺少/不匹配 `hypothesis_revision` 的旧答卷并列出需重答问题（CLI 退出码 2）；`correct` 重算前核对工程摘要。
+  3. **来源一致性**：CLI 先 `analyze_params_provenance` 再写 `_meta`；生成与复核统一 `_business_payload`（排除 `_*` 与 `schema_version`）；`verified` 不再要求非空 `section_hashes`，全跳过无业务段时合法并给出 `sections_declared=[]`。
+  4. **R-025 乱序合并**：修正逆向遍历恢复正序时方向取反（`entry_end` 直用），新增 698 种等价表示测试（1~4 段全排列×端点正反 442 + 7 段正逆序×端点正反 256）。
+  5. **意图 Markdown 与 JSON 一致**：`intent.md` signals 按最终参数实际区间逐网分组列网名与未知网；回答记录显示 `exceptions/unknown`。
+  6. **角色/引脚语义**：`_norm_pin` 保留 `+/-`；成对 `+IN/-IN` 作为模拟运放/比较器候选并反对功率通路；`REF*/ADR*/LM40*` 等识别电压基准；仅 `IN/OUT` 无使能/型号线索不选中功率开关并写明证据不足；功率脚映射按角色共用（`VI/VO`、`IN/OUT`）；无源分类复用前置轨道表（`+3.3V/3.3V/3V3` 小数/短写与匿名供电网）；差分对 `USB_*` 汇总为接口候选且极性待核；主器件排序给有角色证据的 IC 加权（XL6019 主器件回到开关稳压器）。
+  7. **报告分栏**：`assessment` 增 `judged_object/known_result/system_impact/priority`；确定性结论（含 P2 越界）归 `spec_conflict`，`triage` 不再按 P0/P1 阈值误分。
+- 测试：新增 `tests/test_v022_review.py` 15 项；全量 470→485 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK；版本 0.22.0。
+- 仍未做：结构化更正仍限 `interface_power_direction`（其他否定仍保持暂停并提示工程级入口）；独立需求（`observed` vs `required`）分离、U2.CT 手册时间窗交互演示、三组对照实验与公开最小板仍待后续；R-025 不识别圆弧半径/倒角；不计算欧姆级阻抗。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

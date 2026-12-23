@@ -763,9 +763,7 @@ def build_intent(facts, bf, answers, plan=None) -> dict:
             for key in ("pullups", "rails", "signals", "roles", "rc_models")
             if key in params
         },
-        "generated_params_sha256": _section_hash(
-            {k: v for k, v in params.items() if k != "_generated"}
-        ),
+        "generated_params_sha256": _section_hash(_business_payload(params)),
         "note": "由已确认功能假设与用户答案生成；skipped 的问题对应段不声明，相关规则保持未配置。",
     }
     final = {"schema_version": 2, "_generated": generated}
@@ -790,6 +788,15 @@ _SECTION_SOURCES = {
 
 def _section_hash(value) -> str:
     return "sha256:" + _sha256_text(_canonical(value))
+
+
+def _business_payload(params) -> dict:
+    """Business parameters only: runtime metadata (``_*``) excluded everywhere."""
+    return {
+        key: value
+        for key, value in params.items()
+        if not str(key).startswith("_") and key != "schema_version"
+    }
 
 
 def analyze_params_provenance(params) -> dict:
@@ -830,11 +837,13 @@ def analyze_params_provenance(params) -> dict:
     source_labels = generated.get("section_sources") if isinstance(generated.get("section_sources"), dict) else {}
     sections = []
     modified, added, removed = [], [], []
+    known_present = []
     for key in known:
         if key not in params:
             if key in expected_hashes:
                 removed.append(key)
             continue
+        known_present.append(key)
         actual = _section_hash(params[key])
         expected = expected_hashes.get(key)
         if expected is None:
@@ -869,14 +878,15 @@ def analyze_params_provenance(params) -> dict:
                 "actual_sha256": _section_hash(params[key]),
             }
         )
-    actual_overall = _section_hash({k: v for k, v in params.items() if k != "_generated"})
+    actual_overall = _section_hash(_business_payload(params))
     expected_overall = generated.get("generated_params_sha256")
     if expected_overall is None:
         overall_ok = False
     else:
         overall_ok = actual_overall == expected_overall
+    has_section_hashes = isinstance(generated.get("section_hashes"), dict)
     verified = bool(
-        overall_ok and not modified and not added and not removed and expected_hashes
+        overall_ok and not modified and not added and not removed and has_section_hashes
     )
     changes = []
     if modified:
@@ -887,17 +897,23 @@ def analyze_params_provenance(params) -> dict:
         changes.append("移除段：" + ", ".join(removed))
     if expected_overall is not None and not overall_ok and not changes:
         changes.append("内容与生成时摘要不一致")
-    summary_text = (
-        "与生成时摘要一致（未手工改动）"
-        if verified
-        else ("手工改动：" + "；".join(changes) if changes else "缺少生成摘要，无法校验完整性")
-    )
+    if verified:
+        summary_text = (
+            "与生成时摘要一致（未声明业务参数段，未手工改动）"
+            if not expected_hashes and not known_present
+            else "与生成时摘要一致（未手工改动）"
+        )
+    elif changes:
+        summary_text = "手工改动：" + "；".join(changes)
+    else:
+        summary_text = "缺少生成摘要，无法校验完整性"
     return {
         "generated": True,
         "by": generated.get("by"),
         "skill_version": generated.get("skill_version"),
         "verified": verified,
         "sections": sections,
+        "sections_declared": sorted(known_present),
         "modified_sections": sorted(modified),
         "added_sections": sorted(added),
         "removed_sections": sorted(removed),
@@ -915,6 +931,33 @@ def _fmt_answer(question, answer):
     if answer.get("skip"):
         return "SKIP（不声明）"
     value = answer.get("value")
+    try:
+        text = json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        text = str(value)
+    extras = []
+    if answer.get("exceptions"):
+        extras.append(
+            "例外："
+            + "；".join(
+                f"{net} = {json.dumps(val, ensure_ascii=False)}"
+                for net, val in sorted(answer["exceptions"].items())
+            )
+        )
+    if answer.get("unknown"):
+        extras.append("未知（不声明）：" + "、".join(answer["unknown"]))
+    if extras:
+        text += "；" + "；".join(extras)
+    return text
+
+
+def _fmt_voltage_range(value) -> str:
+    if (
+        isinstance(value, (list, tuple))
+        and len(value) == 2
+        and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in value)
+    ):
+        return f"{value[0]}～{value[1]} V"
     try:
         return json.dumps(value, ensure_ascii=False)
     except (TypeError, ValueError):
@@ -1005,10 +1048,27 @@ def render_intent_markdown(result: dict) -> str:
             + "；".join(f"{k} {json.dumps(v['voltage_v'], ensure_ascii=False)}" for k, v in params["rails"].items())
         )
     if "signals" in params:
-        lines.append(
-            f"- signals：{len(params['signals'])} 个网络声明 high_v = "
-            f"{json.dumps(next(iter(params['signals'].values()))['high_v'], ensure_ascii=False)}"
-        )
+        grouped = {}
+        for net, item in params["signals"].items():
+            key = json.dumps(item["high_v"], ensure_ascii=False)
+            grouped.setdefault(key, []).append(net)
+        unknown_nets = []
+        for entry in result.get("answered") or []:
+            if entry.get("kind") != "signal_high_v":
+                continue
+            for net in entry.get("unknown_nets") or []:
+                if net not in unknown_nets:
+                    unknown_nets.append(net)
+        parts = []
+        for key, nets in grouped.items():
+            nets_sorted = sorted(nets, key=natural_key)
+            text = _fmt_voltage_range(params["signals"][nets_sorted[0]]["high_v"])
+            parts.append(f"{len(nets_sorted)} 网 {text}（{'、'.join(nets_sorted)}）")
+        if unknown_nets:
+            parts.append(
+                f"{len(unknown_nets)} 网未知（{'、'.join(sorted(unknown_nets, key=natural_key))}）"
+            )
+        lines.append("- signals：按实际区间 " + "；".join(parts))
     if "rc_models" in params:
         for model in params["rc_models"]:
             lines.append(f"- rc_models：{json.dumps(model, ensure_ascii=False)}")

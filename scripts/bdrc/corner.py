@@ -143,8 +143,8 @@ def _merge_collinear(infos):
         # Build ordered list of (segment index, direction along chain)
         ordered = []
         for other_k, entry_end in reversed(backward):
-            # entering chain at entry_end, leaving at the other end
-            ordered.append((other_k, 1 - entry_end))
+            # reversed trail: entry_end is already the far endpoint side
+            ordered.append((other_k, entry_end))
         ordered.append((start_k, 1))
         for other_k, entry_end in forward:
             ordered.append((other_k, 1 - entry_end))

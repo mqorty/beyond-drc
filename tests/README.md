@@ -8,7 +8,7 @@ python -m unittest discover -s tests -v
 
 仅使用标准库 `unittest`，离线、无 GUI、无网络。
 
-## 测试清单（470 个）
+## 测试清单（485 个）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
@@ -32,8 +32,9 @@ python -m unittest discover -s tests -v
 | `tests/test_v019_meander.py` | 19 | v0.19 R-024 同网自耦合间距/耦合长度与其它网络间距（差分伙伴排除）、采样与降级、schema 与 CLI |
 | `tests/test_v020_corner_amplitude.py` | 25 | v0.20 R-025 拐角转折角（T 节点/容差/折线弧）与绕线幅度范围/极差、schema 与 CLI |
 | `tests/test_v021_review.py` | 24 | v0.21 评审修复：底面 8 组编辑器读数与假开路消除、角色候选支持/反对（MCU 不误判监控器）、远端引脚接口角色与接口措辞、意图信号分组与 exceptions/unknown、更正传播与重新确认/非法更正拒绝、R-025 共线拆段不变性与无可测支腿未知、BF-E 命名空间/分栏/来源标注 |
+| `tests/test_v022_review.py` | 15 | v0.22 第二轮评审修复：更正限定对象与从事实重算（只改 J2 不动其他接口；输出→输入与直接输入一致；历史/生效分离；同批冲突拒绝）、`hypothesis_revision` 绑定与旧答卷拒绝（含 CLI）、R-025 698 种乱序/反向等价表示、CLI 原样 intent 来源通过/修改定位/全跳过空段、信号区间 JSON 与 Markdown 逐网一致、运放/电压基准/歧义器件区分、统一轨道表（小数与匿名轨）、USB 候选极性待核、功率板主器件排序、确定性 P2 规格冲突与四字段评估 |
 
-> 合计 470 个用例（`python -m unittest discover -s tests`）；v0.21 新增 24 项均已通过。
+> 合计 485 个用例（`python -m unittest discover -s tests`）；v0.22 新增 15 项均已通过。
 
 > `--drc` 的真实无头会话依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器；DRC 的报告逻辑由注入用例覆盖。
 

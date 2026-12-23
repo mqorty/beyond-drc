@@ -15,6 +15,7 @@ from bdrc.describe import (  # noqa: E402
     apply_answers,
     apply_corrections,
     describe_facts,
+    hypothesis_revision,
     validate_hypothesis,
 )
 from bdrc.eprj3 import build_facts  # noqa: E402
@@ -357,6 +358,7 @@ def _all_yes(bf):
     return {
         "schema_version": "1.0",
         "project": {"digest": bf["project"]["digest"]},
+        "hypothesis_revision": hypothesis_revision(bf),
         "answers": {q["id"]: {"answer": "yes"} for q in bf["questions"]},
     }
 

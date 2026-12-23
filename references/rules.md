@@ -68,6 +68,12 @@
 - 几何能力限定为已标定的双层正片板（层 1/2）：焊盘轮廓按旋转后标称尺寸（R-016 精确、R-017 SAT；非矩形仅包围盒并降 P2 inferred），POURED 多铜岛/孔洞奇偶与描边拆分，ARC 弦高 ≤0.01mm；缺坐标/缺失宽高/不可解析图元记未知项并阻断 `exact_simple`。
 - 结论限定在本版本规则与已读取数据范围内；单工程只支持一个有效（非空）PCB 板，多个非空 PCB 板直接报错。
 
+## v0.22 补充约定（按需参考）
+
+- **更正重算与版本绑定**：`correct` 每次从未改动的工程事实 + 当前生效更正重算（`describe_facts(corrections=…)`），仅 `(interface, net)` 最新值生效；同批冲突值报错；`correction_history` 保留被覆盖记录（`superseded_by`）；输出后再改回输入的最终结构与直接输入一致；只改目标接口/电源轨的文字，其他接口不变。`answers.corrected.template.json` 与所有 `answers` 绑定 `hypothesis_revision`（工程摘要 + 生效更正 + 问题清单），旧/未绑定答卷被拒绝。
+- **角色与轨道**：`+IN/-IN` 成对模拟输入 → 运放/比较器候选并反对功率通路；`REF*/ADR*/LM40*` 等型号线索 → 电压基准候选；仅 `IN/OUT` 且无使能脚/型号线索 → 不选中功率开关并写明证据不足；`VI/VO`、`IN/OUT` 按角色映射到 `vin_net/vout_net`。无源上拉分类复用电源轨表（`+3.3V`/`3.3V`/`3V3`/匿名供电网）。差分对 `USB_P/USB_N` 汇总为接口 `USB（候选，极性待核）`。
+- **报告分栏**：`assessment` 分 `judged_object/known_result/system_impact/priority/evidence_strength/consequence/next_step`；确定性结论（含 P2 越界）为 `spec_conflict`，`inferred` 为 `risk_to_verify`，`INFO` 为 `observation`。
+
 ## v0.21 补充约定（按需参考）
 
 - **结构化更正**：`confirm` 出现 `no/corrected` 时，`confirmation.status=revised`、`unresolved_blocks/unresolved_questions` 标注未解决块；此时 `intent` 拒绝（旧假设不能继续生成意图），`review --board-function` 仍可运行但只允许不带 `--params` 的工程级检查（R-001/002/003/018），报告标题为「功能假设（已答复，尚未达成一致）」。用 `correct` 提交结构化更正（`interface_power_direction`，保留 `quote` 原话、`source`、`target`、`value`），产出未确认的 `board_function.corrected.json`（含 `corrections_applied` 与影响摘要），必须再次 `confirm` 后才回到「功能假设（已达成一致）」并可继续 `intent`/`review --params`。无法解析的更正直接 `ok:false`（退出码 2），修订记录保持暂停。
