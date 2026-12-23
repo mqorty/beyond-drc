@@ -195,6 +195,15 @@
 - 验证：`tests/test_v015_describe.py` 21 项新测试；测试 300→321 全通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13 未回归；版本 0.15.0。
 - 后续（未定）：B 类布线缺陷（载流/差分等长/参考平面回流/时钟走线/ESD 路径/爬电）与 C 类（从已确认功能假设自动生成 intent 草案，把表单降为确认/改数）。**A 是 B 的前提**：不知道哪些是高速/差分/大电流，无法查阻抗匹配。
 
+## D-031 v0.16.0 意图自动生成（已确认功能假设 → --params intent）（2026-12-23）
+- 承 D-030 的 C 项（用户拍板“先做 C 自动生成 intent.json”）：新增 `scripts/bdrc/intent.py` 与 CLI `intent`，把 `review` 仍要手写的 14 段 `intent.json` 变为“派生 + 少量问题”。
+- 派生（无需回答）：`pullups`（来自已确认上拉拓扑，net/rail/`_from`）；RC 候选的 target/resistor/capacitor（来自工程）；`_candidates` 只列不声明：roles_supply、decoupling_targets、thermal_pad、interlocks（pg/en 候选 + 需确认电平说明）、power_budget、protection、signal_nets、rc_reset。
+- 问题（`I-xx`，确定性编号）：外部轨电压、数字/控制信号高电平（一次）、RC 复位参数、多电源域 IC 的参考供电域；答案每条为 `{"value":...}` 或 `{"skip":true}`，必须全部作答；合并结果过 `validate_params`；skip 不写入段，对应规则保持 `not_configured`，不替用户猜数。
+- 可信闭环：`intent.draft.json` 带 `_status=unconfirmed_template` 被 schema 拒绝；`intent.json` 带 `_generated{project_digest, board_function_confirmation_digest, answers_digest, answered, skipped, sections}`；`review` 同时收到 `--params` 与 `--board-function` 时交叉校验两个摘要，不一致即 `ok:false`。
+- 公开 fixture 实测：7 题（AVDD/DVDD/IOVDD、信号、RC、U1、U3）；全答后 `rules_configured` 4→8（R-004/R-005/R-006/R-011 参与），全 skip 仅 `pullups`（5 条配置）；未给手册事实时 R-005/R-006 列出缺的 `pin.abs_max_voltage`/`pin.max_offset_from_supply` 为未知项而不是判通过；RESET# 因带连接器 J2 仍由 R-011 弃判。
+- 测试 321→342（`tests/test_v016_intent.py` 21 项）；三项基准未回归；版本 0.16.0。
+- 下一步：B 类布线/阻抗缺陷（载流、差分等长、参考平面回流、时钟走线、ESD、爬电）；intent 尚未覆盖去耦目标/互锁/电源预算等候选（保留 `_candidates`）。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

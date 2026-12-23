@@ -2,7 +2,7 @@
 
 面向原理图与 PCB 的通用 AI 设计复核（Agent Skill）。
 
-beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**读懂板子**再**查它会不会坏**：`describe` 从网表/属性推断这块板在做什么（电源树、接口与信号路径、控制网络、时钟），逐条带证据并区分直读事实与命名推断；`confirm` 让用户确认功能假设、记录答复并把 `no/corrected` 列为不一致项；一致后再用 `review` 按失效类别运行 18 条确定性规则，输出带证据编号的 JSON / Markdown 报告与验证清单。默认只读。
+beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**读懂板子**再**查它会不会坏**：`describe` 从网表/属性推断这块板在做什么（电源树、接口与信号路径、控制网络、时钟），逐条带证据并区分直读事实与命名推断；`confirm` 让用户确认功能假设、记录答复并把 `no/corrected` 列为不一致项；`intent` 再从已确认的功能假设自动生成 `--params` 意图（拓扑声明直接派生，数值意图只问少量问题，可 skip）；最后 `review` 按失效类别运行 18 条确定性规则，输出带证据编号的 JSON / Markdown 报告与验证清单。默认只读。
 
 `#嘉立创EDA AI生态热身赛`
 
@@ -13,6 +13,14 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **事实与风险分离**：`P0/P1/P2` 为待处理项，`INFO` 为观察项，`inferred` 条目的 claim 以“待验证”开头，`unknown` 只进未知项表。
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
+
+## v0.16.0 意图自动生成（Describe → Confirm → Intent → Review）
+
+- **`intent` 子命令（`scripts/bdrc/intent.py`）**：输入已确认的 `board_function.confirmed.json`。可从工程直接推出的拓扑声明自动写入 `pullups`（net/rail/`_from`，不带 ohm 范围）；其余以问题 `I-xx` 呈现，只问真正属于设计意图的数值：外部轨电压范围（每轨）、数字/控制信号高电平（一次覆盖 13 个信号网）、RC 复位参数（`vstep_v/vth_v/min_release_ms/max_release_ms`，target/resistor/capacitor 取自工程）、多电源域 IC 的信号参考供电域（回答轨名 → `roles.<位号>.supply_by_pad`）。答案写 `intent.json`（`schema_version:2`，`_generated` 含 `project_digest`/`board_function_confirmation_digest`/`answers_digest`/`answered`/`skipped`/`sections`）。
+- **不猜数**：不带 `--answers` 时只写 `intent.draft.json`（`_status="unconfirmed_template"`，`validate_params` 直接拒绝，不能用于 `review`）+ `intent.answers.template.json` + `intent.md`；每条答案要么 `{"value": …}` 要么 `{"skip": true}`，需全部作答；合并结果必须通过 `validate_params`（区间逆序、字段非法、未知字段即 `ok:false`，退出码 2）；`role_supply_domain` 选的轨必须在已声明 rails 中。`_candidates` 列出不自动声明的候选（去耦目标、散热焊盘、互锁 pg/en 与需确认电平、电源预算、保护器件、RC 复位）。
+- **双向摘要交叉校验**：`review` 同时收到 `--params`（含 `_generated`）与 `--board-function` 时核对 `board_function_confirmation_digest` 与 `project_digest`，不一致即 `ok:false`（退出码 2）；手写 params 不受影响。
+- **效果（公开 fixture）**：7 个意图问题（AVDD/DVDD/IOVDD 轨电压、信号高电平、RC 复位、U1/U3 参考供电域）；全部回答后 `review` 从 `rules_configured=4` 升到 `8`（新增 R-004 上拉支路、R-005 耐压、R-006 相对供电偏移、R-011 RC 复位），全部 skip 时只写入派生 `pullups`（`rules_configured=5`）。未给手册事实时 R-005/R-006 列出缺少的 `pin.abs_max_voltage`/`pin.max_offset_from_supply` 条目而不是判通过。
+- **评测**：新增 `tests/test_v016_intent.py` 21 项（问题清单与确定性、派生上拉、信号网含串阻侧、RC 候选、候选不自动声明、草案被 schema 拒绝、模板/缺答/未知编号/双向摘要拒绝、非法区间与 RC 字段拒绝、域答案需已声明轨、全答与全 skip、`review` 交叉校验与只读守卫、CLI 全链路）；全量 342 测试通过；三项基准未回归。
 
 ## v0.15.0 功能理解与确认闭环（Describe → Confirm → Review）
 
@@ -100,9 +108,19 @@ python scripts/beyond_drc.py describe tests/fixtures/AD5941-EIS --out out/descri
 # ② 确认：复制 answers.template.json 为 answers.json，填 yes/no/corrected，删 _status 后提交
 python scripts/beyond_drc.py confirm out/describe/board_function.json --answers answers.json
 
-# ③ 用已确认的功能假设复核（不一致为 revised 时 verdict 强制 review_required）
+# ③ 从已确认的功能假设生成意图草案与问题（I-xx）
+python scripts/beyond_drc.py intent tests/fixtures/AD5941-EIS \
+  --board-function out/describe/board_function.confirmed.json --out out/intent
+
+# ③' 回答 intent.answers.template.json（填 value 或 {"skip": true}）后合并成合法 intent.json
+python scripts/beyond_drc.py intent tests/fixtures/AD5941-EIS \
+  --board-function out/describe/board_function.confirmed.json \
+  --answers answers.json --out out/intent
+
+# ④ 用已确认的功能假设 + 生成的 intent 复核（不一致为 revised 时 verdict 强制 review_required）
 python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS \
-  --board-function out/describe/board_function.confirmed.json --out out/review
+  --board-function out/describe/board_function.confirmed.json \
+  --params out/intent/intent.json --out out/review
 
 # 抽取确定性事实（project.json / components.json / nets.json / geometry.json）
 python scripts/beyond_drc.py facts tests/fixtures/AD5941-EIS --out out/facts
@@ -218,7 +236,7 @@ python tools/build_release.py   # 生成 dist/beyond-drc-0.14.0.zip（确定性�
 python -m unittest discover -s tests -v
 ```
 
-321 个测试，覆盖记录流解析、fixture 事实抽取、18 条规则的正负例/未知项、严格 schema（含嵌套字段/成对 timing）、事实强度分级（guaranteed/recommended/assumed/typical/unspecified）、R-014 最小/最大预算语义、R-013 PPTC 弃判、只读守卫、报告 schema 1.1/指纹/reason_code/next_questions、DRC Netlist 门控、几何/铜图完整性、公开重放清单、工程基准与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+342 个测试，覆盖记录流解析、fixture 事实抽取、18 条规则的正负例/未知项、严格 schema（含嵌套字段/成对 timing）、事实强度分级（guaranteed/recommended/assumed/typical/unspecified）、R-014 最小/最大预算语义、R-013 PPTC 弃判、只读守卫、报告 schema 1.1/指纹/reason_code/next_questions、DRC Netlist 门控、几何/铜图完整性、公开重放清单、工程基准与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -242,12 +260,13 @@ beyond-drc/
 │   ├── agent-walkthrough.md       # Agent 交互实录示例
 │   └── public-case/               # 公开可复现案例（参数/预期/复现脚本/报告样例）
 ├── scripts/
-│   ├── beyond_drc.py              # CLI 入口：facts / describe / confirm / review
+│   ├── beyond_drc.py              # CLI 入口：facts / describe / confirm / intent / review
 │   ├── template_facts.py          # 生成未确认 params/datasheet 模板
 │   └── bdrc/
 │       ├── records.py             # .esch2/.epcb2 记录流读取
 │       ├── eprj3.py               # 工程索引与 PCB 事实抽取
 │       ├── describe.py            # 功能假设推断（describe）与用户确认/门控（confirm/verify）
+│       ├── intent.py              # 已确认功能假设 → --params 草案/问题/answers 合并（intent）
 │       ├── schema.py              # --params 全量严格 schema 校验（嵌套字段/区间/timing）
 │       ├── interval.py            # 区间归一化与上下限比较语义
 │       ├── io_guard.py            # 只读输出守卫（拒绝工程内/符号链接输出）
@@ -270,7 +289,8 @@ beyond-drc/
 │   ├── test_v012_evidence.py      # v0.12 事实适用性/几何/指纹/DRC 门控/模板/真实手册清单测试
 │   ├── test_v014_soundness.py     # v0.14 强度分级/预算区间/PPTC/只读守卫/schema 1.1/重放测试
 │   ├── test_v015_describe.py      # v0.15 功能假设/确认门控/篡改拒绝/报告段/CLI 全链路测试
-│   └── test_*.py                  # 其余 unittest 测试（共 321 个）
+│   ├── test_v016_intent.py        # v0.16 意图问题/派生/合并校验/交叉校验/CLI 全链路测试
+│   └── test_*.py                  # 其余 unittest 测试（共 342 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
 │   ├── build_release.py           # 白名单发布包（dist/beyond-drc-<version>.zip）
 │   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）

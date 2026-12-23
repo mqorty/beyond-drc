@@ -16,10 +16,17 @@ from bdrc.datasheet import load_datasheet
 from bdrc.describe import (
     apply_answers,
     describe_facts,
+    project_digest,
     validate_hypothesis,
     verify_confirmed,
     write_confirmed,
     write_describe,
+)
+from bdrc.intent import (
+    build_intent,
+    build_intent_plan,
+    write_intent,
+    write_intent_draft,
 )
 from bdrc.eprj3 import ProjectError, build_facts, write_facts
 from bdrc.io_guard import ensure_output_safe
@@ -176,6 +183,62 @@ def cmd_confirm(args) -> int:
     return 0
 
 
+def cmd_intent(args) -> int:
+    bf_path = Path(args.board_function)
+    try:
+        board_function = json.loads(bf_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ProjectError(f"{bf_path}: board_function 文件无法读取或不是合法 JSON ({exc})")
+    out = Path(args.out) if args.out else Path("out") / "intent"
+    _ensure_out_outside_project(
+        out,
+        args.project,
+        ("intent.draft.json", "intent.json", "intent.md", "intent.answers.template.json"),
+    )
+    facts = build_facts(args.project)
+    try:
+        verify_confirmed(board_function, facts)
+    except ValueError as exc:
+        raise ProjectError(f"{bf_path}: {exc}")
+    plan = build_intent_plan(facts, board_function)
+    if getattr(args, "answers", None):
+        ans_path = Path(args.answers)
+        try:
+            answers = json.loads(ans_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ProjectError(f"{ans_path}: answers 文件无法读取或不是合法 JSON ({exc})")
+        try:
+            result = build_intent(facts, board_function, answers, plan=plan)
+        except ValueError as exc:
+            raise ProjectError(f"{ans_path}: {exc}")
+        written = write_intent(result, out)
+        _emit(
+            {
+                "ok": True,
+                "out": _display_path(out),
+                "files": [p.name for p in written],
+                "questions": len(plan["questions"]),
+                "answered": len(result["answered"]),
+                "skipped": [item["id"] for item in result["skipped"]],
+                "sections": result["generated"]["sections"],
+                "answers_digest": result["generated"]["answers_digest"],
+            }
+        )
+        return 0
+    written = write_intent_draft(plan, out)
+    _emit(
+        {
+            "ok": True,
+            "out": _display_path(out),
+            "files": [p.name for p in written],
+            "questions": len(plan["questions"]),
+            "derived_pullups": len(plan["derived_pullups"]),
+            "question_kinds": sorted({q["kind"] for q in plan["questions"]}),
+        }
+    )
+    return 0
+
+
 def cmd_review(args) -> int:
     if getattr(args, "drc_all_violations", False) and not getattr(args, "drc", False):
         raise ProjectError("--drc-all-violations 必须与 --drc 同时使用")
@@ -236,6 +299,21 @@ def cmd_review(args) -> int:
             "confirmation_digest": board_function["confirmation"]["digest"],
             "status": board_function["confirmation"]["status"],
         }
+    if (
+        params is not None
+        and board_function is not None
+        and isinstance(params.get("_generated"), dict)
+    ):
+        generated = params["_generated"]
+        if generated.get("board_function_confirmation_digest") != board_function["confirmation"]["digest"]:
+            raise ProjectError(
+                "params 是由另一个功能假设确认生成的 intent（confirmation digest 不一致）："
+                "请基于当前的 board_function.confirmed.json 重新运行 intent，并使用其生成的 intent.json"
+            )
+        if generated.get("project_digest") != project_digest(facts):
+            raise ProjectError(
+                "params 是由旧版本工程生成的 intent（project digest 不一致）：请重新运行 intent"
+            )
     all_violations = bool(getattr(args, "drc_all_violations", False))
     drc = run_drc(args.project, all_violations=all_violations) if getattr(args, "drc", False) else None
     runs, hits, loose_unknowns = run_rules(facts, params)
@@ -296,6 +374,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_conf.add_argument("--answers", required=True, help="answers JSON (see answers.template.json)")
     p_conf.add_argument("--out", help="output directory (default: next to the board_function file)")
     p_conf.set_defaults(func=cmd_confirm)
+
+    p_intent = sub.add_parser(
+        "intent",
+        help="turn a confirmed board_function into --params intent (draft+questions, then answers -> intent.json)",
+    )
+    p_intent.add_argument("project", help=".eprj3 folder or index file")
+    p_intent.add_argument("--board-function", required=True, help="confirmed board_function JSON")
+    p_intent.add_argument(
+        "--answers",
+        help="answers JSON (see intent.answers.template.json); omit to write the draft and template",
+    )
+    p_intent.add_argument("--out", help="output directory (default: out/intent)")
+    p_intent.set_defaults(func=cmd_intent)
 
     p_review = sub.add_parser("review", help="run rules and write report.json / report.md")
     p_review.add_argument("project", help=".eprj3 folder or index file")

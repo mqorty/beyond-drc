@@ -35,7 +35,9 @@ python scripts/beyond_drc.py confirm out/describe/board_function.json --answers 
 
 4. 若用户对某条答 `no` 或 `corrected`（例如“J1 不是电极接口，是三针调试口”），`status` 为 `revised`，`board_function.confirmed.md` 与后续 `report.md` 的「功能假设（用户已确认）」段会先列 `M-xx` 不一致项（我读作什么、证据编号、建议核对），此时不要拿被否定的假设继续下结论。
 
-5. 确认一致后才复核：`review … --board-function out/describe/board_function.confirmed.json`；报告把「功能假设（用户已确认）」放在覆盖表之前，再给规则发现。未确认就传 `--board-function` 会直接 `ok:false`（退出码 2）。
+5. 确认一致后生成意图（v0.16）：`python scripts/beyond_drc.py intent tests/fixtures/AD5941-EIS --board-function out/describe/board_function.confirmed.json --out out/intent`。输出 `{"ok": true, "questions": 7, "derived_pullups": 3, "question_kinds": ["rail_voltage", "rc_reset", "role_supply_domain", "signal_high_v"]}`，并写出 `intent.draft.json`、`intent.answers.template.json`、`intent.md`。Agent 逐条向用户问 `I-01…I-07`（轨电压范围、信号高电平、RC 复位阈值与释放时间、U1/U3 的参考供电域）；不知道的写 `{"skip": true}`，不得代填。把答案填入 `answers.json` 后再运行同一 `intent` 命令并加 `--answers answers.json`，得到合法 `intent.json`（`_generated` 记录确认摘要与答案摘要）。
+
+6. 用生成的意图复核：`review … --board-function out/describe/board_function.confirmed.json --params out/intent/intent.json`；报告把「功能假设（用户已确认）」放在覆盖表之前，再给规则发现。未确认就传 `--board-function`、或用另一个确认文件生成的 intent，都会 `ok:false`（退出码 2）。
 
 ## 场景 1：用户问“DRC 过了能不能打样”
 

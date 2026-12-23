@@ -2,10 +2,11 @@
 
 > 用于最终压缩成 ≤2000 字的提交材料；此处只记事实与证据位置。
 
-## 更新：2026-12-23（v0.15.0）
+## 更新：2026-12-23（v0.16.0）
 
 | 项 | 状态 | 证据 |
 |---|---|---|
+| 意图自动生成 v0.16 | 完成 | 承 D-030 的 C 项（D-031）：`intent` 子命令从已确认功能假设生成 --params：派生 pullups（3 条），问题 7 个（AVDD/DVDD/IOVDD 轨电压、信号高电平、RC 复位参数、U1/U3 参考供电域）；答案需全答（`value` 或 `skip`），合并过 schema，skip 不声明；`_generated` 双向摘要 + `review` 交叉校验；公开 fixture 上 `rules_configured` 4→8（新增 R-004/R-005/R-006/R-011），全 skip 时为 5；342 测试通过，三项基准未回归 |
 | 功能理解与确认 v0.15 | 完成 | 回归初衷第一步（D-030）：`describe` 从工程推断功能假设（核心/功率器件、电源轨来源与滤波链、去耦、接口与信号路径、时钟、控制网络、无源网络、保护/差分候选、未知项；每块带证据，deterministic/inferred 分通道）；`confirm` 收集 yes/no/corrected，`revised` 出 `M-xx` 不一致项与核对建议；`review --board-function` 只接受已确认且工程未变的文件，报告加「功能假设（用户已确认）」段，`revised` 强制 `review_required`；公开 fixture 上读作「AD5941BCPZ 核心板：接口 2 个（J1 电极；J2 SPI/复位/GPIO/电源输入），轨 AVDD/DVDD/IOVDD，16MHz」；321 测试通过，三项基准未回归 |
 | 赛道/形态 | 完成 | AI Agent 赛道，Agent Skill（`SKILL.md`） |
 | 仓库与许可 | 完成 | `github.com/mqorty/beyond-drc`，Apache-2.0 |

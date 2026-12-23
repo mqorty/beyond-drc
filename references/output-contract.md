@@ -150,6 +150,22 @@ severity 由规则定义，不由模型调整。
 - `confirmation.digest = sha256(canonical{project.digest, headline, blocks(id,title,statement,channel), questions(id,block,claim), answers(question,answer,correction)})`；`review --board-function` 会重算该摘要，确认后改动任何断言/答复都会被拒绝（`ok:false`，退出码 2）。
 - 门控：`review --board-function` 只接受 `confirmed:true`、摘要一致且 `project.digest` 与当前工程一致的确认文件；`confirmed:false`（`describe` 原文件）或工程已改动的文件一律 `ok:false` 退出码 2，不生成报告。不带 `--board-function` 的 `review` 行为与 v0.14 完全一致。
 
+## 意图参数文件（`intent` 产物，v0.16）
+
+`python scripts/beyond_drc.py intent <工程> --board-function <confirmed.json> --out out/intent` 需要已确认功能假设与当前工程一致（否则 `ok:false`，退出码 2）。
+
+- **不带 `--answers`** 写出 3 个文件：
+  - `intent.draft.json`：`{schema_version:2, _status:"unconfirmed_template", _note, _generated:{by,skill_version,project_digest,board_function_confirmation_digest,derived:{pullups}}, _questions[], _candidates{}, pullups[]?}`。带 `_status` 会被 `validate_params` 拒绝，不能直接用于 `review`。`_questions[]` 字段：`{id:"I-xx", kind, target, value_type, question, effect, value_hint?, options?, evidence[]}`。
+  - `intent.answers.template.json`：`{schema_version:"1.0", project:{digest}, board_function:{confirmation_digest}, answers:{"I-01":{"value":null},…}, _note}`。
+  - `intent.md`：派生声明、问题、候选、未自动声明的段。
+- **问题种类与映射**：`rail_voltage`（target=轨名，value `[min,max]`V → `rails.<net>.voltage_v`）；`signal_high_v`（target="signals"，value `[min,max]`V → 每个数字/控制信号 `signals.<net>.high_v`）；`rc_reset`（target=复位网络，value `{vstep_v,vth_v,min_release_ms?,max_release_ms?,r_tolerance?,c_tolerance?}` → `rc_models[]`，`target/resistor/capacitor` 取自工程）；`role_supply_domain`（target=位号，value=轨名字符串，`options` 列出候选轨 → `roles.<位号>.supply_by_pad` 覆盖该 IC 所有信号焊盘）。问题顺序固定：轨电压（自然序）→ 信号高电平 → RC → 参考供电域。
+- **带 `--answers`** 写出 `intent.json` 与 `intent.md`：
+  - `intent.json`：`schema_version:2`，`_generated:{by, skill_version, project_digest, board_function_confirmation_digest, answers_digest, answered[], skipped[], derived:{pullups}, sections[], note}`，随后是按需出现的 `pullups/rails/signals/roles/rc_models`；必须通过 `validate_params`（否则 `ok:false`）。
+  - `answers.json`：`{schema_version:"1.0", project:{digest}, board_function:{confirmation_digest}, answers:{"I-xx":{"value":…}|{"skip":true},…}, _note}`；必须逐条作答，`value:null`/空串、`skip` 与 `value` 同时给出、未知编号/字段、摘要不符、`_status=unconfirmed_template` 均拒绝；`skip` 的条目不写入任何段。
+  - `role_supply_domain` 的轨名必须已在本次 `rails` 中声明（对应轨电压问题被 skip 时报错，要求先回答该轨或把本问题 skip）。
+- **交叉校验**：`review` 同时收到 `--params`（含 `_generated`）与 `--board-function` 时：`board_function_confirmation_digest != confirmation.digest` → `ok:false`（退出码 2，“params 是由另一个功能假设确认生成的 intent…”）；`project_digest != 当前工程摘要` → `ok:false`（“params 是由旧版本工程生成的 intent…”）。无 `_generated` 的手写 params 不做此校验。
+- 摘要：`answers_digest = sha256(canonical{project, board_function, answers(规范化后的 {skip,value})})`。
+
 ## DRC 字段（可选，`review --drc`）
 
 - `summary.drc`：`{all_green, complete, pcb_passed, pcb_violations, sch_errors, sch_warnings, issues, lceda_pro_version}`；未传 `--drc` 时为 `null`，并输出一条 `U-xxx`「DRC 结果未提供」。

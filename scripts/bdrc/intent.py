@@ -1,0 +1,706 @@
+"""Turn a confirmed board-function hypothesis into a reviewable intent (--params).
+
+Chain: describe -> confirm -> intent -> review --params intent.json.
+
+``build_intent_plan`` derives everything the project itself can answer
+(pull-up branches, RC reset topology, which ICs sit on several rails, digital
+signal nets) and emits only the questions whose answers are genuinely design
+intent (rail voltage windows, signal high level, RC thresholds, reference
+supply domain per IC).  ``build_intent`` merges the user's answers into a
+schema-valid ``--params`` file; skipped questions stay undeclared and the
+corresponding rules remain not_configured instead of being guessed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from . import __version__
+from .describe import _is_ground, _norm_pin, _role, project_digest
+from .eprj3 import natural_key
+from .rules import validate_params
+
+SCHEMA_VERSION = "1.0"
+KIND = "intent_answers"
+DIGITAL_ROLES = {"spi", "i2c", "uart", "usb", "swd", "gpio", "reset", "enable"}
+_RC_VALUE_KEYS = {"vstep_v", "vth_v", "r_tolerance", "c_tolerance", "min_release_ms", "max_release_ms"}
+_RC_DERIVED_KEYS = {"name", "target", "resistor", "capacitor"}
+_ANSWER_TOP_KEYS = {"schema_version", "project", "board_function", "answers", "_status", "_note"}
+
+
+def _canonical(payload) -> str:
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _component_nets(comp):
+    seen = []
+    for pin in comp.get("pins") or []:
+        net = pin.get("net")
+        if net and net not in seen:
+            seen.append(net)
+    return seen
+
+
+def _resolve_confirmed(bf) -> dict:
+    if not isinstance(bf, dict) or not bf.get("confirmed"):
+        raise ValueError("功能假设尚未经用户确认（confirmed=false）：请先对 describe 的问题收集答复并运行 confirm")
+    confirmation = bf.get("confirmation") or {}
+    if confirmation.get("status") not in ("confirmed", "revised"):
+        raise ValueError("功能假设缺少有效的 confirmation 记录")
+    return confirmation
+
+
+def build_intent_plan(facts, bf) -> dict:
+    """Derive intent sections + questions from a confirmed board function."""
+    confirmation = _resolve_confirmed(bf)
+    comps = {c["designator"]: c for c in (facts.get("components") or [])}
+    roles = {d: _role(d) for d in comps}
+    power = bf.get("power") or {}
+    rail_objs = power.get("rails") or []
+    rail_by_net = {r["net"]: r for r in rail_objs}
+    external = sorted(
+        (r for r in rail_objs if r.get("class") == "external"), key=lambda r: natural_key(r["net"])
+    )
+    external_names = [r["net"] for r in external]
+
+    # --- derived: pull-up declarations (topology already confirmed) --------
+    pullups = []
+    seen_pairs = set()
+    for item in (bf.get("passives") or {}).get("pullups") or []:
+        key = (item.get("net"), item.get("rail"))
+        if key in seen_pairs:
+            continue
+        seen_pairs.add(key)
+        entry = {"net": item["net"], "rail": item["rail"]}
+        if item.get("designator"):
+            entry["_from"] = f"{item['designator']} {item.get('value') or ''}".strip()
+        pullups.append(entry)
+
+    # --- derived: digital/mixed signal nets --------------------------------
+    signal_roles = {}
+    for interface in bf.get("interfaces") or []:
+        for signal in interface.get("signals") or []:
+            if signal.get("role") in DIGITAL_ROLES:
+                signal_roles[signal["net"]] = signal["role"]
+    for item in bf.get("control_nets") or []:
+        if item.get("net") not in signal_roles:
+            signal_roles[item["net"]] = item.get("role") or "control"
+    rail_any = set(rail_by_net)
+    series = (bf.get("passives") or {}).get("series") or []
+    changed = True
+    while changed:
+        changed = False
+        for item in series:
+            nets = item.get("nets") or []
+            if len(nets) != 2:
+                continue
+            a, b = nets
+            for known, other in ((a, b), (b, a)):
+                if (
+                    known in signal_roles
+                    and other not in signal_roles
+                    and other not in rail_any
+                    and not _is_ground(other)
+                ):
+                    signal_roles[other] = "series"
+                    changed = True
+    signal_nets = sorted(signal_roles, key=natural_key)
+    signal_set = set(signal_nets)
+
+    # --- derived: capacitor-to-ground lookup -------------------------------
+    caps_to_ground = {}
+    for designator in sorted(comps, key=natural_key):
+        if roles[designator] != "capacitor":
+            continue
+        nets = _component_nets(comps[designator])
+        if len(nets) != 2 or not any(_is_ground(n) for n in nets):
+            continue
+        other = [n for n in nets if not _is_ground(n)]
+        if len(other) == 1:
+            caps_to_ground.setdefault(other[0], []).append(designator)
+
+    def ic_pins(net):
+        found = []
+        for designator in sorted(comps, key=natural_key):
+            if roles[designator] != "ic":
+                continue
+            for pin in comps[designator].get("pins") or []:
+                if pin.get("net") == net:
+                    found.append(
+                        {
+                            "designator": designator,
+                            "pad": str(pin.get("pad")),
+                            "pin": pin.get("pin") or str(pin.get("pad")),
+                        }
+                    )
+        return found
+
+    # --- derived: RC reset candidates --------------------------------------
+    rc_candidates = []
+    for item in bf.get("control_nets") or []:
+        if item.get("role") != "reset":
+            continue
+        net = item["net"]
+        resistors = [
+            p for p in (bf.get("passives") or {}).get("pullups") or [] if p.get("net") == net
+        ]
+        caps = caps_to_ground.get(net) or []
+        targets = ic_pins(net)
+        if len(resistors) != 1 or len(caps) != 1 or len(targets) != 1:
+            continue
+        target = targets[0]
+        rc_candidates.append(
+            {
+                "net": net,
+                "name": f"rc_{net}",
+                "target": f"{target['designator']}.{target['pad']}",
+                "target_label": f"{target['designator']}.{target['pin']}",
+                "resistor": resistors[0]["designator"],
+                "resistor_value": resistors[0].get("value"),
+                "rail": resistors[0].get("rail"),
+                "capacitor": caps[0],
+                "capacitor_value": comps[caps[0]].get("value"),
+                "evidence": list(item.get("evidence") or []),
+            }
+        )
+    rc_candidates.sort(key=lambda r: natural_key(r["net"]))
+    rc_by_net = {c["net"]: c for c in rc_candidates}
+
+    # --- derived: multi-rail ICs whose signal pads need a supply domain ----
+    domain_targets = []
+    for designator in sorted(comps, key=natural_key):
+        if roles[designator] != "ic":
+            continue
+        pins = comps[designator].get("pins") or []
+        sig_pins = [p for p in pins if p.get("net") in signal_set]
+        if not sig_pins:
+            continue
+        attached = [
+            r for r in external_names if any(p.get("net") == r for p in pins)
+        ]
+        if len(attached) < 2:
+            continue
+        domain_targets.append(
+            {
+                "designator": designator,
+                "rails": attached,
+                "pads": [str(p.get("pad")) for p in sig_pins],
+                "pin_names": [p.get("pin") or str(p.get("pad")) for p in sig_pins],
+            }
+        )
+    domain_by_designator = {d["designator"]: d for d in domain_targets}
+
+    # --- questions ---------------------------------------------------------
+    questions = []
+
+    def add_question(kind, target, value_type, question, effect, **extra):
+        entry = {
+            "id": f"I-{len(questions) + 1:02d}",
+            "kind": kind,
+            "target": target,
+            "value_type": value_type,
+            "question": question,
+            "effect": effect,
+        }
+        entry.update(extra)
+        questions.append(entry)
+
+    for rail in external:
+        hint = rail.get("voltage_hint")
+        hint_text = (
+            f"（网名提示约 {hint['value_v']}V，仅供参考，需你确认）" if isinstance(hint, dict) else ""
+        )
+        add_question(
+            "rail_voltage",
+            rail["net"],
+            "range_v",
+            f"电源轨 {rail['net']} 的允许电压范围（V）？回答如 [3.0, 3.6]{hint_text}；"
+            f"回答后写入 rails.{rail['net']}.voltage_v（启用 R-005，并可与 signals 一起启用 R-006）；"
+            "不知道可 skip（该轨保持未声明）。",
+            f"写入 rails.{rail['net']}.voltage_v",
+            value_hint=hint,
+            evidence=rail.get("evidence") or [],
+        )
+
+    if signal_nets:
+        preview = "、".join(signal_nets[:8]) + ("…" if len(signal_nets) > 8 else "")
+        add_question(
+            "signal_high_v",
+            "signals",
+            "range_v",
+            f"{len(signal_nets)} 个数字/控制信号网络（{preview}）的高电平范围（V）？回答如 [3.0, 3.6]，"
+            "会写入每个 signals.<net>.high_v（启用 R-006 相对供电偏移）；skip 则 R-006 不执行。",
+            "写入 signals.<每个数字/控制网络>.high_v",
+            evidence=[],
+        )
+
+    for rc in rc_candidates:
+        add_question(
+            "rc_reset",
+            rc["net"],
+            "object",
+            f"RC 复位网络 {rc['net']}（{rc['resistor']} {rc['resistor_value'] or '值未知'} 上拉至 {rc['rail']}，"
+            f"{rc['capacitor']} {rc['capacitor_value'] or '值未知'} 对地，目标 {rc['target_label']}）："
+            '请给出 {"vstep_v":[min,max], "vth_v":[min,max], "min_release_ms":n, "max_release_ms":n}'
+            "（V 与 ms；可选 r_tolerance/c_tolerance 0≤x<1）；skip 则不做 R-011。",
+            "写入 rc_models（target/resistor/capacitor 取自工程）",
+            evidence=rc.get("evidence") or [],
+        )
+
+    for domain in domain_targets:
+        add_question(
+            "role_supply_domain",
+            domain["designator"],
+            "rail_net",
+            f"{domain['designator']} 同时挂在多个电源轨 {domain['rails']} 上；其信号引脚 "
+            f"[{'、'.join(domain['pin_names'])}] 的参考供电域是哪一个（回答轨名，如 IOVDD）？"
+            "回答后写入 roles.<位号>.supply_by_pad；skip 则 R-006 对这些引脚报未绑定未知项。",
+            f"写入 roles.{domain['designator']}.supply_by_pad（{len(domain['pads'])} 个信号焊盘）",
+            options=domain["rails"],
+            evidence=[],
+        )
+
+    # --- candidates (not auto-declared; shown for manual completion) --------
+    roles_supply = {}
+    for rail in external:
+        for pin in ic_pins(rail["net"]):
+            norm = _norm_pin(pin["pin"])
+            if any(tok in norm for tok in ("VDD", "VCC", "VIN", "VOUT", "VREF", "VBAT", "VBUS")):
+                roles_supply.setdefault(pin["designator"], {})[pin["pad"]] = rail["net"]
+
+    decoupling = []
+    for rail in external:
+        targets = [
+            f"{c['designator']}.{c['pin']}"
+            for c in (rail.get("consumers") or [])
+        ]
+        for cap in rail.get("decoupling") or []:
+            decoupling.append(
+                {
+                    "rail": rail["net"],
+                    "capacitor": cap["designator"],
+                    "value": cap.get("value"),
+                    "target_candidates": targets,
+                }
+            )
+
+    thermal_pad = []
+    for designator in sorted(comps, key=natural_key):
+        if roles[designator] != "ic":
+            continue
+        for pin in comps[designator].get("pins") or []:
+            norm = _norm_pin(pin.get("pin"))
+            if norm in {"EP", "EPAD", "EXPOSEDPAD", "PAD", "THERMALPAD", "THERMAL"} and pin.get("net"):
+                thermal_pad.append(
+                    {"designator": designator, "pad": str(pin.get("pad")), "net": pin.get("net")}
+                )
+
+    interlocks = []
+    for item in bf.get("control_nets") or []:
+        if item.get("role") != "enable":
+            continue
+        net = item["net"]
+        pg, en = [], []
+        for pin in ic_pins(net):
+            norm = _norm_pin(pin["pin"])
+            if norm in {"RESET", "NRST", "RST", "MR", "PG", "PGOOD", "POWERGOOD"}:
+                pg.append(f"{pin['designator']}.{pin['pad']}")
+            elif norm in {"ON", "EN", "ENABLE", "SHDN", "SHUTDOWN", "CE"}:
+                en.append(f"{pin['designator']}.{pin['pad']}")
+        if pg and en:
+            interlocks.append(
+                {
+                    "net": net,
+                    "pg_candidates": pg,
+                    "en_candidates": en,
+                    "note": "interlocks 需要用户确认 pg/en 有效电平（high/low）后填写，本工具不自动声明。",
+                }
+            )
+
+    power_budget = []
+    for rail in external:
+        power_budget.append(
+            {
+                "rail": rail["net"],
+                "source": [
+                    f"{s.get('designator')}.{s.get('pin')}" if s.get("kind") == "regulator_output"
+                    else f"{s.get('designator')}（连接器引脚 {s.get('pin')}）" if s.get("kind") == "connector_external"
+                    else f"{s.get('from')} 经 {'+'.join(s.get('via') or [])}"
+                    for s in rail.get("source") or []
+                ],
+                "load_pins": [f"{c['designator']}.{c['pin']}" for c in rail.get("consumers") or []],
+                "note": "power_budget 需要为每个负载填写电流（mA）并 complete=true；数值须来自用户/手册事实。",
+            }
+        )
+
+    candidates = {
+        "roles_supply": roles_supply,
+        "decoupling_targets": decoupling,
+        "thermal_pad": thermal_pad,
+        "interlocks": interlocks,
+        "power_budget": power_budget,
+        "protection": (bf.get("protection") or {}).get("candidates") or [],
+        "signal_nets": signal_nets,
+        "rc_reset": [
+            {k: rc[k] for k in ("net", "name", "target", "target_label", "resistor", "resistor_value", "rail", "capacitor", "capacitor_value")}
+            for rc in rc_candidates
+        ],
+    }
+
+    return {
+        "project_digest": project_digest(facts),
+        "bf_confirmation_digest": (confirmation or {}).get("digest"),
+        "derived_pullups": pullups,
+        "questions": questions,
+        "signal_nets": signal_nets,
+        "external_rails": external_names,
+        "rc_by_net": rc_by_net,
+        "domain_by_designator": domain_by_designator,
+        "candidates": candidates,
+    }
+
+
+# ---------------------------------------------------------------------------
+# draft / answers / final intent
+
+
+def build_intent_draft(plan: dict) -> dict:
+    draft = {
+        "schema_version": 2,
+        "_status": "unconfirmed_template",
+        "_note": (
+            "意图参数草案：只包含由已确认功能假设直接推出的拓扑声明（如 pullups），"
+            "数值型意图在 _questions 中待用户回答。请运行 intent ... --answers answers.json 生成 intent.json；"
+            "本草案带 _status=unconfirmed_template，validate_params 会拒绝其用于 review。"
+        ),
+        "_generated": {
+            "by": "beyond-drc intent",
+            "skill_version": __version__,
+            "project_digest": plan["project_digest"],
+            "board_function_confirmation_digest": plan["bf_confirmation_digest"],
+            "derived": {"pullups": len(plan["derived_pullups"])},
+        },
+        "_questions": plan["questions"],
+        "_candidates": plan["candidates"],
+    }
+    if plan["derived_pullups"]:
+        draft["pullups"] = plan["derived_pullups"]
+    return draft
+
+
+def answers_template(plan: dict) -> dict:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "project": {"digest": plan["project_digest"]},
+        "board_function": {"confirmation_digest": plan["bf_confirmation_digest"]},
+        "answers": {q["id"]: {"value": None} for q in plan["questions"]},
+        "_note": (
+            "逐条回答：把 value 填成问题要求的值（例如电压范围 [3.0, 3.6]），"
+            "不想声明就把该条改为 {\"skip\": true}，保存后运行 "
+            "intent <工程> --board-function <confirmed> --answers <本文件> --out out/intent。"
+        ),
+    }
+
+
+def validate_intent_answers(plan: dict, answers) -> dict:
+    if not isinstance(answers, dict):
+        raise ValueError("answers 顶层必须是 JSON 对象")
+    extra = set(answers) - _ANSWER_TOP_KEYS
+    if extra:
+        raise ValueError(f"answers 文件含未知字段：{sorted(extra)}")
+    if answers.get("_status") == "unconfirmed_template":
+        raise ValueError("answers 仍是未填写的模板（_status=unconfirmed_template）")
+    project = answers.get("project")
+    if not isinstance(project, dict) or project.get("digest") != plan["project_digest"]:
+        raise ValueError("answers.project.digest 与当前工程不一致（工程已变化或 answers 来自其他工程）")
+    board_function = answers.get("board_function")
+    if not isinstance(board_function, dict) or board_function.get("confirmation_digest") != plan["bf_confirmation_digest"]:
+        raise ValueError(
+            "answers.board_function.confirmation_digest 与当前确认的功能假设不一致：请用当前已确认文件重新生成模板"
+        )
+    raw = answers.get("answers")
+    if not isinstance(raw, dict):
+        raise ValueError("answers 文件必须含 answers 对象")
+    q_by_id = {q["id"]: q for q in plan["questions"]}
+    unknown = sorted(set(raw) - set(q_by_id))
+    if unknown:
+        raise ValueError(f"answers 含未知问题编号：{unknown}")
+    normalized = {}
+    missing = []
+    for qid in q_by_id:
+        item = raw.get(qid)
+        if item is None:
+            missing.append(qid)
+            continue
+        if not isinstance(item, dict):
+            raise ValueError(f"{qid}: 答复必须是对象（例如 {{\"value\": [3.0, 3.6]}} 或 {{\"skip\": true}}）")
+        bad = set(item) - {"value", "skip"}
+        if bad:
+            raise ValueError(f"{qid}: 未知字段 {sorted(bad)}")
+        skip = item.get("skip")
+        if skip is not None and not isinstance(skip, bool):
+            raise ValueError(f"{qid}: skip 必须是 true 或 false")
+        if skip is True:
+            if "value" in item and item["value"] is not None:
+                raise ValueError(f"{qid}: skip=true 时不能再给出 value")
+            normalized[qid] = {"skip": True}
+            continue
+        if "value" not in item or item["value"] is None:
+            raise ValueError(f"{qid}: 未回答（请填 value，或写 {{\"skip\": true}} 表示不声明）")
+        if isinstance(item["value"], str) and not item["value"].strip():
+            raise ValueError(f"{qid}: value 不能是空字符串")
+        normalized[qid] = {"skip": False, "value": item["value"]}
+    if missing:
+        raise ValueError("以下问题未回答：" + ", ".join(missing))
+    return normalized
+
+
+def build_intent(facts, bf, answers, plan=None) -> dict:
+    plan = plan or build_intent_plan(facts, bf)
+    normalized = validate_intent_answers(plan, answers)
+    params = {"schema_version": 2}
+    if plan["derived_pullups"]:
+        params["pullups"] = plan["derived_pullups"]
+
+    rails, signals, rc_models, roles = {}, {}, [], {}
+    answered, skipped = [], []
+    for question in plan["questions"]:
+        qid = question["id"]
+        answer = normalized[qid]
+        if answer["skip"]:
+            skipped.append({"id": qid, "kind": question["kind"], "target": question["target"]})
+            continue
+        value = answer["value"]
+        kind = question["kind"]
+        if kind == "rail_voltage":
+            rails[question["target"]] = {"voltage_v": value}
+        elif kind == "signal_high_v":
+            for net in plan["signal_nets"]:
+                signals[net] = {"high_v": value}
+        elif kind == "rc_reset":
+            rc = plan["rc_by_net"][question["target"]]
+            if not isinstance(value, dict):
+                raise ValueError(
+                    f"{qid}（rc_reset）: value 必须是对象，含 vstep_v/vth_v 以及 min_release_ms/max_release_ms"
+                )
+            bad = sorted(set(value) - _RC_VALUE_KEYS)
+            if bad:
+                raise ValueError(f"{qid}（rc_reset）: 未知字段 {bad}；仅允许 {sorted(_RC_VALUE_KEYS)}")
+            entry = {
+                "name": rc["name"],
+                "target": rc["target"],
+                "resistor": rc["resistor"],
+                "capacitor": rc["capacitor"],
+            }
+            entry.update(value)
+            rc_models.append(entry)
+        elif kind == "role_supply_domain":
+            rail = str(value)
+            if rail not in rails:
+                raise ValueError(
+                    f"{qid}（{question['target']}）: 参考轨 {rail!r} 不在已声明的 rails 中"
+                    "（对应电压问题被 skip 或未作答）：请先回答该轨电压，或把本问题改为 skip"
+                )
+            domain = plan["domain_by_designator"][question["target"]]
+            roles.setdefault(question["target"], {})["supply_by_pad"] = {
+                pad: rail for pad in domain["pads"]
+            }
+        answered.append({"id": qid, "kind": kind, "target": question["target"], "value": value})
+
+    if rails:
+        params["rails"] = {k: rails[k] for k in sorted(rails, key=natural_key)}
+    if signals:
+        params["signals"] = {k: signals[k] for k in sorted(signals, key=natural_key)}
+    if rc_models:
+        params["rc_models"] = rc_models
+    if roles:
+        params["roles"] = {k: roles[k] for k in sorted(roles, key=natural_key)}
+    try:
+        validate_params(params)
+    except ValueError as exc:
+        raise ValueError(f"answers 合并后的意图参数未通过 schema 校验：{exc}") from exc
+
+    answers_digest = "sha256:" + _sha256_text(
+        _canonical(
+            {
+                "project": plan["project_digest"],
+                "board_function": plan["bf_confirmation_digest"],
+                "answers": normalized,
+            }
+        )
+    )
+    generated = {
+        "by": "beyond-drc intent",
+        "skill_version": __version__,
+        "project_digest": plan["project_digest"],
+        "board_function_confirmation_digest": plan["bf_confirmation_digest"],
+        "answers_digest": answers_digest,
+        "answered": [a["id"] for a in answered],
+        "skipped": [s["id"] for s in skipped],
+        "derived": {"pullups": len(plan["derived_pullups"])},
+        "sections": [k for k in ("pullups", "rails", "signals", "roles", "rc_models") if k in params],
+        "note": "由已确认功能假设与用户答案生成；skipped 的问题对应段不声明，相关规则保持未配置。",
+    }
+    final = {"schema_version": 2, "_generated": generated}
+    for key in ("pullups", "rails", "signals", "roles", "rc_models"):
+        if key in params:
+            final[key] = params[key]
+    return {"params": final, "plan": plan, "answers": normalized, "answered": answered, "skipped": skipped, "generated": generated}
+
+
+# ---------------------------------------------------------------------------
+# markdown
+
+
+def _fmt_answer(question, answer):
+    if answer.get("skip"):
+        return "SKIP（不声明）"
+    value = answer.get("value")
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def render_intent_draft_markdown(plan: dict) -> str:
+    lines = ["# beyond-drc 意图草案（待回答）", ""]
+    lines.append(
+        "- 来源：已确认的功能假设（确认摘要 "
+        f"`{plan['bf_confirmation_digest']}`）；工程摘要 `{plan['project_digest']}`"
+    )
+    lines.append(f"- 已从工程/功能假设直接推出的声明：pullups {len(plan['derived_pullups'])} 条")
+    for item in plan["derived_pullups"]:
+        lines.append(f"  - {item['net']} → {item['rail']}（{item.get('_from') or '—'}）")
+    lines.append("")
+    lines.append("## 需要你回答的意图问题（answers.template.json）")
+    lines.append("")
+    if not plan["questions"]:
+        lines.append("没有需要回答的问题：草案已是完整的意图声明。")
+    for question in plan["questions"]:
+        lines.append(f"### {question['id']} · {question['kind']} · {question['target']}")
+        lines.append("")
+        lines.append(question["question"])
+        if question.get("options"):
+            lines.append(f"- 可选值：{', '.join(question['options'])}")
+        lines.append(f"- 写入：{question['effect']}")
+        lines.append("")
+    lines.append("## 仍未自动声明（需手工补充为 params，或等待后续版本）")
+    lines.append("")
+    candidates = plan["candidates"]
+    lines.append(
+        f"- 去耦目标 roles.decoupling（需 geometry.decap_max_mm）：候选 {len(candidates['decoupling_targets'])} 条"
+    )
+    lines.append(f"- 散热焊盘 roles.thermal_pad：候选 {len(candidates['thermal_pad'])} 条")
+    lines.append(f"- 互锁 interlocks（需有效电平）：候选 {len(candidates['interlocks'])} 条")
+    lines.append(f"- 电源预算 power_budget（需各负载电流）：{len(candidates['power_budget'])} 条")
+    lines.append(f"- 保护 protection / 保险丝 fuses：候选 {len(candidates['protection'])} 条")
+    lines.append("- 注入检查 injection_checks、上电时序 timing/sequence_requirements、states、电平 clamp 等需用户/手册数值")
+    lines.append("")
+    lines.append(
+        "本草案带 `_status=unconfirmed_template`，不能直接传给 `review --params`；"
+        "请填好 answers.json 后运行 `intent <工程> --board-function <confirmed> --answers answers.json --out out/intent`。"
+    )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_intent_markdown(result: dict) -> str:
+    plan = result["plan"]
+    generated = result["generated"]
+    params = result["params"]
+    lines = ["# beyond-drc 意图声明（由已确认功能假设 + 你的答案生成）", ""]
+    lines.append(f"- 工程摘要：`{generated['project_digest']}`")
+    lines.append(f"- 功能假设确认摘要：`{generated['board_function_confirmation_digest']}`")
+    lines.append(f"- 答案摘要：`{generated['answers_digest']}`")
+    lines.append(f"- 已声明的参数段：{', '.join(generated['sections']) or '（无）'}")
+    lines.append(
+        "- 用法：`review <工程> --params intent.json --board-function <confirmed.json> --out out/review`"
+    )
+    lines.append("")
+    lines.append("## 回答记录")
+    lines.append("")
+    for question in plan["questions"]:
+        answer = result["answers"][question["id"]]
+        lines.append(
+            f"- {question['id']}（{question['kind']} · {question['target']}）→ {_fmt_answer(question, answer)}"
+        )
+    lines.append("")
+    lines.append("## 派生结果")
+    lines.append("")
+    if "pullups" in params:
+        lines.append("- pullups：" + "；".join(f"{p['net']}→{p['rail']}" for p in params["pullups"]))
+    if "rails" in params:
+        lines.append(
+            "- rails："
+            + "；".join(f"{k} {json.dumps(v['voltage_v'], ensure_ascii=False)}" for k, v in params["rails"].items())
+        )
+    if "signals" in params:
+        lines.append(
+            f"- signals：{len(params['signals'])} 个网络声明 high_v = "
+            f"{json.dumps(next(iter(params['signals'].values()))['high_v'], ensure_ascii=False)}"
+        )
+    if "rc_models" in params:
+        for model in params["rc_models"]:
+            lines.append(f"- rc_models：{json.dumps(model, ensure_ascii=False)}")
+    if "roles" in params:
+        for designator, role in params["roles"].items():
+            lines.append(
+                f"- roles.{designator}.supply_by_pad：{json.dumps(role['supply_by_pad'], ensure_ascii=False)}"
+            )
+    lines.append("")
+    if result["skipped"]:
+        lines.append("## 跳过（未声明）的问题")
+        lines.append("")
+        for item in result["skipped"]:
+            lines.append(f"- {item['id']}（{item['kind']} · {item['target']}）：相关规则保持未配置")
+        lines.append("")
+    lines.append("## 仍未声明（未自动填充，保持未配置）")
+    lines.append("")
+    candidates = plan["candidates"]
+    lines.append(f"- 去耦目标 roles.decoupling：候选 {len(candidates['decoupling_targets'])} 条")
+    lines.append(f"- 散热焊盘 roles.thermal_pad：候选 {len(candidates['thermal_pad'])} 条")
+    lines.append(f"- 互锁 interlocks：候选 {len(candidates['interlocks'])} 条")
+    lines.append(f"- 电源预算 power_budget：{len(candidates['power_budget'])} 条")
+    lines.append(f"- 保护 protection / 保险丝 fuses：候选 {len(candidates['protection'])} 条")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_intent_draft(plan: dict, out_dir) -> list:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    draft_path = out / "intent.draft.json"
+    template_path = out / "intent.answers.template.json"
+    md_path = out / "intent.md"
+    draft_path.write_text(
+        json.dumps(build_intent_draft(plan), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    template_path.write_text(
+        json.dumps(answers_template(plan), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    md_path.write_text(render_intent_draft_markdown(plan), encoding="utf-8", newline="\n")
+    return [draft_path, template_path, md_path]
+
+
+def write_intent(result: dict, out_dir) -> list:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    intent_path = out / "intent.json"
+    md_path = out / "intent.md"
+    intent_path.write_text(
+        json.dumps(result["params"], ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    md_path.write_text(render_intent_markdown(result), encoding="utf-8", newline="\n")
+    return [intent_path, md_path]
