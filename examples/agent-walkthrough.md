@@ -137,3 +137,31 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS \
 - 只读：产物只写 `--out`（且拒绝指向工程目录内部）；`--drc` 只在临时副本上打开工程。
 - 证据不足：未知项单列为 `U-xxx`，不把“未检查”说成“通过”。
 - 不越界：`SKILL.md` 明确列出 18 条规则、所需数据与仍不支持的能力；Agent 不修改 severity 或把 `inferred` 的“待验证”去掉。
+
+
+## v0.26 两个补充演示
+
+### 只查复位上拉（单项确认，不代表整板）
+
+```bash
+python scripts/beyond_drc.py describe tests/fixtures/AD5941-EIS --rule R-004 --net U1.RESET# --out out/item
+# 模板只含 3 个相关事实问题（公开板完整流程为 8 问）；确认时只答这 3 问
+python scripts/beyond_drc.py confirm out/item/board_function.json --answers item_answers.json --out out/item
+python scripts/beyond_drc.py intent tests/fixtures/AD5941-EIS --board-function out/item/board_function.confirmed.json --out out/item_intent
+# R-004 无需数值 I-xx；observed 上拉只派生目标网络 RESET#→IOVDD 一条
+python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --board-function out/item/board_function.confirmed.json --params out/item_intent/intent.json --out out/item_review
+```
+
+报告标题为「功能假设（局部范围已确认：R-004；不代表整板）」，目标网络连接事实（`U1.RESET#`、R13 10kΩ→IOVDD 等）单列；其余 24 条规则为 `out_of_scope`，不生成结论。用户只说“只查复位上拉”时，不得把该局部确认说成整板功能已确认或整板合格。
+
+### 整板主功能更正（模拟前端标题被误读）
+
+`describe` 若把 RT9013-33GB 供电芯片选作整板标题，用户对 C-01 答 `corrected` 后：
+
+```json
+{"question":"C-01","block":"B-01","kind":"board_main_function","target":{"field":"main_function"},
+ "value":{"main_function":"模拟信号调理板","devices":["U5","U7","U9"],"note":"U8 仅负责供电"},
+ "quote":"这是一块模拟信号调理板，U8 仅负责供电","source":"user"}
+```
+
+`correct` 输出 `board_function.corrected.json`：标题与整板块语句改为「模拟信号调理板（用户更正 K-01；关联器件 U5、U7、U9）」，`main_function` 记录主功能/关联器件/原话/证据；`power/interfaces/device_roles` 等事实不变。`answers.corrected.template.json` 只列受影响的 C-01，其余问题在 `carried_over` 中沿用上次确认；用只含 C-01 的答卷 `confirm` 即可（`confirmation.answers` 会自动补齐并标 `carried_over`）。随后可继续 `intent`/`review`，报告展示「整板主功能（用户更正 K-01）」。反馈分压在 `describe` 中列为 `feedback_dividers` 候选（FB/ADJ 上下臂），不自动派生为普通上拉；设定电压在无力学/基准事实时保持未知。

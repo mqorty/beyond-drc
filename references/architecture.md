@@ -205,3 +205,9 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - `rules._parse_observed_sources/_observed_drift_change` 按 `_from` 位号/阻值对照当前可信支路派生 `drift_kind`；`parse_resistance_exact` 与 `_parse_bound` 全程使用 `Fraction`，不经过二进制浮点。
 - `rule_pullup_network` 以迭代替换递归固定深度/32 路径限制，枚举目标可及的全部简单路径，并检查私有中间节点；`PULLUP_MAX_PATHS/STEPS/EDGES` 超限时返回 `unverified`（保留 `paths`）。`run_rules` 把 R-004 的 outcomes、来源规范化信息与比较上下文附着到本轮 `rule_runs[].evaluations`；`report._requirements_summary` 按传入 `runs` 读取，不依赖 `facts` 的可变 `_evaluations`。
 - `origins.compare_observed_projection` 在 CLI 执行规则前把比较输入限制为 observed 上拉并生成忽略段清单；`origins.verify_generated_requirements` 在 CLI 来源核验阶段比对正式意图的规格快照与当前 required 子集（删改拒绝、显式新增记录）；`summary.requirements.binding` 与 `meta.input.params.requirements_binding` 同源。
+
+## v0.26 数据流补充
+
+- `describe_facts(facts, input_display, corrections, focus_rules, target_nets)`：反馈脚网络（`FB/VFB/ADJ`）驱动 `passives.feedback_dividers` 分类；`focus_rules` 经 `RULE_FOCUS_AREAS` 选出相关块与问题，`target_nets` 解析网络名/`位号.引脚`/唯一引脚名并生成 `confirmation_scope.target_facts`；`board_main_function` 更正重写 `main_function`/标题与整板块证据但不改动其他事实段。
+- `apply_corrections` 保留 `confirmation_scope` 重算，比较新旧问题块/claim 生成 `carried_over_answers/affected_questions`；`apply_answers` 合并携带答案并记录 `confirmation.scope/partial`；`answers_template` 只列受影响问题。
+- `intent.build_intent_plan` 通过 `focus_rules_from_bf/focus_intent_kinds` 过滤数值问题并按 `confirmation_scope.target_nets` 过滤 observed 上拉；`rules.run_rules(only_rules=...)` 将范围外规则标 `out_of_scope`（R-004 范围外时消耗空评估状态）；`report.build_report/render_markdown` 展示局部范围、目标网络连接事实与 `rules_out_of_scope`。

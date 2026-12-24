@@ -19,7 +19,14 @@ import re
 from pathlib import Path
 
 from . import __version__
-from .describe import _is_ground, _norm_pin, _role, project_digest
+from .describe import (
+    _is_ground,
+    _norm_pin,
+    _role,
+    focus_intent_kinds,
+    focus_rules_from_bf,
+    project_digest,
+)
 from .eprj3 import natural_key
 from .origins import (
     pullup_observation_id,
@@ -508,6 +515,33 @@ def build_intent_plan(facts, bf, requirements=None) -> dict:
             evidence=[],
         )
 
+    # Focused (single-item) confirmation only asks questions relevant to its
+    # target rules; e.g. R-004 needs no numeric intent questions because the
+    # pull-up topology is derived and the requirements come from --requirements.
+    scope_rules = focus_rules_from_bf(bf)
+    scope_summary = None
+    if scope_rules:
+        allowed_kinds = focus_intent_kinds(scope_rules)
+        if allowed_kinds is not None:
+            questions = [q for q in questions if q.get("kind") in allowed_kinds]
+            for idx, question in enumerate(questions, 1):
+                question["id"] = f"I-{idx:02d}"
+        scope_raw = bf.get("confirmation_scope") or {}
+        scope_target_nets = list(scope_raw.get("target_nets") or [])
+        scope_summary = {
+            "mode": "rule_focus",
+            "rules": list(scope_rules),
+            "label": scope_raw.get("label"),
+            "partial": True,
+            "whole_board_confirmed": False,
+            "target_nets": scope_target_nets,
+        }
+        if scope_target_nets:
+            # Single-item target check: only derive observed pull-ups on the
+            # requested target net(s); other nets stay out of this run.
+            target_set = set(scope_target_nets)
+            pullups = [p for p in pullups if p.get("net") in target_set]
+
     # --- candidates (not auto-declared; shown for manual completion) --------
     roles_supply = {}
     for rail in external:
@@ -661,6 +695,7 @@ def build_intent_plan(facts, bf, requirements=None) -> dict:
         "requirements_digest": req_digest,
         "requirements_snapshot": req_snapshot,
         "questions": questions,
+        "confirmation_scope": scope_summary,
         "signal_nets": signal_nets,
         "signal_groups": signal_groups,
         "external_rails": external_names,
@@ -698,6 +733,9 @@ def build_intent_draft(plan: dict) -> dict:
         "_questions": plan["questions"],
         "_candidates": plan["candidates"],
     }
+    if plan.get("confirmation_scope"):
+        draft["_scope"] = plan["confirmation_scope"]
+        draft["_generated"]["scope"] = plan["confirmation_scope"]
     merged = _merge_pullup_declarations(
         plan.get("required_pullups") or [], plan["derived_pullups"]
     )

@@ -130,25 +130,60 @@ def cmd_facts(args) -> int:
     return 0
 
 
+def _split_multi(values):
+    out = []
+    for raw in values or []:
+        for part in str(raw).split(","):
+            part = part.strip()
+            if part and part not in out:
+                out.append(part)
+    return out
+
+
 def cmd_describe(args) -> int:
     out = Path(args.out) if args.out else Path("out") / "describe"
     _ensure_out_outside_project(
         out, args.project, ("board_function.json", "board_function.md", "answers.template.json")
     )
+    rules = _split_multi(getattr(args, "rule", None))
+    nets = _split_multi(getattr(args, "net", None))
+    if nets and not rules:
+        raise ProjectError("--net 需与 --rule 同时使用（单项确认模式必须指定目标规则）")
     facts = build_facts(args.project)
-    board_function = describe_facts(facts, input_display=_display_path(Path(args.project)))
+    try:
+        board_function = describe_facts(
+            facts,
+            input_display=_display_path(Path(args.project)),
+            focus_rules=rules or None,
+            target_nets=nets or None,
+        )
+    except ValueError as exc:
+        raise ProjectError(str(exc))
     written = write_describe(board_function, out)
-    _emit(
-        {
-            "ok": True,
-            "out": _display_path(out),
-            "files": [p.name for p in written],
-            "headline": board_function["summary"]["headline"],
-            "blocks": len(board_function["blocks"]),
-            "questions": len(board_function["questions"]),
-            "unknowns": len(board_function["unknowns"]),
+    scope = board_function.get("confirmation_scope")
+    payload = {
+        "ok": True,
+        "out": _display_path(out),
+        "files": [p.name for p in written],
+        "headline": board_function["summary"]["headline"],
+        "blocks": len(board_function["blocks"]),
+        "questions": len(board_function["questions"]),
+        "unknowns": len(board_function["unknowns"]),
+    }
+    if scope:
+        payload["scope"] = {
+            "mode": scope.get("mode"),
+            "rules": scope.get("rules"),
+            "target_nets": scope.get("target_nets"),
+            "in_scope_blocks": scope.get("in_scope_blocks"),
+            "out_of_scope_blocks": scope.get("out_of_scope_blocks"),
+            "required_questions": scope.get("required_questions"),
+            "skipped_questions": scope.get("skipped_questions"),
+            "label": scope.get("label"),
+            "partial": True,
+            "whole_board_confirmed": False,
         }
-    )
+    _emit(payload)
     return 0
 
 
@@ -178,16 +213,24 @@ def cmd_confirm(args) -> int:
     except ValueError as exc:
         raise ProjectError(f"{ans_path}: {exc}")
     written = write_confirmed(confirmed, out)
-    _emit(
-        {
-            "ok": True,
-            "out": _display_path(out),
-            "files": [p.name for p in written],
-            "status": confirmed["confirmation"]["status"],
-            "mismatches": len(confirmed["confirmation"]["mismatches"]),
-            "digest": confirmed["confirmation"]["digest"],
+    conf_scope = confirmed["confirmation"].get("scope")
+    payload = {
+        "ok": True,
+        "out": _display_path(out),
+        "files": [p.name for p in written],
+        "status": confirmed["confirmation"]["status"],
+        "mismatches": len(confirmed["confirmation"]["mismatches"]),
+        "digest": confirmed["confirmation"]["digest"],
+    }
+    if conf_scope:
+        payload["partial"] = True
+        payload["scope"] = {
+            "rules": conf_scope.get("rules"),
+            "target_nets": conf_scope.get("target_nets"),
+            "label": conf_scope.get("label"),
+            "whole_board_confirmed": False,
         }
-    )
+    _emit(payload)
     return 0
 
 
@@ -225,6 +268,7 @@ def cmd_correct(args) -> int:
         raise ProjectError(f"{corr_path}: {exc}")
     corrected = result["board_function"]
     written = write_corrected(corrected, out)
+    main_info = corrected.get("main_function") or {}
     _emit(
         {
             "ok": True,
@@ -234,6 +278,12 @@ def cmd_correct(args) -> int:
             "status": "unconfirmed_after_correction",
             "impact": result["impact"],
             "headline": corrected["summary"]["headline"],
+            "main_function": main_info.get("label"),
+            "main_function_source": main_info.get("source"),
+            "carried_over_questions": [
+                c.get("question") for c in corrected.get("carried_over_answers") or []
+            ],
+            "affected_questions": corrected.get("affected_questions") or [],
             "external_rails": corrected["summary"]["external_rails"],
             "unknown_rails": corrected["summary"].get("unknown_rails") or [],
         }
@@ -446,9 +496,16 @@ def cmd_review(args) -> int:
                 "params 是由另一个功能假设确认生成的 intent（confirmation digest 不一致）："
                 "请基于当前的 board_function.confirmed.json 重新运行 intent，并使用其生成的 intent.json"
             )
+    review_scope = None
+    only_rules = None
+    if isinstance(board_function, dict):
+        candidate_scope = board_function.get("confirmation_scope")
+        if isinstance(candidate_scope, dict) and candidate_scope.get("mode") == "rule_focus":
+            review_scope = candidate_scope
+            only_rules = list(candidate_scope.get("rules") or [])
     all_violations = bool(getattr(args, "drc_all_violations", False))
     drc = run_drc(args.project, all_violations=all_violations) if getattr(args, "drc", False) else None
-    runs, hits, loose_unknowns = run_rules(facts, params_for_rules)
+    runs, hits, loose_unknowns = run_rules(facts, params_for_rules, only_rules=only_rules)
     apply_netlist_gate(hits, loose_unknowns, drc)
     input_display = _display_path(Path(args.project))
     out_display = _display_path(out)
@@ -500,6 +557,14 @@ def cmd_review(args) -> int:
                 "ignored_sections", []
             ),
         }
+    if review_scope:
+        payload["partial"] = True
+        payload["scope"] = {
+            "rules": review_scope.get("rules"),
+            "target_nets": review_scope.get("target_nets"),
+            "label": review_scope.get("label"),
+            "whole_board_confirmed": False,
+        }
     if drc is not None:
         payload["drc_all_green"] = report["summary"]["drc"]["all_green"]
     _emit(payload)
@@ -523,6 +588,16 @@ def build_parser() -> argparse.ArgumentParser:
         "describe", help="infer what the board does from the project and list confirmation questions"
     )
     p_desc.add_argument("project", help=".eprj3 folder or index file")
+    p_desc.add_argument(
+        "--rule", action="append",
+        help="single-item focus: target rule id(s) such as R-004 (repeatable or comma-separated); "
+             "only related blocks/questions are included in confirmation_scope",
+    )
+    p_desc.add_argument(
+        "--net", action="append",
+        help="with --rule: target net or DESIGNATOR.PIN / pin name for a focused check "
+             "(e.g. NRST or U1.NRST); recorded as target facts in confirmation_scope",
+    )
     p_desc.add_argument("--out", help="output directory (default: out/describe)")
     p_desc.set_defaults(func=cmd_describe)
 

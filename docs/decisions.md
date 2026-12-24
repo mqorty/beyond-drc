@@ -297,6 +297,16 @@
 - 新增 `tests/test_v025_review.py` 20 项；全量 518→538 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK；版本 0.25.0。
 - 仍未做：整板主功能结构化更正、单项确认模式、反馈分压支路与普通上拉用途区分（评审 §四下一功能版）；仅 pullups 有独立要求分母；自然语言规格自动解析、U2.CT 手册时间窗交互与 Agent 对照实验未建；R-025 不识别圆弧半径/倒角；不计算欧姆级阻抗。
 
+## D-041 v0.26.0 功能版：整板主功能结构化更正、单项确认模式与反馈分压区分（2026-12-24）
+
+- 依据 v0.23/v0.24 评审「随后的功能版」：支持按目标规则确认；允许用户更正整板用途；区分反馈支路与普通上拉。仍 25 条规则。
+  1. **反馈分压候选**：`describe` 收集 IC 的 `FB/VFB/ADJ` 引脚网络为 `fb_nets`；电阻一端接反馈网络、另一端为地/轨/输出网络时记入 `passives.feedback_dividers[]`（`feedback_net/other_net/side=ground|rail/purpose=feedback_divider/feedback_pins`），不进入 `pullups/pulldowns`；无源块输出「反馈分压候选（FB/ADJ 反馈脚，不计作普通上拉/下拉；设定电压未计算，缺基准/手册事实）」及证据。开关稳压器追踪 `SW/LX/PIN` 经电感（`role=inductor`）到输出轨，写 `sw_net/vout_net/output_trace` 并参与轨道来源；`intent` 由 `passives.pullups` 派生 observed 时自然不含反馈分压。
+  2. **单项确认范围**：`describe_facts(..., focus_rules, target_nets)` 由 `RULE_FOCUS_AREAS` 选相关块区（R-004={power,passive,control}），`target_nets` 解析网络名/`位号.引脚`/唯一引脚名（F103 `NRST`/`U1.NRST`→`$1N16`）并生成 `confirmation_scope{rule_focus,rules,rule_areas,target_nets,target_facts,in_scope_blocks,out_of_scope_blocks,required_questions,skipped_questions,partial=true,whole_board_confirmed=false,label,note}`；块标 `confirmation_scope`，问题仅保留范围块（公开 fixture R-004+RESET# 8→3 问、F103 2 问）；`condition` 允许空问题集。CLI 新增 `describe --rule`（可重复/逗号分隔）与 `--net`（须配 --rule）。`apply_answers`/`answers_template` 记录 `confirmation.scope/partial` 并在模板写 `confirmation_scope`；`answers` 允许并校验该字段。`intent.build_intent_plan` 按 `RULE_INTENT_KINDS` 过滤数值问题（R-004 为 0）并按目标网络过滤 observed 上拉；`review`/`run_rules(only_rules=...)` 只执行目标规则，其余 `status=out_of_scope`（coverage `rules_out_of_scope`），报告标题「功能假设（局部范围已确认：R-004；不代表整板）」、展示目标网络连接事实与范围约束。
+  3. **整板主功能更正**：`_validate_correction_doc` 新增 `kind=board_main_function`，要求关联整板功能块（B-01）问题与 mismatch、`target` 为 `{field:main_function}`（兼容 scope/block 校验）、`value` 为字符串或 `{main_function, devices?, note?}`（devices 须在功能假设器件清单内）、保留 quote/source；未知 kind 错误明确列暂停结论、仍可回答的工程事实与恢复条件。`describe_facts` 接收 board correction 后重算 headline、`summary.main_function`、`main_function{label,inferred_label,source,correction_id,devices,quote,note,evidence}`、整板块语句与 `main_function_correction` + BF-E 证据；不改写 power/interfaces/device_roles/clocks/引脚/网络事实。`apply_corrections` 记录 `field=summary.main_function`、value/value_label、result 前后标签与 devices、impact.main_function。
+  4. **只重问受影响问题**：`apply_corrections` 比较新旧问题块/claim，未变且有上次答复者写入 `carried_over_answers[]`（含原答案/claim/carried_from_digest/原因），其余写 `affected_questions[]`；`answers_template` 只列受影响问题并单列 `carried_over` 与说明；`apply_answers` 允许仅答受影响项并合并携带答案（确认记录标 `carried_over=true`），允许模板复制时保留 `carried_over/confirmation_scope` 字段；完整作答仍兼容；`confirmation_scope` 存在时纳入 confirmation digest 与 hypothesis_revision。实测模拟前端（本地）：标题从 RT9013 改为「模拟信号调理板（用户更正 K-01；关联器件 U5、U7、U9）」，仅重问 C-01，其余 3 问沿用；CLI fixture 流程同样只重问 C-01。
+- 新增 `tests/test_v026_function.py` 17 项；全量 538→555 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK；版本 0.26.0。
+- 仍未做：自然语言主功能/更正解析（需结构化 JSON）；仅 pullups 有独立要求分母；R-019~025 与器件物理/热/EMC 未扩展；U2.CT 手册时间窗交互与 Agent 对照实验未建。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

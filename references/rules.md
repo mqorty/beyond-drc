@@ -68,6 +68,13 @@
 - 几何能力限定为已标定的双层正片板（层 1/2）：焊盘轮廓按旋转后标称尺寸（R-016 精确、R-017 SAT；非矩形仅包围盒并降 P2 inferred），POURED 多铜岛/孔洞奇偶与描边拆分，ARC 弦高 ≤0.01mm；缺坐标/缺失宽高/不可解析图元记未知项并阻断 `exact_simple`。
 - 结论限定在本版本规则与已读取数据范围内；单工程只支持一个有效（非空）PCB 板，多个非空 PCB 板直接报错。
 
+## v0.26 补充约定（按需参考）
+
+- **反馈分压候选 vs 普通上/下拉**：接在 IC 反馈脚（`FB/VFB/ADJ` 系列）网络与输出轨/地/输出网络之间的电阻记入 `passives.feedback_dividers[]`，不再进入 `pullups/pulldowns`；无源块明确标注「反馈分压候选…不计作普通上拉/下拉；设定电压未计算，缺基准/手册事实」。开关稳压器沿 `SW/LX → 电感 → 输出轨` 追踪并写 `output_trace`。`intent` 的 observed 上拉派生不包含反馈分压电阻。
+- **单项确认范围**：`describe --rule R-004 [--net U1.NRST]` 只纳入与目标规则相关块区的问题（公开板 8→3 问；F103 复位上拉 2 问）；`confirmation_scope` 记录规则、目标网络连接事实（`target_facts`：引脚、电阻连接、候选轨、证据）、已确认/未确认块与 partial/whole_board_confirmed=false。`review` 只执行目标规则，其余 `out_of_scope`；报告标题写明局部范围且不抬升为整板确认。`intent` 只派生目标网络 observed 上拉并只问相关数值问题（R-004 为 0 问）。
+- **整板主功能更正**：`kind=board_main_function`，`target={"field":"main_function"}`，`value` 为字符串或 `{main_function, devices?, note?}`（`devices` 须在功能假设器件清单内），`quote` 保留用户原话。仅改标题/整板块语句/`main_function` 与证据，不改动引脚/网络/电源树/接口/角色事实；`corrections_applied` 记录 `field=summary.main_function` 与前后标签。
+- **只重问受影响问题**：更正后未变块的问题/断言沿用上次确认（`carried_over_answers`），模板仅列 `affected_questions` 并附 `carried_over`；只答受影响问题即可重新确认（完整作答仍兼容）。未知更正类型会列出暂停结论、仍可回答的工程事实和恢复条件。
+
 ## v0.25 补充约定（按需参考）
 
 - **R-004 数值与搜索**：电阻值（含 `4.02k`、`4k02`）与 `min_ohm/max_ohm` 边界都用精确十进制有理数（`Fraction`）解析，4020Ω 三写法不与 4020 边界冲突；1.00–10.00kΩ 十进制步进输入无浮点误报。支路由直接两端电阻或“内部网表成员恰为相邻两只电阻”的任意长度串联链构成；迭代枚举全部源→目标简单路径（不是固定深度/32 条截断），8/9 长链与 33 条并联支路均计入。`PULLUP_MAX_PATHS/STEPS/EDGES` 预算耗尽时记 `unverified` 并保留已找到路径与原因，不能由此证明缺支路或等效值满足/违规。只检查相关路径上的 Value 冲突/装配状态；隔离网络中的无关电阻冲突只保留 project 全局提示，不降低本条可信度。

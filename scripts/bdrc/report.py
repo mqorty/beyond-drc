@@ -391,6 +391,11 @@ def _requirements_summary(facts, drc, link_map, evidence_id, run_state=None) -> 
             f"工程观测声明 {observed_total} 条（仅现状，不计入分母）。"
         )
     note = f"{note} {scope_note}"
+    if run_state is not None and run_state.get("out_of_scope"):
+        note = (
+            "本次为局部范围确认（目标规则不含 R-004）：未核对上拉独立要求，以下计数为 0，"
+            "不代表已通过或整板无问题。"
+        )
     if run_state is not None:
         origin_info = run_state.get("origins") or {}
         comparison = run_state.get("comparison")
@@ -736,6 +741,12 @@ def build_report(
             "unresolved_questions": conf.get("unresolved_questions") or [],
             "prior_confirmation": board_function.get("prior_confirmation"),
             "after_corrections": bool(board_function.get("corrections_applied")),
+            "main_function": board_function.get("main_function"),
+            "confirmation_scope": board_function.get("confirmation_scope"),
+            "carried_over_questions": [
+                c.get("question") for c in (board_function.get("carried_over_answers") or [])
+                if isinstance(c, dict)
+            ],
         }
     bf_mismatch = bool(bf_section and bf_section["status"] == "revised")
     actionable = counts["P0"] + counts["P1"] + counts["P2"] > 0 or drc_blocking or bf_mismatch
@@ -775,6 +786,12 @@ def build_report(
                     "mismatches": len(bf_section["mismatches"]),
                     "unresolved_blocks": len(bf_section["unresolved_blocks"]),
                     "corrections_applied": len(bf_section["corrections_applied"]),
+                    "partial": bool(
+                        (bf_section.get("confirmation_scope") or {}).get("partial")
+                    ),
+                    "scope_rules": list(
+                        (bf_section.get("confirmation_scope") or {}).get("rules") or []
+                    ),
                 }
                 if bf_section
                 else None
@@ -809,6 +826,7 @@ def build_report(
                 "rules_evaluated": sum(1 for r in rule_runs if r["status"] in ("evaluated", "evaluated_with_unknowns")),
                 "rules_abstained": sum(1 for r in rule_runs if r["status"] == "abstained"),
                 "rules_not_configured": sum(1 for r in rule_runs if r["status"] == "not_configured"),
+                "rules_out_of_scope": sum(1 for r in rule_runs if r["status"] == "out_of_scope"),
                 "rules_with_findings": sum(1 for r in rule_runs if r["findings"]),
                 "rules_with_unknowns": sum(1 for r in rule_runs if r["unknowns"]),
                 "components": (facts.get("project", {}).get("stats") or {}).get("components", 0),
@@ -966,15 +984,25 @@ def render_markdown(report: dict, facts: dict) -> str:
 
     bf_sec = report.get("board_function")
     if bf_sec:
+        bf_scope = bf_sec.get("confirmation_scope")
+        bf_partial = bool(isinstance(bf_scope, dict) and bf_scope.get("partial"))
         if bf_sec.get("status") == "confirmed":
-            lines.append("## 功能假设（已达成一致）")
+            if bf_partial:
+                scope_rule_text = "、".join(bf_scope.get("rules") or [])
+                lines.append(
+                    f"## 功能假设（局部范围已确认：{scope_rule_text}；不代表整板）"
+                )
+            else:
+                lines.append("## 功能假设（已达成一致）")
         else:
             lines.append("## 功能假设（已答复，尚未达成一致）")
         lines.append("")
         lines.append(f"- 一句话：{bf_sec.get('headline')}")
         mismatches = bf_sec.get("mismatches") or []
         status_note = (
-            "用户认可"
+            "用户认可（局部范围）"
+            if bf_sec.get("status") == "confirmed" and bf_partial
+            else "用户认可"
             if bf_sec.get("status") == "confirmed"
             else f"有 {len(mismatches)} 处与用户答复不一致，先核对"
         )
@@ -988,6 +1016,38 @@ def render_markdown(report: dict, facts: dict) -> str:
             f"/{len(bf_sec.get('questions') or [])}；推断块 "
             f"{sum(1 for b in bf_sec.get('blocks') or [] if b.get('channel') == 'inferred')} 个"
         )
+        if bf_partial:
+            lines.append(
+                f"- 局部确认范围：{bf_scope.get('label') or '、'.join(bf_scope.get('rules') or [])}；"
+                f"已确认块 {len(bf_scope.get('in_scope_blocks') or [])} 个，"
+                f"未确认（out_of_scope）块 {len(bf_scope.get('out_of_scope_blocks') or [])} 个"
+            )
+            lines.append(
+                "- 范围约束：未确认块不得当成已确认；本次结论只覆盖目标规则，"
+                "不得表述为整板功能已确认或整板合格。"
+            )
+            for target in bf_scope.get("target_facts") or []:
+                conns = "、".join(
+                    f"{c.get('designator')}({c.get('value') or '值未知'}, →{c.get('other_net')} [{c.get('to')}])"
+                    for c in target.get("resistor_connections") or []
+                ) or "无"
+                lines.append(
+                    f"- 目标网络 {target.get('net')}（请求 {target.get('requested')}，"
+                    f"解析方式 {target.get('resolved_via')}）：引脚 {'、'.join(target.get('pins') or []) or '无'}；"
+                    f"电阻连接 {conns}；候选电源轨 {'、'.join(target.get('rail_candidates') or []) or '未识别'}"
+                )
+        mf_sec = bf_sec.get("main_function") or {}
+        if mf_sec.get("source") == "user_correction":
+            lines.append(
+                f"- 整板主功能（用户更正 {mf_sec.get('correction_id')}）：{mf_sec.get('label')}；"
+                f"关联器件 {'、'.join(mf_sec.get('devices') or []) or '未指定'}；"
+                f"原推断「{mf_sec.get('inferred_label')}」"
+            )
+        if bf_sec.get("carried_over_questions"):
+            lines.append(
+                "- 沿用上次确认（未变块，无需重答）："
+                + "、".join(bf_sec["carried_over_questions"])
+            )
         if bf_sec.get("unresolved_blocks"):
             lines.append(
                 "- 尚未解决的块："
@@ -1043,6 +1103,7 @@ def render_markdown(report: dict, facts: dict) -> str:
         "evaluated": "已检查",
         "evaluated_with_unknowns": "已检查(含未知)",
         "abstained": "弃判",
+        "out_of_scope": "范围外(未确认)",
     }
     for run in report["rule_runs"]:
         lines.append(
@@ -1053,7 +1114,13 @@ def render_markdown(report: dict, facts: dict) -> str:
     lines.append(
         f"规则状态：共 {coverage['rules_total']} 条，已配置 {coverage['rules_configured']} 条"
         f"（其中已检查 {coverage['rules_evaluated']} 条、弃判 {coverage['rules_abstained']} 条），"
-        f"未配置 {coverage['rules_not_configured']} 条；"
+        f"未配置 {coverage['rules_not_configured']} 条"
+        + (
+            f"、范围外(未确认) {coverage.get('rules_out_of_scope', 0)} 条"
+            if coverage.get("rules_out_of_scope")
+            else ""
+        )
+        + "；"
         f"{coverage['rules_with_findings']} 条有发现，{coverage['rules_with_unknowns']} 条含未知项；"
         f"未知项 {counts['unknowns']} 项（见文末清单）。"
     )

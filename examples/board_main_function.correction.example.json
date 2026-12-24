@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "project": {"digest": "sha256:<与 board_function.confirmed.json project.digest 相同>"},
+  "board_function": {"confirmation_digest": "sha256:<revised confirmation.digest>"},
+  "corrections": [
+    {
+      "question": "C-01",
+      "block": "B-01",
+      "kind": "board_main_function",
+      "target": {"field": "main_function"},
+      "value": {
+        "main_function": "模拟信号调理板",
+        "devices": ["U5", "U7", "U9"],
+        "note": "U8 仅负责供电，不代表整板主功能"
+      },
+      "quote": "这是一块模拟信号调理板，U8 仅负责供电",
+      "source": "user"
+    }
+  ],
+  "_note": "整板主功能结构化更正示例：仅改功能解释/标题与关联器件，不改写引脚/网络/电源树/接口事实；未变块答案沿用，只重问受影响问题。"
+}

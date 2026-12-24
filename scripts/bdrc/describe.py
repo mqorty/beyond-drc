@@ -106,6 +106,86 @@ _PROTECTION_HINTS = (
     "SRV05", "SP0503", "PTC", "MF-USMF", "FUSE",
 )
 
+# Block areas relevant to each rule for focused ("single-item") confirmation.
+RULE_FOCUS_AREAS = {
+    "R-001": ("power", "decoupling"),
+    "R-002": ("control", "interface"),
+    "R-003": ("interface",),
+    "R-004": ("power", "passive", "control"),
+    "R-005": ("power", "interface"),
+    "R-006": ("power", "interface", "clock"),
+    "R-007": ("power", "interface", "protection"),
+    "R-008": ("power", "interface"),
+    "R-009": ("power", "control", "clock"),
+    "R-010": ("power", "control"),
+    "R-011": ("power", "control"),
+    "R-012": ("power", "interface", "protection"),
+    "R-013": ("power", "interface", "protection"),
+    "R-014": ("power", "interface"),
+    "R-015": ("power", "decoupling"),
+    "R-016": ("power",),
+    "R-017": ("power", "interface", "protection", "passive"),
+    "R-018": ("power", "interface"),
+    "R-019": ("interface", "differential", "clock", "control"),
+    "R-020": ("interface", "differential", "clock", "control"),
+    "R-021": ("interface", "differential", "clock", "control"),
+    "R-022": ("interface", "differential", "clock", "control"),
+    "R-023": ("interface", "differential", "clock", "control"),
+    "R-024": ("interface", "differential", "clock", "control"),
+    "R-025": ("interface", "differential", "clock", "control"),
+}
+
+# Intent question kinds relevant to each rule (focused confirmation mode).
+_ALL_INTENT_KINDS = ("rail_voltage", "signal_high_v", "rc_reset", "role_supply_domain")
+RULE_INTENT_KINDS = {
+    "R-001": (),
+    "R-002": (),
+    "R-003": (),
+    "R-004": (),
+    "R-005": ("rail_voltage",),
+    "R-006": ("rail_voltage", "signal_high_v", "role_supply_domain"),
+    "R-007": ("rail_voltage", "signal_high_v", "role_supply_domain"),
+    "R-008": ("rail_voltage", "role_supply_domain"),
+    "R-009": (),
+    "R-010": ("rail_voltage", "signal_high_v", "role_supply_domain"),
+    "R-011": ("rc_reset",),
+    "R-012": ("rail_voltage",),
+    "R-013": ("rail_voltage",),
+    "R-014": ("rail_voltage",),
+    "R-015": ("rail_voltage",),
+    "R-016": ("rail_voltage",),
+    "R-017": (),
+    "R-018": (),
+    "R-019": (),
+    "R-020": (),
+    "R-021": (),
+    "R-022": (),
+    "R-023": (),
+    "R-024": (),
+    "R-025": (),
+}
+
+
+def focus_intent_kinds(rules):
+    """Intent question kinds relevant to scoped rule ids; None = all."""
+    if not rules:
+        return None
+    allowed = set()
+    for rule in rules:
+        if rule in RULE_INTENT_KINDS:
+            allowed.update(RULE_INTENT_KINDS[rule])
+        else:
+            allowed.update(_ALL_INTENT_KINDS)
+    return allowed
+
+
+def focus_rules_from_bf(bf):
+    scope = (bf or {}).get("confirmation_scope")
+    if isinstance(scope, dict) and scope.get("mode") == "rule_focus":
+        rules = [r for r in (scope.get("rules") or []) if isinstance(r, str)]
+        return rules or None
+    return None
+
 
 # ---------------------------------------------------------------------------
 # small helpers
@@ -181,6 +261,7 @@ _SUPERVISOR_ONLY_PINS = {"SENSE", "CT", "MR", "MRST", "WDI"}
 _POWER_IN_PINS = {"VIN", "VI", "IN"}
 _POWER_OUT_PINS = {"VOUT", "VO", "OUT"}
 _GPIO_PIN_RE = re.compile(r"^(?:P[A-K]\d+|GPIO\d+|IO\d+)$")
+_FEEDBACK_PIN_RE = re.compile(r"^(?:(?:FB|VFB)\d*|(?:ADJ|VADJ)\d*)$")
 
 
 _REFERENCE_PART_RE = re.compile(r"(?:^|[^A-Z])(?:REF\d|ADR\d|LM40|TL43|MAX60|ISL21|LT10\d)")
@@ -406,7 +487,7 @@ class _Evidence:
 # describe
 
 
-def describe_facts(facts, input_display="", corrections=None) -> dict:
+def describe_facts(facts, input_display="", corrections=None, focus_rules=None, target_nets=None) -> dict:
     ev = _Evidence()
     project = facts.get("project") or {}
     comps = {c["designator"]: c for c in (facts.get("components") or [])}
@@ -414,11 +495,25 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
     role = {d: _role(d) for d in comps}
     ground_nets = {n for n in (facts.get("nets") or {}) if _is_ground(n)}
     corr_by_target = {}
+    main_corr = None
     for corr in corrections or []:
+        if corr.get("kind") == "board_main_function":
+            main_corr = corr
+            continue
         target = corr.get("target") or {}
         iface, net = target.get("interface"), target.get("net")
         if iface and net:
             corr_by_target[(iface, net)] = corr
+    focus_list = None
+    if focus_rules:
+        from .rules import RULES
+        valid_rules = {r.id for r in RULES}
+        focus_list = sorted({str(r).strip() for r in focus_rules if str(r).strip()})
+        unknown_rules = [r for r in focus_list if r not in valid_rules]
+        if not focus_list or unknown_rules:
+            raise ValueError(
+                f"未知目标规则：{', '.join(unknown_rules) or '（空）'}；可选值：{', '.join(sorted(valid_rules))}"
+            )
 
     net_nodes = {}
     for designator in sorted(comps, key=natural_key):
@@ -435,6 +530,54 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
                 )
                 if _is_ground(net):
                     ground_nets.add(net)
+
+    def _resolve_target_nets(requested):
+        resolved = []
+        seen = set()
+        net_set = set(net_nodes)
+        for raw in requested or []:
+            token = str(raw or "").strip()
+            if not token:
+                continue
+            net = None
+            via = "net_name"
+            if token in net_set:
+                net = token
+            elif "." in token:
+                des, pin_ref = token.split(".", 1)
+                comp = comps.get(des)
+                if comp is not None:
+                    for pin in comp.get("pins") or []:
+                        if (
+                            str(pin.get("pad")) == pin_ref
+                            or _norm_pin(pin.get("pin")) == _norm_pin(pin_ref)
+                        ) and pin.get("net"):
+                            net = pin["net"]
+                            via = f"pin:{token}"
+                            break
+            else:
+                matches = []
+                for des in sorted(comps, key=natural_key):
+                    for pin in comps[des].get("pins") or []:
+                        if _norm_pin(pin.get("pin")) == _norm_pin(token) and pin.get("net"):
+                            if pin["net"] not in [m[0] for m in matches]:
+                                matches.append((pin["net"], f"{des}.{pin.get('pin') or pin.get('pad')}"))
+                if len(matches) == 1:
+                    net, label = matches[0]
+                    via = f"pin_name:{label}"
+                elif len(matches) > 1:
+                    raise ValueError(
+                        f"目标引脚名 {token!r} 对应多个网络：{', '.join(m[0] for m in matches)}；请改用完整网络名或 位号.引脚"
+                    )
+            if net is None:
+                raise ValueError(f"无法解析目标网络/引脚 {token!r}：不在当前工程网表或引脚名中")
+            if net in seen:
+                continue
+            seen.add(net)
+            resolved.append({"requested": raw, "net": net, "resolved_via": via})
+        return resolved
+
+    resolved_target_nets = _resolve_target_nets(target_nets)
 
     def net_ev(net):
         nodes = net_nodes.get(net) or []
@@ -539,6 +682,30 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
             "delay_net": net_of("CT") if kind == "voltage_supervisor" else None,
             "role_candidates": role_candidates,
         }
+        if kind == "switching_regulator":
+            sw_net = net_of("SW", "LX", "PH")
+            device["sw_net"] = sw_net
+            if sw_net and not device.get("vout_net"):
+                # follow switch node through an inductor to the output rail
+                for other_d in sorted(comps, key=natural_key):
+                    if role[other_d] != "inductor":
+                        continue
+                    inets = []
+                    for pin in comps[other_d].get("pins") or []:
+                        net = pin.get("net")
+                        if net and net not in inets:
+                            inets.append(net)
+                    if len(inets) == 2 and sw_net in inets:
+                        traced = inets[1] if inets[0] == sw_net else inets[0]
+                        if not _is_ground(traced):
+                            device["vout_net"] = traced
+                            device["output_trace"] = {
+                                "from": sw_net,
+                                "inductor": other_d,
+                                "to": traced,
+                                "evidence": [comp_ev(other_d), net_ev(sw_net), net_ev(traced)],
+                            }
+                            break
         evidence = [comp_ev(designator)]
         for key in ("vin_net", "vout_net", "enable_net", "reset_net", "sense_net", "delay_net"):
             if device.get(key):
@@ -604,7 +771,24 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
         return net in rail_nets or _rail_like_name(net)
 
     # --- passive bookkeeping ----------------------------------------------
+    # Feedback networks (FB/VFB/ADJ pin) are voltage dividers, not signal
+    # pull-ups/pull-downs: distinguish their use from ordinary rail resistors.
+    fb_nets = set()
+    fb_pin_owners = {}
+    for designator in sorted(comps, key=natural_key):
+        if role[designator] != "ic":
+            continue
+        for pin in comps[designator].get("pins") or []:
+            norm = _norm_pin(pin.get("pin"))
+            net = pin.get("net")
+            if net and _FEEDBACK_PIN_RE.match(norm):
+                fb_nets.add(net)
+                fb_pin_owners.setdefault(net, []).append(f"{designator}.{pin.get('pin') or pin.get('pad')}")
+    output_nets = {
+        d.get("vout_net") for d in power_devices if d.get("vout_net")
+    } | rail_nets
     pullups, pulldowns, series, series_adj, two_net_passives = [], [], [], {}, []
+    feedback_dividers = []
     for designator in sorted(comps, key=natural_key):
         if role[designator] not in ("resistor", "ferrite_bead", "inductor"):
             continue
@@ -616,6 +800,22 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
             two_net_passives.append((designator, a, b))
         value = comps[designator].get("value")
         a_ground, b_ground = _is_ground(a), _is_ground(b)
+        if role[designator] == "resistor" and (a in fb_nets or b in fb_nets):
+            fb_net = a if a in fb_nets else b
+            other = b if fb_net == a else a
+            if _is_ground(other) or is_rail_net(other) or other in output_nets:
+                feedback_dividers.append(
+                    {
+                        "designator": designator,
+                        "value": value,
+                        "feedback_net": fb_net,
+                        "other_net": other,
+                        "side": "ground" if _is_ground(other) else "rail",
+                        "purpose": "feedback_divider",
+                        "feedback_pins": sorted(fb_pin_owners.get(fb_net) or []),
+                    }
+                )
+                continue
         if a_ground or b_ground:
             other = b if a_ground else a
             if role[designator] == "resistor" and not _is_ground(other):
@@ -1248,6 +1448,48 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
             f"{comps[main].get('manufacturer_part') or comps[main].get('value') or '器件'}"
             f"（{main}{role_suffix}）"
         )
+    inferred_main_label = main_label
+    headline_prefix = f"{main_label}核心板"
+    main_function = {
+        "label": inferred_main_label,
+        "inferred_label": inferred_main_label,
+        "source": "inferred_from_project",
+        "correction_id": None,
+        "devices": [core_ics[0]] if core_ics else [],
+        "quote": None,
+        "note": None,
+    }
+    main_corr_evidence = None
+    if main_corr:
+        value = main_corr.get("value")
+        if isinstance(value, str):
+            value = {"main_function": value, "devices": []}
+        if not isinstance(value, dict):
+            value = {}
+        corrected_label = str(value.get("main_function") or "").strip()
+        if corrected_label:
+            devices = [str(d) for d in (value.get("devices") or []) if str(d).strip()]
+            kid = main_corr.get("id") or "K-??"
+            quote = str(main_corr.get("quote") or "")
+            main_corr_evidence = ev.ref(
+                f"user_correction:{kid}",
+                f"用户更正 {kid}（整板主功能）：{quote}",
+                f"board_main_function={corrected_label}; devices={','.join(devices) or '-'}",
+            )
+            device_note = f"；关联器件 {'、'.join(devices)}" if devices else ""
+            main_label = f"{corrected_label}（用户更正 {kid}{device_note}）"
+            headline_prefix = main_label
+            main_function = {
+                "label": corrected_label,
+                "inferred_label": inferred_main_label,
+                "source": "user_correction",
+                "correction_id": kid,
+                "devices": devices,
+                "quote": quote,
+                "note": value.get("note"),
+                "source_ref": main_corr.get("source"),
+                "evidence": [main_corr_evidence],
+            }
     external_rails = [r["net"] for r in rails if r["class"] == "external"]
     internal_rails = [r["net"] for r in rails if r["class"] == "internal"]
     unknown_rails = [r["net"] for r in rails if r["class"] == "unknown"]
@@ -1267,7 +1509,7 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
     if unknown_rails:
         extra_rail_bits.append(f"{len(unknown_rails)} 个未识别来源轨")
     headline = (
-        f"{main_label}核心板：接口 {len(interfaces)} 个"
+        f"{headline_prefix}：接口 {len(interfaces)} 个"
         + (f"（{'；'.join(iface_short)}）" if iface_short else "")
         + f"，供电轨 {'/'.join(external_rails) or '未识别'}"
         + (f"（另 {'，'.join(extra_rail_bits)}）" if extra_rail_bits else "")
@@ -1282,9 +1524,21 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
     for rail in rails:
         if rail["class"] == "external":
             headline_evidence.append(net_ev(rail["net"]))
+    if main_corr_evidence:
+        headline_evidence.append(main_corr_evidence)
     add_block(
         "topology", "整板功能", headline, "inferred", "medium", headline_evidence, ask=True
     )
+    if main_corr:
+        blocks[-1]["main_function_correction"] = {
+            "id": main_function.get("correction_id"),
+            "label": main_function.get("label"),
+            "devices": list(main_function.get("devices") or []),
+            "quote": main_function.get("quote"),
+            "source": main_function.get("source_ref"),
+            "note": main_function.get("note"),
+            "evidence": list(main_function.get("evidence") or []),
+        }
 
     for interface in interfaces:
         parts = []
@@ -1470,6 +1724,17 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
             "串行电阻："
             + "、".join(f"{p['designator']} {p['value'] or ''}（{p['nets'][0]}–{p['nets'][1]}）" for p in series)
         )
+    if feedback_dividers:
+        passive_parts.append(
+            "反馈分压候选（FB/ADJ 反馈脚，不计作普通上拉/下拉；设定电压未计算，缺基准/手册事实）："
+            + "、".join(
+                f"{p['designator']} {p['value'] or ''}"
+                f"（{p['feedback_net']}↔{p['other_net']}，"
+                + ("下臂到地" if p["side"] == "ground" else "上臂到输出/轨")
+                + "）"
+                for p in feedback_dividers
+            )
+        )
     if passive_parts:
         passive_evidence = []
         for item in pullups + pulldowns:
@@ -1477,8 +1742,12 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
             passive_evidence.append(net_ev(item["net"]))
         for item in series:
             passive_evidence.append(comp_ev(item["designator"]))
+        for item in feedback_dividers:
+            passive_evidence.append(comp_ev(item["designator"]))
+            passive_evidence.append(net_ev(item["feedback_net"]))
+            passive_evidence.append(net_ev(item["other_net"]))
         add_block(
-            "passive", "无源网络（上拉/下拉/串阻）", "；".join(passive_parts) + "。",
+            "passive", "无源网络（上拉/下拉/串阻/反馈分压）", "；".join(passive_parts) + "。",
             "deterministic", "high", passive_evidence, ask=False
         )
 
@@ -1491,8 +1760,117 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
             [e for p in differential_pairs for e in p["evidence"]], ask=True
         )
 
+    confirmation_scope = None
+    if focus_list:
+        areas = sorted({a for r in focus_list for a in RULE_FOCUS_AREAS.get(r, ())})
+        if not areas:
+            areas = sorted({b.get("area") for b in blocks if b.get("area")})
+        target_net_names = [item["net"] for item in resolved_target_nets]
+        in_scope = []
+        for block in blocks:
+            if block.get("area") not in areas:
+                continue
+            if target_net_names:
+                haystack = json.dumps(block, ensure_ascii=False)
+                if block.get("area") in ("power", "passive") or any(
+                    net in haystack for net in target_net_names
+                ):
+                    in_scope.append(block["id"])
+            else:
+                in_scope.append(block["id"])
+        in_scope_set = set(in_scope)
+        for block in blocks:
+            block["confirmation_scope"] = (
+                "in_scope" if block["id"] in in_scope_set else "out_of_scope"
+            )
+        original_questions = list(questions)
+        kept_questions = [q for q in original_questions if q.get("block") in in_scope_set]
+        skipped_questions = [
+            q["id"] for q in original_questions if q.get("block") not in in_scope_set
+        ]
+        questions[:] = kept_questions
+        target_facts = []
+        for item in resolved_target_nets:
+            net = item["net"]
+            nodes = sorted(
+                net_nodes.get(net) or [],
+                key=lambda n: (natural_key(n["designator"]), natural_key(n["pad"])),
+            )
+            pin_labels = [f"{n['designator']}.{n['pin'] or n['pad']}" for n in nodes]
+            resistor_connections = []
+            target_evidence = [net_ev(net)]
+            for des in sorted(comps, key=natural_key):
+                if role[des] != "resistor":
+                    continue
+                rnets = two_nets(des)
+                if len(rnets) != 2 or net not in rnets:
+                    continue
+                other = rnets[1] if rnets[0] == net else rnets[0]
+                if _is_ground(other):
+                    kind = "ground"
+                elif is_rail_net(other):
+                    kind = "rail"
+                elif other in fb_nets:
+                    kind = "feedback"
+                else:
+                    kind = "signal"
+                resistor_connections.append(
+                    {
+                        "designator": des,
+                        "value": comps[des].get("value"),
+                        "other_net": other,
+                        "to": kind,
+                    }
+                )
+                target_evidence.append(comp_ev(des))
+                target_evidence.append(net_ev(other))
+            rail_candidates = sorted(
+                {c["other_net"] for c in resistor_connections if c["to"] == "rail"},
+                key=natural_key,
+            )
+            target_facts.append(
+                {
+                    "requested": item["requested"],
+                    "net": net,
+                    "resolved_via": item["resolved_via"],
+                    "pins": pin_labels,
+                    "resistor_connections": resistor_connections,
+                    "rail_candidates": rail_candidates,
+                    "evidence": list(dict.fromkeys(target_evidence)),
+                }
+            )
+        target_text = (
+            "，目标网络 " + "、".join(t["net"] for t in target_facts)
+            if target_facts
+            else ""
+        )
+        confirmation_scope = {
+            "mode": "rule_focus",
+            "rules": focus_list,
+            "rule_areas": areas,
+            "target_nets": [t["net"] for t in target_facts],
+            "target_facts": target_facts,
+            "in_scope_blocks": in_scope,
+            "out_of_scope_blocks": [b["id"] for b in blocks if b["id"] not in in_scope_set],
+            "required_questions": [q["id"] for q in kept_questions],
+            "skipped_questions": skipped_questions,
+            "partial": True,
+            "whole_board_confirmed": False,
+            "label": "本次仅核对 " + "、".join(focus_list) + target_text + "（局部确认，不代表整板已确认）",
+            "note": (
+                "本次只确认与目标规则相关的事实：标为 in_scope 的块已纳入确认问题，"
+                "out_of_scope 块未确认；局部结果不得抬升为整板功能/整板合格结论。"
+            ),
+        }
+
     summary = {
         "headline": headline,
+        "main_function": {
+            "label": main_function.get("label"),
+            "source": main_function.get("source"),
+            "correction_id": main_function.get("correction_id"),
+            "devices": list(main_function.get("devices") or []),
+        },
         "blocks": len(blocks),
         "inferred_blocks": sum(1 for b in blocks if b["channel"] == "inferred"),
         "deterministic_blocks": sum(1 for b in blocks if b["channel"] == "deterministic"),
@@ -1540,7 +1918,12 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
         "interfaces": interfaces,
         "clocks": clocks,
         "control_nets": control_nets,
-        "passives": {"pullups": pullups, "pulldowns": pulldowns, "series": series},
+        "passives": {
+            "pullups": pullups,
+            "pulldowns": pulldowns,
+            "series": series,
+            "feedback_dividers": feedback_dividers,
+        },
         "device_roles": [
             {
                 "designator": d,
@@ -1553,6 +1936,8 @@ def describe_facts(facts, input_display="", corrections=None) -> dict:
         ],
         "protection": {"candidates": protection_candidates},
         "differential_pairs": differential_pairs,
+        "main_function": main_function,
+        "confirmation_scope": confirmation_scope,
         "unknowns": unknowns,
         "evidence": ev.items,
     }
@@ -1602,6 +1987,11 @@ def _confirmation_digest(bf, answers=None) -> str:
             ],
             key=lambda x: str(x["id"]),
         ),
+        **(
+            {"confirmation_scope": bf.get("confirmation_scope")}
+            if bf.get("confirmation_scope")
+            else {}
+        ),
         "answers": sorted(
             [
                 {
@@ -1624,6 +2014,11 @@ def hypothesis_revision(bf) -> str:
     payload = {
         "project": (bf.get("project") or {}).get("digest"),
         "headline": (bf.get("summary") or {}).get("headline"),
+        **(
+            {"confirmation_scope": bf.get("confirmation_scope")}
+            if bf.get("confirmation_scope")
+            else {}
+        ),
         "corrections": [
             {
                 "id": c.get("id"),
@@ -1665,8 +2060,27 @@ def validate_hypothesis(bf) -> None:
     qids = [q.get("id") for q in questions if isinstance(q, dict)]
     if len(qids) != len(questions) or any(not isinstance(qid, str) for qid in qids) or len(set(qids)) != len(qids):
         raise ValueError("questions 编号缺失或重复")
-    if not questions:
+    scope = bf.get("confirmation_scope")
+    scoped = isinstance(scope, dict) and scope.get("mode") == "rule_focus"
+    if not questions and not scoped:
         raise ValueError("board_function 没有问题清单，无法确认")
+    if scoped:
+        if not isinstance(scope.get("rules"), list) or not scope.get("rules"):
+            raise ValueError("confirmation_scope.rules 必须是非空数组")
+        required = [q.get("id") for q in questions if isinstance(q, dict)]
+        declared = scope.get("required_questions")
+        if isinstance(declared, list) and sorted(declared) != sorted(required):
+            raise ValueError("confirmation_scope.required_questions 与 problems 问题清单不一致")
+    carried = bf.get("carried_over_answers")
+    if carried is not None:
+        if not isinstance(carried, list):
+            raise ValueError("carried_over_answers 必须是数组")
+        qids_all = set(qids)
+        for item in carried:
+            if not isinstance(item, dict) or item.get("question") not in qids_all:
+                raise ValueError("carried_over_answers 含未知问题编号或格式非法")
+            if item.get("answer") not in ("yes", "no", "corrected"):
+                raise ValueError(f"{item.get('question')}: carried_over_answers.answer 非法")
     for question in questions:
         if not isinstance(question.get("claim"), str) or not question.get("claim"):
             raise ValueError(f"{question.get('id')}: 缺少 claim")
@@ -1698,12 +2112,24 @@ def apply_answers(bf, answers) -> dict:
     if not isinstance(answers, dict):
         raise ValueError("answers 顶层必须是 JSON 对象")
     extra = set(answers) - {
-        "schema_version", "project", "answers", "hypothesis_revision", "_status", "_note"
+        "schema_version", "project", "answers", "hypothesis_revision",
+        "confirmation_scope", "carried_over", "_status", "_note",
     }
     if extra:
         raise ValueError(f"answers 文件含未知字段：{sorted(extra)}")
     if answers.get("_status") == "unconfirmed_template":
         raise ValueError("answers 仍是未填写的模板（_status=unconfirmed_template）")
+    provided_scope = answers.get("confirmation_scope")
+    if provided_scope is not None:
+        bf_scope = bf.get("confirmation_scope") if isinstance(bf.get("confirmation_scope"), dict) else {}
+        if not isinstance(provided_scope, dict):
+            raise ValueError("answers.confirmation_scope 必须是对象")
+        for key in ("mode", "rules", "target_nets"):
+            if key in provided_scope and provided_scope.get(key) != bf_scope.get(key):
+                raise ValueError(
+                    f"answers.confirmation_scope.{key} 与当前功能假设的确认范围不一致："
+                    "请重新生成 answers.template.json"
+                )
     expected_revision = hypothesis_revision(bf)
     provided_revision = answers.get("hypothesis_revision")
     if bf.get("corrections_applied"):
@@ -1729,6 +2155,10 @@ def apply_answers(bf, answers) -> dict:
     if not isinstance(raw, dict):
         raise ValueError("answers 文件必须含 answers 对象")
     q_by_id = {q["id"]: q for q in bf["questions"]}
+    carried_map = {}
+    for item in bf.get("carried_over_answers") or []:
+        if isinstance(item, dict) and item.get("question") in q_by_id:
+            carried_map[item["question"]] = item
     unknown = sorted(set(raw) - set(q_by_id))
     if unknown:
         raise ValueError(f"answers 含未知问题编号：{unknown}")
@@ -1737,6 +2167,18 @@ def apply_answers(bf, answers) -> dict:
     for question in bf["questions"]:
         item = raw.get(question["id"])
         if item is None:
+            carried = carried_map.get(question["id"])
+            if carried is not None:
+                normalized.append(
+                    {
+                        "question": question["id"],
+                        "block": question.get("block"),
+                        "answer": carried["answer"],
+                        "correction": carried.get("correction"),
+                        "carried_over": True,
+                    }
+                )
+                continue
             missing.append(question["id"])
             continue
         if isinstance(item, str):
@@ -1761,6 +2203,7 @@ def apply_answers(bf, answers) -> dict:
                 "block": question.get("block"),
                 "answer": answer,
                 "correction": correction,
+                "carried_over": False,
             }
         )
     if missing:
@@ -1770,16 +2213,17 @@ def apply_answers(bf, answers) -> dict:
     confirmation_answers = []
     mismatches = []
     for question, answer in zip(bf["questions"], normalized):
-        confirmation_answers.append(
-            {
-                "question": question["id"],
-                "block": question.get("block"),
-                "claim": question.get("claim"),
-                "answer": answer["answer"],
-                "correction": answer["correction"],
-                "evidence": question.get("evidence") or [],
-            }
-        )
+        answer_record = {
+            "question": question["id"],
+            "block": question.get("block"),
+            "claim": question.get("claim"),
+            "answer": answer["answer"],
+            "correction": answer["correction"],
+            "evidence": question.get("evidence") or [],
+        }
+        if answer.get("carried_over"):
+            answer_record["carried_over"] = True
+        confirmation_answers.append(answer_record)
         if answer["answer"] in ("no", "corrected"):
             checks = [
                 "先核对本模块引用的工程数据（位号/型号/网络命名/引脚连接，见证据）；"
@@ -1820,6 +2264,9 @@ def apply_answers(bf, answers) -> dict:
         "unresolved_questions": sorted(m["question"] for m in mismatches),
         "after_corrections": bool(bf.get("corrections_applied")),
     }
+    if bf.get("confirmation_scope"):
+        confirmed["confirmation"]["scope"] = copy.deepcopy(bf["confirmation_scope"])
+        confirmed["confirmation"]["partial"] = True
     confirmed["confirmation"]["digest"] = _confirmation_digest(confirmed)
     return confirmed
 
@@ -1846,6 +2293,86 @@ def verify_confirmed(bf, facts) -> None:
 _CORRECTION_TOP_KEYS = {"schema_version", "project", "board_function", "corrections", "_note"}
 _CORRECTION_ENTRY_KEYS = {"question", "block", "kind", "target", "value", "quote", "source"}
 _CORRECTION_SOURCES = {"user", "datasheet", "measured", "other"}
+
+
+def _correction_value_label(entry_or_value, kind=None):
+    if isinstance(entry_or_value, dict) and ("value" in entry_or_value or "kind" in entry_or_value):
+        value = entry_or_value.get("value")
+        kind = entry_or_value.get("kind", kind)
+    else:
+        value = entry_or_value
+    if kind == "board_main_function":
+        if isinstance(value, dict):
+            label = value.get("main_function") or ""
+            devices = value.get("devices") or []
+            suffix = f"（关联器件 {'、'.join(devices)}）" if devices else ""
+            return f"整板主功能「{label}」{suffix}"
+        return f"整板主功能「{value}」"
+    if isinstance(value, str):
+        return _CORRECTION_DIRECTIONS.get(value, value)
+    return str(value)
+
+
+def _normalize_main_function_value(value):
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise ValueError("board_main_function 的 value 不能为空")
+        return {"main_function": text, "devices": []}
+    if not isinstance(value, dict):
+        raise ValueError(
+            "board_main_function 的 value 必须是字符串或对象 "
+            "{main_function, devices?, note?}"
+        )
+    extra = set(value) - {"main_function", "label", "description", "devices", "note"}
+    if extra:
+        raise ValueError(f"board_main_function.value 含未知字段：{sorted(extra)}")
+    text = value.get("main_function") or value.get("label") or value.get("description")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("board_main_function.value.main_function 必须是非空字符串")
+    devices = value.get("devices")
+    if devices is None:
+        devices = []
+    if not isinstance(devices, list):
+        raise ValueError("board_main_function.value.devices 必须是数组")
+    cleaned = []
+    for item in devices:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError("board_main_function.value.devices 每项必须是非空位号字符串")
+        if item.strip() not in cleaned:
+            cleaned.append(item.strip())
+    note = value.get("note")
+    if note is not None and not isinstance(note, str):
+        raise ValueError("board_main_function.value.note 必须是字符串")
+    result = {"main_function": text.strip(), "devices": cleaned}
+    if note is not None and note.strip():
+        result["note"] = note.strip()
+    return result
+
+
+def _known_designators(bf):
+    known = set()
+    for item in (bf.get("power") or {}).get("devices") or []:
+        if item.get("designator"):
+            known.add(str(item["designator"]))
+    for item in bf.get("device_roles") or []:
+        if item.get("designator"):
+            known.add(str(item["designator"]))
+    for item in bf.get("interfaces") or []:
+        if item.get("designator"):
+            known.add(str(item["designator"]))
+    for item in bf.get("clocks") or []:
+        if item.get("designator"):
+            known.add(str(item["designator"]))
+    passives = bf.get("passives") or {}
+    for key in ("pullups", "pulldowns", "series", "feedback_dividers"):
+        for item in passives.get(key) or []:
+            if isinstance(item, dict) and item.get("designator"):
+                known.add(str(item["designator"]))
+    for item in (bf.get("protection") or {}).get("candidates") or []:
+        if item.get("designator"):
+            known.add(str(item["designator"]))
+    return known
 
 
 def _validate_correction_doc(bf, doc):
@@ -1876,6 +2403,14 @@ def _validate_correction_doc(bf, doc):
     for block in bf.get("blocks") or []:
         if block.get("area") == "interface" and str(block.get("title") or "").startswith("接口 "):
             interface_block[str(block["title"])[3:]] = block.get("id")
+    top_block = None
+    for block in bf.get("blocks") or []:
+        if block.get("area") == "topology" and block.get("title") == "整板功能":
+            top_block = block.get("id")
+            break
+    if top_block is None and bf.get("blocks"):
+        top_block = bf["blocks"][0].get("id")
+    known_designators = _known_designators(bf)
     questions = {q.get("id"): q for q in bf.get("questions") or []}
     normalized = []
     for index, entry in enumerate(entries):
@@ -1896,10 +2431,12 @@ def _validate_correction_doc(bf, doc):
                 f"{where}.block={entry.get('block')!r} 与该问题所属块 {question.get('block')!r} 不一致"
             )
         kind = entry.get("kind")
-        if kind not in ("interface_power_direction",):
+        if kind not in ("interface_power_direction", "board_main_function"):
             raise ValueError(
-                f"{where}.kind={kind!r} 无法解析：当前仅支持 interface_power_direction；"
-                "相关结论保持暂停，不能把原假设继续当成已同意的输入"
+                f"{where}.kind={kind!r} 无法解析：当前仅支持 interface_power_direction 与 "
+                "board_main_function。暂停的结论：依赖该块的意图生成、参数化 review 与更正后继续流程；"
+                "仍可回答：工程事实（facts/工程级连通性检查）；恢复条件：改用受支持的结构化更正类型，"
+                "或按你的更正修改工程后重新 describe → confirm"
             )
         quote = entry.get("quote")
         if not isinstance(quote, str) or not quote.strip():
@@ -1910,6 +2447,45 @@ def _validate_correction_doc(bf, doc):
         target = entry.get("target")
         if not isinstance(target, dict):
             raise ValueError(f"{where}.target 必须是对象")
+        if kind == "board_main_function":
+            bad_target = set(target) - {"field", "scope", "block"}
+            if bad_target:
+                raise ValueError(f"{where}.target 含未知字段：{sorted(bad_target)}")
+            if not any(key in target for key in ("field", "scope", "block")):
+                raise ValueError(
+                    f"{where}.target 必须指明整板主功能对象（例如 {{\"field\": \"main_function\"}}）"
+                )
+            if target.get("field") not in (None, "main_function"):
+                raise ValueError(f"{where}.target.field 必须为 'main_function'")
+            if target.get("scope") not in (None, "board"):
+                raise ValueError(f"{where}.target.scope 必须为 'board'")
+            if target.get("block") not in (None, top_block):
+                raise ValueError(f"{where}.target.block 必须指向整板功能块 {top_block!r}")
+            if question.get("block") != top_block:
+                raise ValueError(
+                    f"{where}.question={qid!r} 所属块 {question.get('block')!r} 不是整板功能块 {top_block!r}；"
+                    "整板主功能更正只能关联整板功能问题"
+                )
+            value = _normalize_main_function_value(entry.get("value"))
+            if known_designators:
+                unknown_devices = [d for d in value["devices"] if d not in known_designators]
+                if unknown_devices:
+                    raise ValueError(
+                        f"{where}.value.devices 含不在功能假设器件清单中的位号：{unknown_devices}"
+                    )
+            normalized.append(
+                {
+                    "question": qid,
+                    "block": top_block,
+                    "kind": kind,
+                    "target": {"field": "main_function"},
+                    "value": value,
+                    "quote": quote.strip(),
+                    "source": source,
+                }
+            )
+            continue
+        # interface_power_direction (existing semantics)
         if set(target) - {"interface", "net"}:
             raise ValueError(f"{where}.target 含未知字段：{sorted(set(target) - {'interface', 'net'})}")
         interface_name = target.get("interface")
@@ -1950,6 +2526,8 @@ def _validate_correction_doc(bf, doc):
 
 def _corr_key(item):
     target = item.get("target") or {}
+    if item.get("kind") == "board_main_function" or target.get("field") == "main_function":
+        return ("board", "main_function")
     return (target.get("interface"), target.get("net"))
 
 
@@ -1988,7 +2566,7 @@ def apply_corrections(bf, corrections_doc, facts) -> dict:
         if key in seen_batch:
             if seen_batch[key] != entry["value"]:
                 raise ValueError(
-                    f"同一批次对 {key[0]}.{key[1]} 给出了冲突方向："
+                    f"同一批次对 {key[0]}.{key[1]} 给出了冲突方向/值："
                     f"{seen_batch[key]!r} 与 {entry['value']!r}（同一对象每次只能生效一个值）"
                 )
             continue
@@ -2021,8 +2599,8 @@ def apply_corrections(bf, corrections_doc, facts) -> dict:
             "block": entry["block"],
             "kind": entry["kind"],
             "target": copy.deepcopy(entry["target"]),
-            "value": entry["value"],
-            "value_label": _CORRECTION_DIRECTIONS[entry["value"]],
+            "value": copy.deepcopy(entry["value"]),
+            "value_label": _correction_value_label(entry),
             "quote": entry["quote"],
             "source": entry["source"],
         }
@@ -2037,13 +2615,27 @@ def apply_corrections(bf, corrections_doc, facts) -> dict:
         active_map[key] = record
 
     active_entries = sorted(active_map.values(), key=lambda c: str(c.get("id")))
+    prior_scope = bf.get("confirmation_scope") if isinstance(bf.get("confirmation_scope"), dict) else None
+    focus_rules = (
+        list(prior_scope.get("rules") or [])
+        if prior_scope and prior_scope.get("mode") == "rule_focus"
+        else None
+    )
+    target_nets = (
+        list(prior_scope.get("target_nets") or [])
+        if prior_scope and prior_scope.get("mode") == "rule_focus"
+        else None
+    )
     previous_labels = {
         i.get("designator"): i.get("label") for i in bf.get("interfaces") or []
     }
+    old_headline = (bf.get("summary") or {}).get("headline")
     base = describe_facts(
         facts,
         input_display=(bf.get("project") or {}).get("path") or "",
         corrections=active_entries,
+        focus_rules=focus_rules,
+        target_nets=target_nets,
     )
     label_after = {
         i.get("designator"): i.get("label") for i in base.get("interfaces") or []
@@ -2057,13 +2649,35 @@ def apply_corrections(bf, corrections_doc, facts) -> dict:
         record = copy.deepcopy(item)
         record.pop("superseded_by", None)
         record["id"] = item.get("id")
-        record["value_label"] = _CORRECTION_DIRECTIONS.get(
-            record.get("value"), record.get("value_label")
-        )
+        record["value_label"] = _correction_value_label(record)
         key = _corr_key(record)
-        record["field"] = f"interfaces.{key[0]}.power_pins[{key[1]}].direction"
         record["applied"] = True
         record["active"] = True
+        if record.get("kind") == "board_main_function":
+            record["field"] = "summary.main_function"
+            after_label = base.get("main_function") or {}
+            if record["id"] in new_ids:
+                before = (
+                    (bf.get("main_function") or {}).get("label")
+                    or old_headline
+                )
+            else:
+                before = (
+                    (record.get("result") or {}).get("label_before")
+                    or (bf.get("main_function") or {}).get("label")
+                    or old_headline
+                )
+            record["result"] = {
+                "interface": None,
+                "field": "main_function",
+                "label_before": before,
+                "label_after": after_label.get("label"),
+                "devices": list(after_label.get("devices") or []),
+                "quote": after_label.get("quote"),
+            }
+            effective.append(record)
+            continue
+        record["field"] = f"interfaces.{key[0]}.power_pins[{key[1]}].direction"
         if record["id"] in new_ids:
             before = previous_labels.get(key[0]) or base_labels.get(key[0])
         else:
@@ -2094,6 +2708,41 @@ def apply_corrections(bf, corrections_doc, facts) -> dict:
     out["corrections_applied"] = effective
     out["confirmed"] = False
     out["confirmation"] = None
+    old_questions_by_id = {q.get("id"): q for q in bf.get("questions") or []}
+    # Carry prior confirmation answers for blocks whose claims did not change,
+    # so only affected questions need re-confirmation; flat confirm still works.
+    old_answers = {
+        a.get("question"): a for a in old_conf.get("answers") or [] if isinstance(a, dict)
+    }
+    new_question_list = out.get("questions") or []
+    carried_answers = []
+    affected_questions = []
+    for question in new_question_list:
+        qid = question.get("id")
+        old_q = old_questions_by_id.get(qid)
+        old_answer = old_answers.get(qid)
+        same_claim = (
+            old_q is not None
+            and old_q.get("block") == question.get("block")
+            and old_q.get("claim") == question.get("claim")
+        )
+        if same_claim and old_answer is not None and old_answer.get("answer") in ANSWER_CHOICES:
+            carried_answers.append(
+                {
+                    "question": qid,
+                    "block": question.get("block"),
+                    "answer": old_answer.get("answer"),
+                    "correction": old_answer.get("correction"),
+                    "claim": question.get("claim"),
+                    "carried_from_digest": old_conf.get("digest"),
+                    "reason": "问题与块未受更正影响，沿用上次确认",
+                }
+            )
+        else:
+            affected_questions.append(qid)
+    if carried_answers:
+        out["carried_over_answers"] = carried_answers
+        out["affected_questions"] = affected_questions
     out["hypothesis_revision"] = hypothesis_revision(out)
 
     # ---- impact summary by comparing the previous and recomputed state ----
@@ -2153,6 +2802,13 @@ def apply_corrections(bf, corrections_doc, facts) -> dict:
         "unknowns_removed": sorted(old_unknowns - new_unknowns),
         "external_rails": {"before": old_external, "after": new_external},
         "unknown_rails": unknown_rails,
+        "main_function": {
+            "before": (bf.get("main_function") or {}).get("label"),
+            "after": (out.get("main_function") or {}).get("label"),
+            "devices": list((out.get("main_function") or {}).get("devices") or []),
+        },
+        "carried_over_questions": [c["question"] for c in carried_answers],
+        "affected_questions": list(affected_questions),
         "summary": {
             "external_rails": {"before": old_external, "after": new_external},
             "unknown_rails": unknown_rails,
@@ -2194,11 +2850,37 @@ def render_hypothesis_markdown(bf: dict) -> str:
                 f"- 状态：**已确认但有 {len(conf.get('mismatches') or [])} 处与用户答复不一致（revised）**——先看「不一致项」"
             )
         else:
-            lines.append("- 状态：**已确认（confirmed）**——用户认可下列功能假设")
+            scope_conf = bf.get("confirmation_scope") if isinstance(bf.get("confirmation_scope"), dict) else None
+            if scope_conf and scope_conf.get("mode") == "rule_focus":
+                lines.append(
+                    f"- 状态：**局部范围已确认（confirmed，partial）**——{scope_conf.get('label')}；"
+                    "未确认块仍为未确认，不代表整板功能已确认"
+                )
+            else:
+                lines.append("- 状态：**已确认（confirmed）**——用户认可下列功能假设")
         lines.append(f"- 确认摘要：`{conf.get('digest')}`（共 {conf.get('answered')} 问）")
     else:
         lines.append("- 状态：**待用户确认（confirmed=false）**——请逐条向用户核对下方问题，不得当作已知事实")
     lines.append(f"- 一句话：{summary.get('headline')}")
+    mf = bf.get("main_function") or {}
+    if mf.get("source") == "user_correction":
+        lines.append(
+            f"- 整板主功能（用户更正 {mf.get('correction_id')}）：{mf.get('label')}；"
+            f"关联器件 {'、'.join(mf.get('devices') or []) or '未指定'}；"
+            f"原推断「{mf.get('inferred_label')}」；原话：「{mf.get('quote')}」"
+            + (f"；说明：{mf.get('note')}" if mf.get("note") else "")
+        )
+    scope = bf.get("confirmation_scope")
+    if isinstance(scope, dict) and scope.get("mode") == "rule_focus":
+        lines.append(
+            f"- 确认范围：**局部确认** — {scope.get('label') or scope.get('rules')}；"
+            f"纳入块 {', '.join(scope.get('in_scope_blocks') or []) or '无'}；"
+            f"未确认（out_of_scope）块 {', '.join(scope.get('out_of_scope_blocks') or []) or '无'}"
+        )
+        lines.append(
+            "- 范围约束：本次确认只覆盖目标规则所需事实，未确认块不得当作已确认，"
+            "局部结果不得抬升为整板功能/整板合格结论。"
+        )
     lines.append(
         f"- 工程摘要：元件 {summary.get('components')} 个，网络 {summary.get('nets')} 个；"
         f"工程内容摘要 `{project.get('digest')}`（内容变化后需重新 describe 并确认）"
@@ -2399,16 +3081,57 @@ def _dump_json(data) -> str:
 
 
 def answers_template(bf: dict) -> dict:
-    return {
+    carried_list = [c for c in (bf.get("carried_over_answers") or []) if isinstance(c, dict)]
+    carried_ids = {c.get("question") for c in carried_list}
+    questions = list(bf.get("questions") or [])
+    required_questions = (
+        [q for q in questions if q["id"] not in carried_ids] if carried_ids else questions
+    )
+    note = (
+        "逐条把 answer 改为 yes / no / corrected（corrected 必须填 correction），"
+        "删除 _status 后用 confirm 提交；hypothesis_revision 绑定问题清单版本，请勿改动。"
+    )
+    if carried_ids:
+        note += (
+            " 已应用结构化更正：仅需回答受更正影响/新增的问题；"
+            "carried_over 中未变块沿用上次确认（也可在 answers 中显式覆盖）。"
+        )
+    scope = bf.get("confirmation_scope")
+    template = {
         "schema_version": SCHEMA_VERSION,
         "project": {"name": (bf.get("project") or {}).get("name"), "digest": (bf.get("project") or {}).get("digest")},
         "hypothesis_revision": hypothesis_revision(bf),
         "answers": {
-            question["id"]: {"answer": "", "correction": ""} for question in bf.get("questions") or []
+            question["id"]: {"answer": "", "correction": ""} for question in required_questions
         },
         "_status": "unconfirmed_template",
-        "_note": "逐条把 answer 改为 yes / no / corrected（corrected 必须填 correction），删除 _status 后用 confirm 提交；hypothesis_revision 绑定问题清单版本，请勿改动。",
+        "_note": note,
     }
+    if carried_ids:
+        template["carried_over"] = [
+            {
+                "question": c.get("question"),
+                "block": c.get("block"),
+                "answer": c.get("answer"),
+                "claim": c.get("claim"),
+                "reason": c.get("reason") or "未变块沿用上次确认",
+            }
+            for c in carried_list
+        ]
+    if isinstance(scope, dict) and scope.get("mode") == "rule_focus":
+        template["confirmation_scope"] = {
+            "mode": "rule_focus",
+            "rules": list(scope.get("rules") or []),
+            "target_nets": list(scope.get("target_nets") or []),
+            "label": scope.get("label"),
+            "partial": True,
+            "whole_board_confirmed": False,
+        }
+        template["_note"] = (
+            f"本次仅确认 {scope.get('label') or '、'.join(scope.get('rules') or [])}："
+            "只回答与目标规则相关的问题；该确认不代表整板功能已确认。 " + template["_note"]
+        )
+    return template
 
 
 def write_describe(bf: dict, out_dir) -> list:

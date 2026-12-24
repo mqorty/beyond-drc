@@ -4695,8 +4695,12 @@ def rule_configured(rule_id, params):
     return False
 
 
-def run_rules(facts, params=None):
+def run_rules(facts, params=None, only_rules=None):
     """Return (rule_runs, hits, loose_unknowns).
+
+    ``only_rules`` restricts execution to an explicit set of rule ids (used by
+    a scoped/single-item confirmation); every other rule is recorded as
+    ``out_of_scope`` and contributes neither findings nor unknowns.
 
     Rules whose required inputs were not provided are not executed at all:
     they are marked ``not_configured`` and contribute neither findings nor
@@ -4737,7 +4741,26 @@ def run_rules(facts, params=None):
             "missing": f"多页原理图存在 {len(value_conflicts)} 处属性冲突（{detail}），实际贴装值无法唯一确定",
             "how_to_get": "在 lceda-pro 中统一多页原理图的 Value/MPN 后重新保存工程",
         })
+    allowed = set(only_rules) if only_rules is not None else None
     for spec in RULES:
+        if allowed is not None and spec.id not in allowed:
+            entry = {
+                "rule": spec.id,
+                "class": spec.cls,
+                "title": spec.title,
+                "findings": 0,
+                "configured": False,
+                "status": "out_of_scope",
+            }
+            if spec.id == "R-004":
+                entry["evaluations"] = {
+                    "pullups": [],
+                    "origins": dict(origin_info),
+                    "comparison": facts.get("_compare_observed"),
+                    "out_of_scope": True,
+                }
+            runs.append(entry)
+            continue
         configured = rule_configured(spec.id, params)
         if not configured:
             runs.append(
