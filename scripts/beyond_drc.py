@@ -33,6 +33,7 @@ from bdrc.intent import (
 )
 from bdrc.eprj3 import ProjectError, build_facts, write_facts
 from bdrc.io_guard import ensure_output_safe
+from bdrc.origins import normalize_declared_origins
 from bdrc.records import RecordError
 from bdrc.report import build_report, write_report
 from bdrc.rules import run_rules, validate_params
@@ -254,16 +255,24 @@ def cmd_intent(args) -> int:
     except ValueError as exc:
         raise ProjectError(f"{bf_path}: {exc}")
     requirements = None
+    req_path = None
     if getattr(args, "requirements", None):
         req_path = Path(args.requirements)
         try:
             requirements = json.loads(req_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ProjectError(f"{req_path}: requirements 文件无法读取或不是合法 JSON ({exc})")
+        if not isinstance(requirements, dict):
+            raise ProjectError(
+                f"{req_path}: --requirements 必须是 JSON 对象（不能是 null/数组/标量）；"
+                "不声明独立要求时请省略该选项"
+            )
     try:
         plan = build_intent_plan(facts, board_function, requirements=requirements)
     except ValueError as exc:
-        raise ProjectError(f"{bf_path}: {exc}")
+        raise ProjectError(f"{req_path or bf_path}: {exc}")
+    if req_path is not None:
+        plan["requirements_path"] = _display_path(req_path)
     if getattr(args, "answers", None):
         ans_path = Path(args.answers)
         try:
@@ -286,6 +295,8 @@ def cmd_intent(args) -> int:
                 "required_pullups": len(plan.get("required_pullups") or []),
                 "observed_pullups": len(plan["derived_pullups"]),
                 "requirement_origins": result["generated"].get("requirement_origins"),
+                "requirements_digest": result["generated"].get("requirements_digest"),
+                "requirements_change": result["generated"].get("requirements_change"),
                 "sections": result["generated"]["sections"],
                 "answers_digest": result["generated"]["answers_digest"],
             }
@@ -301,6 +312,8 @@ def cmd_intent(args) -> int:
             "derived_pullups": len(plan["derived_pullups"]),
             "observed_pullups": len(plan["derived_pullups"]),
             "required_pullups": len(plan.get("required_pullups") or []),
+            "requirements_digest": plan.get("requirements_digest"),
+            "requirements_snapshot": plan.get("requirements_snapshot"),
             "question_kinds": sorted({q["kind"] for q in plan["questions"]}),
         }
     )
@@ -383,20 +396,35 @@ def cmd_review(args) -> int:
             # datasheet facts alone do not depend on disputed structural blocks;
             # keep them allowed so evidence checks can continue.
             pass
-    if (
-        params is not None
-        and board_function is not None
-        and isinstance(params.get("_generated"), dict)
-    ):
+    compare_observed = bool(getattr(args, "compare_observed", False))
+    if params is not None and isinstance(params.get("_generated"), dict):
         generated = params["_generated"]
-        if generated.get("board_function_confirmation_digest") != board_function["confirmation"]["digest"]:
+        current_digest = project_digest(facts)
+        if generated.get("project_digest") != current_digest:
+            if compare_observed:
+                normalized_preview, _ = normalize_declared_origins(params)
+                entries = [
+                    p for p in normalized_preview.get("pullups") or [] if isinstance(p, dict)
+                ]
+                if not entries or any(p.get("origin") != "observed" for p in entries):
+                    raise ProjectError(
+                        "--compare-observed 仅适用于纯工程观察的旧意图（不含 required 独立要求）；"
+                        "独立要求请针对当前工程重新运行 intent --requirements 生成并核对"
+                    )
+                facts["_compare_observed"] = {
+                    "previous_project_digest": generated.get("project_digest"),
+                    "current_project_digest": current_digest,
+                }
+            else:
+                raise ProjectError(
+                    "params 是由另一个工程版本生成的 intent（project digest 不一致）："
+                    "请针对当前工程重新运行 intent（独立规格用 --requirements 重新合并）；"
+                    "如仅需查看旧工程观察在本次工程中的漂移，可加 --compare-observed（仅纯 observed）"
+                )
+        if board_function is not None and generated.get("board_function_confirmation_digest") != board_function["confirmation"]["digest"]:
             raise ProjectError(
                 "params 是由另一个功能假设确认生成的 intent（confirmation digest 不一致）："
                 "请基于当前的 board_function.confirmed.json 重新运行 intent，并使用其生成的 intent.json"
-            )
-        if generated.get("project_digest") != project_digest(facts):
-            raise ProjectError(
-                "params 是由旧版本工程生成的 intent（project digest 不一致）：请重新运行 intent"
             )
     all_violations = bool(getattr(args, "drc_all_violations", False))
     drc = run_drc(args.project, all_violations=all_violations) if getattr(args, "drc", False) else None
@@ -408,6 +436,8 @@ def cmd_review(args) -> int:
         f"python scripts/beyond_drc.py review {_quote(input_display)}"
         f"{params_display}{datasheet_display}{bf_display} --out {_quote(out_display)}"
     )
+    if compare_observed and params is not None and isinstance(params.get("_generated"), dict):
+        command += " --compare-observed"
     if drc is not None:
         command += " --drc"
         if all_violations:
@@ -424,6 +454,16 @@ def cmd_review(args) -> int:
         "verdict": report["summary"]["verdict"],
         "findings": report["summary"]["counts"]["findings"],
         "unknowns": report["summary"]["counts"]["unknowns"],
+    }
+    req = report["summary"].get("requirements") or {}
+    payload["requirements"] = {
+        "required_declared": req.get("required_declared", 0),
+        "required_assessed": req.get("required_assessed", 0),
+        "required_satisfied": req.get("required_satisfied", 0),
+        "required_violated": req.get("required_violated", 0),
+        "required_unverified": req.get("required_unverified", 0),
+        "observed_declarations": req.get("observed_declarations", 0),
+        "observed_drift": len(req.get("observed_drift") or []),
     }
     if drc is not None:
         payload["drc_all_green"] = report["summary"]["drc"]["all_green"]
@@ -493,6 +533,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_review.add_argument("project", help=".eprj3 folder or index file")
     p_review.add_argument("--out", help="output directory (default: out/review)")
     p_review.add_argument("--params", help="optional design-intent JSON file (e.g. declared pull-ups)")
+    p_review.add_argument(
+        "--compare-observed",
+        action="store_true",
+        help="allow a pure-observed intent generated for another project version to be compared "
+             "(observed drift listing only; required entries still rejected)",
+    )
     p_review.add_argument("--datasheet", help="optional datasheet_facts JSON file with traceable device parameters")
     p_review.add_argument(
         "--board-function",

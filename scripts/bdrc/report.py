@@ -212,34 +212,134 @@ _REQUIREMENT_STATUS_LABELS = {
     "satisfied": "已核对·满足",
     "violated": "已核对·违规",
     "unverified": "缺证据",
+    "drift": "观察漂移",
 }
 
 
-def _requirements_summary(facts) -> dict:
-    """Separate independent required declarations from observed board state."""
+def _format_requirement_bounds(item) -> str:
+    lo, hi = item.get("min_ohm"), item.get("max_ohm")
+    if lo is not None and hi is not None:
+        return f"（{lo}–{hi} Ω）"
+    if hi is not None:
+        return f"（≤ {hi} Ω）"
+    if lo is not None:
+        return f"（≥ {lo} Ω）"
+    return ""
+
+
+def _finalize_requirement_outcomes(facts, drc, link_map, evidence_id):
+    """Derive final per-requirement state after evidence validity (netlist gate).
+
+    The raw rule computation stays in ``raw_calculation``; a netlist mismatch
+    makes R-004 evidence invalid for every pull-up entry, so all required
+    entries become ``unverified`` (never satisfied/violated) while findings
+    are downgraded by the netlist gate.  Findings/unknowns/evidence are linked
+    by stable requirement/observation ids, not list positions.
+    """
     outcomes = pullup_requirement_outcomes(facts)
-
-    def summarize(items):
-        required = [o for o in items if o.get("origin") == "required"]
-        observed = [o for o in items if o.get("origin") == "observed"]
-        satisfied = sum(1 for o in required if o.get("status") == "satisfied")
-        violated = sum(1 for o in required if o.get("status") == "violated")
-        unverified = sum(1 for o in required if o.get("status") == "unverified")
-        assessed = satisfied + violated
-        return {
-            "required_total": len(required),
-            "required_assessed": assessed,
-            "required_satisfied": satisfied,
-            "required_violated": violated,
-            "required_unverified": unverified,
-            "observed_declarations": len(observed),
-            "items": required,
-            "observed_items": observed,
+    netlist_errors = int(((drc or {}).get("summary") or {}).get("netlist_errors") or 0)
+    gate = bool(drc is not None and netlist_errors > 0)
+    items = []
+    for raw in outcomes:
+        raw_status = raw.get("status")
+        raw_detail = raw.get("detail") or ""
+        origin = raw.get("origin", "required")
+        link_id = raw.get("requirement_id") or raw.get("observation_id")
+        links = link_map.get(link_id) or {}
+        status = raw_status
+        detail = raw_detail
+        evidence_valid = not gate
+        reason = raw_status
+        if gate:
+            if raw_status == "drift":
+                status = "unverified"
+            else:
+                status = "unverified"
+            reason = "netlist_error_gate"
+            detail = (
+                "证据不足（DRC 报 Netlist Error：原理图与 PCB 网表可能未同步，"
+                "无法定位受影响对象，原计算保留供排查）："
+                f"原状态 {raw_status} — {raw_detail}"
+            )
+        elif raw_status == "unverified":
+            reason = "conflict" if raw.get("versions") else "evidence_gap"
+        elif raw_status == "drift":
+            reason = "observed_drift"
+        evidence_ids = []
+        for ref in raw.get("evidence_refs") or []:
+            eid = evidence_id(ref)
+            if eid not in evidence_ids:
+                evidence_ids.append(eid)
+        for eid in links.get("evidence_ids") or []:
+            if eid not in evidence_ids:
+                evidence_ids.append(eid)
+        item = {
+            "section": "pullups",
+            "index": raw.get("index"),
+            "origin": origin,
+            "origin_basis": raw.get("origin_basis"),
+            "requirement_id": raw.get("requirement_id"),
+            "observation_id": raw.get("observation_id"),
+            "net": raw.get("net"),
+            "rail": raw.get("rail"),
+            "scope": raw.get("scope"),
+            "status": status,
+            "reason": reason,
+            "evidence_valid": evidence_valid,
+            "detail": detail,
+            "raw_calculation": {"status": raw_status, "detail": raw_detail},
+            "min_ohm": raw.get("min_ohm"),
+            "max_ohm": raw.get("max_ohm"),
+            "quote": raw.get("quote"),
+            "source": raw.get("source"),
+            "_from": raw.get("_from"),
+            "paths": list(raw.get("paths") or []),
+            "equivalent_ohm": raw.get("equivalent_ohm"),
+            "finding_ids": list(links.get("finding_ids") or []),
+            "evidence_ids": evidence_ids,
+            "unknown_ids": list(links.get("unknown_ids") or []),
         }
+        if raw.get("versions"):
+            item["versions"] = raw["versions"]
+        items.append(item)
+    return items
 
-    pullups = summarize(outcomes)
+
+def _requirements_summary(facts, drc, link_map, evidence_id) -> dict:
+    """Separate independent required declarations from observed board state."""
+    final_items = _finalize_requirement_outcomes(facts, drc, link_map, evidence_id)
+    required = [o for o in final_items if o.get("origin") == "required"]
+    observed = [o for o in final_items if o.get("origin") == "observed"]
+    satisfied = sum(1 for o in required if o.get("status") == "satisfied")
+    violated = sum(1 for o in required if o.get("status") == "violated")
+    unverified = sum(1 for o in required if o.get("status") == "unverified")
+    assessed = satisfied + violated
+    drift = [o for o in observed if o.get("status") == "drift"]
+    observed_unverified = sum(1 for o in observed if o.get("status") == "unverified")
+    pullups = {
+        "required_total": len(required),
+        "required_assessed": assessed,
+        "required_satisfied": satisfied,
+        "required_violated": violated,
+        "required_unverified": unverified,
+        "observed_declarations": len(observed),
+        "observed_drift_count": len(drift),
+        "observed_unverified": observed_unverified,
+        "items": required,
+        "observed_items": observed,
+        "observed_drift": [
+            {
+                "observation_id": o.get("observation_id"),
+                "net": o.get("net"),
+                "rail": o.get("rail"),
+                "detail": o.get("detail"),
+            }
+            for o in drift
+        ],
+    }
     required_total = pullups["required_total"]
     observed_total = pullups["observed_declarations"]
+    scope_note = "分母仅统计已声明的上拉独立要求（R-004）；其他规则类别另列，不代表整板全部设计要求。"
     if required_total == 0:
         if observed_total:
             note = (
@@ -254,28 +354,44 @@ def _requirements_summary(facts) -> dict:
             )
     else:
         note = (
-            f"独立声明要求 {required_total} 条：已核对 {pullups['required_assessed']} 条"
-            f"（满足 {pullups['required_satisfied']}、违规 {pullups['required_violated']}），"
-            f"缺证据 {pullups['required_unverified']} 条（不计入已核对分子）；"
+            f"独立声明要求 {required_total} 条：已核对 {assessed} 条"
+            f"（满足 {satisfied}、违规 {violated}），"
+            f"缺证据 {unverified} 条（不计入已核对分子）；"
             f"工程观测声明 {observed_total} 条（仅现状，不计入分母）。"
         )
+    note = f"{note} {scope_note}"
+    origin_info = (facts.get("_evaluations") or {}).get("origins") or {}
+    origin_notes = {
+        key: origin_info.get(key)
+        for key in (
+            "generated", "skill_version", "migrated_observed",
+            "legacy_handwritten_required", "manual_extension_required",
+            "explicit", "deduplicated", "conflicts",
+        )
+    }
+    comparison = facts.get("_compare_observed")
     return {
+        "scope": {
+            "rules": ["R-004"],
+            "sections": ["pullups"],
+            "note": scope_note,
+        },
         "required_declared": required_total,
-        "required_assessed": pullups["required_assessed"],
-        "required_satisfied": pullups["required_satisfied"],
-        "required_violated": pullups["required_violated"],
-        "required_unverified": pullups["required_unverified"],
+        "required_assessed": assessed,
+        "required_satisfied": satisfied,
+        "required_violated": violated,
+        "required_unverified": unverified,
         "observed_declarations": observed_total,
+        "observed_drift_count": len(drift),
+        "observed_drift": pullups["observed_drift"],
         "coverage": {
-            "assessed": pullups["required_assessed"],
+            "assessed": assessed,
             "declared": required_total,
-            "ratio": (
-                round(pullups["required_assessed"] / required_total, 4)
-                if required_total
-                else None
-            ),
+            "ratio": round(assessed / required_total, 4) if required_total else None,
         },
         "sections": {"pullups": pullups},
+        "origin_notes": origin_notes,
+        "comparison": comparison,
         "note": note,
     }
 
@@ -302,6 +418,15 @@ def build_report(
 
     unknown_index = {}
     unknown_list = []
+    link_map = {}
+
+    def _link_for(entry):
+        link_id = entry.get("_requirement_id") or entry.get("_observation_id")
+        if not link_id:
+            return None
+        return link_map.setdefault(
+            link_id, {"finding_ids": [], "evidence_ids": [], "unknown_ids": []}
+        )
 
     def unknown_id(entry, about):
         key = (about, entry["missing"], entry["how_to_get"])
@@ -320,7 +445,11 @@ def build_report(
                     "how_to_get": entry["how_to_get"],
                 }
             )
-        return unknown_index[key]
+        uid = unknown_index[key]
+        rec = _link_for(entry)
+        if rec is not None and uid not in rec["unknown_ids"]:
+            rec["unknown_ids"].append(uid)
+        return uid
 
     for entry in loose_unknowns:
         unknown_id(entry, entry.get("about", "project"))
@@ -370,8 +499,7 @@ def build_report(
             if consequence == "spec_conflict"
             else "待验证：现有证据不足以判定是否违反要求"
         )
-        findings.append(
-            {
+        finding = {
                 "id": f"F-{number:03d}",
                 "fingerprint": fingerprint,
                 "target_key": target_key,
@@ -401,8 +529,21 @@ def build_report(
                     "requires_confirmation": True,
                     "note": "只读建议，仅指向核对/修改方向；beyond-drc 不会自动修改工程。",
                 },
-            }
-        )
+        }
+        findings.append(finding)
+        hit_link = hit.get("_requirement_id") or hit.get("_observation_id")
+        if hit_link:
+            rec = link_map.setdefault(
+                hit_link, {"finding_ids": [], "evidence_ids": [], "unknown_ids": []}
+            )
+            if finding["id"] not in rec["finding_ids"]:
+                rec["finding_ids"].append(finding["id"])
+            for eid in finding["evidence"]:
+                if eid not in rec["evidence_ids"]:
+                    rec["evidence_ids"].append(eid)
+            for uid in finding["unknowns"]:
+                if uid not in rec["unknown_ids"]:
+                    rec["unknown_ids"].append(uid)
 
     counts = {"P0": 0, "P1": 0, "P2": 0, "INFO": 0}
     for finding in findings:
@@ -628,7 +769,7 @@ def build_report(
                 "components": (facts.get("project", {}).get("stats") or {}).get("components", 0),
                 "nets": (facts.get("project", {}).get("stats") or {}).get("nets", 0),
             },
-            "requirements": _requirements_summary(facts),
+            "requirements": _requirements_summary(facts, drc, link_map, evidence_id),
         },
         "board_function": bf_section,
         "rule_runs": rule_runs,
@@ -685,31 +826,73 @@ def render_markdown(report: dict, facts: dict) -> str:
         lines.append(
             f"- 已核对独立要求 {req_summary.get('required_assessed', 0)}/"
             f"{req_summary.get('required_declared', 0)}；工程观测声明 "
-            f"{req_summary.get('observed_declarations', 0)} 条（不计入分母）"
+            f"{req_summary.get('observed_declarations', 0)} 条（不计入分母）；"
+            f"观察漂移 {req_summary.get('observed_drift_count', 0)} 条"
         )
+        comparison = req_summary.get("comparison")
+        if comparison:
+            lines.append(
+                "- 比较模式：跨工程观察漂移对比（仅 observed；上次工程 `"
+                f"{comparison.get('previous_project_digest')}` → 当前 `"
+                f"{comparison.get('current_project_digest')}`）"
+            )
+        origin_notes = req_summary.get("origin_notes") or {}
+        migrated = origin_notes.get("migrated_observed") or 0
+        manual_ext = origin_notes.get("manual_extension_required") or 0
+        legacy_req = origin_notes.get("legacy_handwritten_required") or 0
+        deduped = origin_notes.get("deduplicated") or 0
+        conflicts = origin_notes.get("conflicts") or []
+        if migrated or manual_ext or legacy_req or deduped or conflicts:
+            bits = []
+            if migrated:
+                bits.append(f"旧版自动派生迁移为 observed {migrated} 条")
+            if manual_ext:
+                bits.append(f"生成物中手写补充为 required {manual_ext} 条")
+            if legacy_req:
+                bits.append(f"手写参数缺省按 required {legacy_req} 条")
+            if deduped:
+                bits.append(f"同 ID 重复/冲突合并 {deduped} 条")
+            if conflicts:
+                bits.append("冲突要求 ID：" + "、".join(str(x) for x in conflicts))
+            lines.append("- 来源规范化：" + "；".join(bits))
         pull_section = (req_summary.get("sections") or {}).get("pullups") or {}
         for item in pull_section.get("items") or []:
-            bounds = ""
-            if item.get("min_ohm") is not None or item.get("max_ohm") is not None:
-                bounds = f"（{item.get('min_ohm', '—')}–{item.get('max_ohm', '—')} Ω）"
+            bounds = _format_requirement_bounds(item)
             scope = "支路+阻值" if item.get("scope") == "branch_and_range" else "仅支路存在性"
             status = _REQUIREMENT_STATUS_LABELS.get(item.get("status"), str(item.get("status")))
             detail = f"：{item.get('detail')}" if item.get("detail") else ""
             quote = f"；原句「{item.get('quote')}」" if item.get("quote") else ""
             source = f"（{item.get('source')}）" if item.get("source") else ""
+            ident = f"；ID {item.get('requirement_id')}" if item.get("requirement_id") else ""
+            links = []
+            if item.get("finding_ids"):
+                links.append("发现 " + "、".join(item["finding_ids"]))
+            if item.get("evidence_ids"):
+                links.append("证据 " + "、".join(item["evidence_ids"]))
+            if item.get("unknown_ids"):
+                links.append("未知 " + "、".join(item["unknown_ids"]))
+            link_text = ("；关联 " + "；".join(links)) if links else ""
             lines.append(
                 f"- pullups[{item.get('index')}] [{status} · {scope}] "
                 f"{item.get('net')} → {item.get('rail')}{bounds}{detail}{quote}{source}"
+                f"{ident}{link_text}"
             )
         for item in pull_section.get("observed_items") or []:
+            label = (
+                "工程观察漂移 · 上次看见本次未见 · 不计入分母"
+                if item.get("status") == "drift"
+                else "工程观察 · 不计入分母"
+                if item.get("status") != "unverified"
+                else "工程观察 · 证据不足 · 不计入分母"
+            )
             origin_bits = []
             if item.get("_from"):
                 origin_bits.append(str(item.get("_from")))
-            if item.get("observed_from"):
-                origin_bits.append(f"对应独立要求旁证：{item.get('observed_from')}")
+            if item.get("observation_id"):
+                origin_bits.append(str(item.get("observation_id")))
             detail = f"：{item.get('detail')}" if item.get("detail") else ""
             lines.append(
-                f"- pullups[{item.get('index')}] [工程观察 · 不计入分母] "
+                f"- pullups[{item.get('index')}] [{label}] "
                 f"{item.get('net')} → {item.get('rail')}{detail}"
                 + (f"（{'；'.join(origin_bits)}）" if origin_bits else "")
             )

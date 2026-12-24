@@ -193,3 +193,9 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 
 - `intent.normalize_requirements` 校验独立规格文件（原句必填、边界正数、未知字段拒绝）；`build_intent_plan(facts, bf, requirements=None)` 输出 `required_pullups/observed_pullups`，合并时两类条目各自保留 origin，不互相覆盖。
 - `rules.rule_pullup_network` 把每条上拉 outcome（origin/scope/status/detail/quote/source）写入 `facts["_evaluations"]["pullups"]`；`report._requirements_summary` 汇总为 `summary.requirements` 并渲染 Markdown 章节，只把 required 计入已核对分母。
+
+## v0.24 数据流补充
+
+- `origins.normalize_declared_origins(params)` 在 `run_rules` 入口执行：清空上一轮 `facts["_evaluations"]`、迁移/标注来源、生成稳定要求/观察 ID、去重与冲突合并；规则只看到规范化副本，不改写输入文件。
+- `report._finalize_requirement_outcomes` 在派生汇总前应用 Netlist Error 门控并登记 outcome 证据与 `finding_ids/evidence_ids/unknown_ids` 链接；`summary.requirements` 的最终状态、Markdown 与 CLI 摘要使用同一份最终结果。
+- `intent` 草案/答卷/正式产物绑定 `requirements_digest/requirements_snapshot`；`beyond_drc.py review` 对带 `_generated` 的 params 强制校验 `project_digest`，`--compare-observed` 只允许纯 observed 漂移对比。

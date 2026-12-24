@@ -21,6 +21,11 @@ from pathlib import Path
 from . import __version__
 from .describe import _is_ground, _norm_pin, _role, project_digest
 from .eprj3 import natural_key
+from .origins import (
+    pullup_observation_id,
+    requirement_spec_digest,
+    requirements_snapshot,
+)
 from .rules import validate_params
 
 SCHEMA_VERSION = "1.0"
@@ -28,7 +33,10 @@ KIND = "intent_answers"
 DIGITAL_ROLES = {"spi", "i2c", "uart", "usb", "swd", "gpio", "reset", "enable"}
 _RC_VALUE_KEYS = {"vstep_v", "vth_v", "r_tolerance", "c_tolerance", "min_release_ms", "max_release_ms"}
 _RC_DERIVED_KEYS = {"name", "target", "resistor", "capacitor"}
-_ANSWER_TOP_KEYS = {"schema_version", "project", "board_function", "answers", "_status", "_note"}
+_ANSWER_TOP_KEYS = {
+    "schema_version", "project", "board_function", "answers", "_status", "_note",
+    "requirements_digest", "requirements_snapshot",
+}
 
 
 def _canonical(payload) -> str:
@@ -64,8 +72,8 @@ def _resolve_confirmed(bf) -> dict:
 
 
 _REQUIREMENTS_KEYS = {"schema_version", "pullups", "note", "description", "name", "_note"}
-_REQUIREMENT_ITEM_KEYS = {"net", "rail", "min_ohm", "max_ohm", "quote", "source"}
-_REQUIREMENT_RECORD_KEYS = _REQUIREMENT_ITEM_KEYS | {"origin"}
+_REQUIREMENT_ITEM_KEYS = {"net", "rail", "min_ohm", "max_ohm", "quote", "source", "id"}
+_REQUIREMENT_RECORD_KEYS = _REQUIREMENT_ITEM_KEYS | {"origin", "_requirement_id"}
 
 
 def normalize_requirements(doc) -> list:
@@ -108,12 +116,20 @@ def normalize_requirements(doc) -> list:
         source = spec.get("source", "user_spec")
         if not isinstance(source, str) or not source.strip():
             raise ValueError(f"{where}.source 必须是非空字符串")
+        explicit_id = spec.get("id")
+        if explicit_id is not None and (not isinstance(explicit_id, str) or not explicit_id.strip()):
+            raise ValueError(f"{where}.id 必须是非空字符串")
+        net, rail = spec["net"].strip(), spec["rail"].strip()
         record = {
-            "net": spec["net"].strip(),
-            "rail": spec["rail"].strip(),
+            "net": net,
+            "rail": rail,
             "origin": "required",
             "quote": quote.strip(),
             "source": source.strip(),
+            "_requirement_id": (
+                explicit_id.strip() if isinstance(explicit_id, str) and explicit_id.strip()
+                else f"REQ:PULLUP:{net}->{rail}"
+            ),
         }
         bounds = {}
         for key in ("min_ohm", "max_ohm"):
@@ -146,12 +162,15 @@ def _merge_pullup_declarations(required, observed):
     for item in required or []:
         entry = {k: v for k, v in item.items() if k in _REQUIREMENT_RECORD_KEYS}
         entry["origin"] = "required"
+        entry.setdefault("_requirement_id", f"REQ:PULLUP:{entry.get('net')}->{entry.get('rail')}")
         merged.append(entry)
     for item in observed or []:
         entry = {
             "net": item["net"],
             "rail": item["rail"],
             "origin": "observed",
+            "_observation_id": item.get("_observation_id")
+            or pullup_observation_id(item["net"], item["rail"]),
         }
         if item.get("_from"):
             entry["_from"] = item["_from"]
@@ -178,18 +197,35 @@ def build_intent_plan(facts, bf, requirements=None) -> dict:
     )
     external_names = [r["net"] for r in external]
     required_pullups = normalize_requirements(requirements)
+    req_digest = requirement_spec_digest(required_pullups)
+    req_snapshot = requirements_snapshot(required_pullups)
 
     # --- observed: pull-up topology currently present on the board ---------
     pullups = []
-    seen_pairs = set()
+    by_pair = {}
     for item in (bf.get("passives") or {}).get("pullups") or []:
         key = (item.get("net"), item.get("rail"))
-        if key in seen_pairs:
+        source_text = (
+            f"{item['designator']} {item.get('value') or ''}".strip()
+            if item.get("designator")
+            else ""
+        )
+        if key in by_pair:
+            existing = by_pair[key]
+            if source_text:
+                previous = existing.get("_from") or ""
+                if source_text not in previous.split("、"):
+                    existing["_from"] = "、".join(x for x in (previous, source_text) if x)
             continue
-        seen_pairs.add(key)
-        entry = {"net": item["net"], "rail": item["rail"], "origin": "observed"}
-        if item.get("designator"):
-            entry["_from"] = f"{item['designator']} {item.get('value') or ''}".strip()
+        entry = {
+            "net": item["net"],
+            "rail": item["rail"],
+            "origin": "observed",
+            "_observation_id": pullup_observation_id(item["net"], item["rail"]),
+        }
+        if source_text:
+            entry["_from"] = source_text
+        by_pair[key] = entry
         pullups.append(entry)
 
     # --- derived: digital/mixed signal nets --------------------------------
@@ -622,6 +658,8 @@ def build_intent_plan(facts, bf, requirements=None) -> dict:
         "derived_pullups": pullups,
         "observed_pullups": pullups,
         "required_pullups": required_pullups,
+        "requirements_digest": req_digest,
+        "requirements_snapshot": req_snapshot,
         "questions": questions,
         "signal_nets": signal_nets,
         "signal_groups": signal_groups,
@@ -654,6 +692,8 @@ def build_intent_draft(plan: dict) -> dict:
                 "pullups": len(plan["derived_pullups"]),
                 "required_pullups": len(plan.get("required_pullups") or []),
             },
+            "requirements_digest": plan["requirements_digest"],
+            "requirements_snapshot": plan["requirements_snapshot"],
         },
         "_questions": plan["questions"],
         "_candidates": plan["candidates"],
@@ -667,17 +707,93 @@ def build_intent_draft(plan: dict) -> dict:
 
 
 def answers_template(plan: dict) -> dict:
+    command = (
+        "intent <工程> --board-function <confirmed>"
+        + (
+            f" --requirements {plan['requirements_path']}"
+            if plan.get("requirements_path")
+            else (" --requirements <requirements.json>" if plan.get("required_pullups") else "")
+        )
+        + " --answers <本文件> --out out/intent"
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "project": {"digest": plan["project_digest"]},
         "board_function": {"confirmation_digest": plan["bf_confirmation_digest"]},
+        "requirements_digest": plan["requirements_digest"],
+        "requirements_snapshot": plan["requirements_snapshot"],
         "answers": {q["id"]: {"value": None} for q in plan["questions"]},
         "_note": (
             "逐条回答：把 value 填成问题要求的值（例如电压范围 [3.0, 3.6]），"
             "不想声明就把该条改为 {\"skip\": true}，保存后运行 "
-            "intent <工程> --board-function <confirmed> --answers <本文件> --out out/intent。"
+            + command
+            + "。requirements_digest/requirements_snapshot 绑定本次独立要求版本，请勿修改；"
+            "已声明要求若被删/改范围/换轨须重新生成草案并重答。"
         ),
     }
+
+
+def _requirements_change(plan: dict, answers: dict):
+    """Validate answers binding to the draft's requirement version.
+
+    Returns None when matching, an additive change record when a no-spec draft
+    is later augmented with independent requirements, and raises with a diff
+    when previously declared requirements would be removed/changed silently.
+    """
+    expected = plan.get("requirements_digest") or requirement_spec_digest([])
+    empty_digest = requirement_spec_digest([])
+    provided = answers.get("requirements_digest")
+    snapshot = answers.get("requirements_snapshot")
+    new_snapshot = plan.get("requirements_snapshot") or []
+    if provided is None:
+        if expected == empty_digest:
+            return None
+        raise ValueError(
+            "答卷未绑定独立要求版本（缺少 requirements_digest）：当前草案声明了 "
+            f"{len(plan.get('required_pullups') or [])} 条独立要求，请使用当前 "
+            "answers.template.json 重新回答，避免已声明要求无提示丢失"
+        )
+    if snapshot is not None:
+        if not isinstance(snapshot, list):
+            raise ValueError("answers.requirements_snapshot 必须是数组")
+        if requirement_spec_digest(snapshot) != provided:
+            raise ValueError(
+                "answers.requirements_snapshot 与 requirements_digest 不一致：请重新生成草案模板"
+            )
+    if provided == expected:
+        return None
+    old_snap = snapshot if isinstance(snapshot, list) else None
+    old_empty = provided == empty_digest or (old_snap is not None and len(old_snap) == 0)
+    new_empty = len(new_snapshot) == 0
+    if old_empty and not new_empty:
+        return {
+            "kind": "added",
+            "from_digest": provided,
+            "to_digest": expected,
+            "added": [item.get("id") for item in new_snapshot],
+            "removed": [],
+            "changed": [],
+            "note": (
+                "原草案未声明独立要求，本次补充独立要求并计入已核对分母；"
+                "新增条目：" + "、".join(str(x.get("id")) for x in new_snapshot)
+            ),
+        }
+    if old_snap is not None:
+        old_map = {item.get("id"): item for item in old_snap}
+        new_map = {item.get("id"): item for item in new_snapshot}
+        removed = sorted(k for k in old_map if k not in new_map)
+        added = sorted(k for k in new_map if k not in old_map)
+        changed = sorted(
+            k for k in old_map if k in new_map and _canonical(old_map[k]) != _canonical(new_map[k])
+        )
+        detail = f"移除 {removed or '无'}、新增 {added or '无'}、修改 {changed or '无'}"
+    else:
+        detail = f"原规格摘要 {str(provided)[:14]}… → 新摘要 {expected[:14]}…（无旧快照，无法逐条定位）"
+    raise ValueError(
+        f"答卷绑定的独立要求版本与本次 --requirements 不一致（{detail}）："
+        "已声明要求不能无提示删除/换轨/改范围/改来源；请重新运行 intent --requirements <新文件>"
+        "（不带 --answers）生成新草案并重新回答，以明确确认变更"
+    )
 
 
 def validate_intent_answers(plan: dict, answers) -> dict:
@@ -688,6 +804,7 @@ def validate_intent_answers(plan: dict, answers) -> dict:
         raise ValueError(f"answers 文件含未知字段：{sorted(extra)}")
     if answers.get("_status") == "unconfirmed_template":
         raise ValueError("answers 仍是未填写的模板（_status=unconfirmed_template）")
+    _requirements_change(plan, answers)
     project = answers.get("project")
     if not isinstance(project, dict) or project.get("digest") != plan["project_digest"]:
         raise ValueError("answers.project.digest 与当前工程不一致（工程已变化或 answers 来自其他工程）")
@@ -768,6 +885,7 @@ def validate_intent_answers(plan: dict, answers) -> dict:
 def build_intent(facts, bf, answers, plan=None) -> dict:
     plan = plan or build_intent_plan(facts, bf)
     normalized = validate_intent_answers(plan, answers)
+    requirements_change = _requirements_change(plan, answers)
     params = {"schema_version": 2}
     merged_pullups = _merge_pullup_declarations(
         plan.get("required_pullups") or [], plan["derived_pullups"]
@@ -854,6 +972,7 @@ def build_intent(facts, bf, answers, plan=None) -> dict:
             {
                 "project": plan["project_digest"],
                 "board_function": plan["bf_confirmation_digest"],
+                "requirements": plan["requirements_digest"],
                 "answers": normalized,
             }
         )
@@ -864,6 +983,9 @@ def build_intent(facts, bf, answers, plan=None) -> dict:
         "project_digest": plan["project_digest"],
         "board_function_confirmation_digest": plan["bf_confirmation_digest"],
         "answers_digest": answers_digest,
+        "requirements_digest": plan["requirements_digest"],
+        "requirements_snapshot": plan["requirements_snapshot"],
+        "requirements_change": requirements_change,
         "answered": [a["id"] for a in answered],
         "skipped": [s["id"] for s in skipped],
         "derived": {
@@ -1116,13 +1238,25 @@ def render_intent_draft_markdown(plan: dict) -> str:
         if item.get("min_ohm") is not None or item.get("max_ohm") is not None:
             bounds = f"（{item.get('min_ohm', '—')}–{item.get('max_ohm', '—')} Ω）"
         lines.append(
-            f"  - {item['net']} → {item['rail']}{bounds}；原句「{item.get('quote')}」（{item.get('source')}）"
+            f"  - [{item.get('_requirement_id') or item.get('id')}] {item['net']} → {item['rail']}{bounds}；"
+            f"原句「{item.get('quote')}」（{item.get('source')}）"
         )
     lines.append(
         f"- 工程观察（observed，仅记录现状，不计入分母）：pullups {len(plan['derived_pullups'])} 条"
     )
     for item in plan["derived_pullups"]:
-        lines.append(f"  - {item['net']} → {item['rail']}（{item.get('_from') or '—'}）")
+        lines.append(
+            f"  - [{item.get('_observation_id') or pullup_observation_id(item['net'], item['rail'])}] "
+            f"{item['net']} → {item['rail']}（{item.get('_from') or '—'}）"
+        )
+    lines.append(
+        f"- 独立要求规格摘要：`{plan['requirements_digest']}`（起草/答卷/正式意图均绑定此版本）"
+        + (
+            f"；文件 `{plan['requirements_path']}`"
+            if plan.get("requirements_path")
+            else ""
+        )
+    )
     lines.append("")
     lines.append("## 需要你回答的意图问题（answers.template.json）")
     lines.append("")
@@ -1159,9 +1293,19 @@ def render_intent_draft_markdown(plan: dict) -> str:
         f"等长组候选 {len(routing.get('length_group_candidates') or [])} 组（格式见 examples/routing.example.json）"
     )
     lines.append("")
+    merge_cmd = (
+        "intent <工程> --board-function <confirmed>"
+        + (
+            f" --requirements {plan['requirements_path']}"
+            if plan.get("requirements_path")
+            else (" --requirements <requirements.json>" if plan.get("required_pullups") else "")
+        )
+        + " --answers answers.json --out out/intent"
+    )
     lines.append(
         "本草案带 `_status=unconfirmed_template`，不能直接传给 `review --params`；"
-        "请填好 answers.json 后运行 `intent <工程> --board-function <confirmed> --answers answers.json --out out/intent`。"
+        f"请填好 answers.json 后运行 `{merge_cmd}`（必须与本草案使用同一规格/同一 `--requirements`，"
+        "否则答辩会被拒绝并列出差异；无规格草案后补充要求会记为新增项）。"
     )
     lines.append("")
     return "\n".join(lines)
@@ -1175,6 +1319,10 @@ def render_intent_markdown(result: dict) -> str:
     lines.append(f"- 工程摘要：`{generated['project_digest']}`")
     lines.append(f"- 功能假设确认摘要：`{generated['board_function_confirmation_digest']}`")
     lines.append(f"- 答案摘要：`{generated['answers_digest']}`")
+    lines.append(f"- 独立要求规格摘要：`{generated.get('requirements_digest') or requirement_spec_digest([])}`")
+    if generated.get("requirements_change"):
+        change = generated["requirements_change"]
+        lines.append(f"- 规格变更：{change.get('note') or change.get('kind')}")
     lines.append(f"- 已声明的参数段：{', '.join(generated['sections']) or '（无）'}")
     lines.append(
         "- 用法：`review <工程> --params intent.json --board-function <confirmed.json> --out out/review`"
@@ -1209,6 +1357,7 @@ def render_intent_markdown(result: dict) -> str:
                         if p.get("quote")
                         else ""
                     )
+                    + f"[{p.get('_requirement_id')}]"
                     for p in req
                 )
                 if req
@@ -1219,7 +1368,7 @@ def render_intent_markdown(result: dict) -> str:
             "- 工程观察 pullups（observed，不计入分母）："
             + (
                 "；".join(
-                    f"{p['net']}→{p['rail']}"
+                    f"{p['net']}→{p['rail']}[{p.get('_observation_id') or 'OBS'}]"
                     + (f"（{p.get('_from') or '现状'}）" if p.get("_from") else "")
                     for p in obs
                 )

@@ -7,7 +7,8 @@
 
 | 文件 | 说明 |
 | :--- | :--- |
-| `intent.json` | `--params` 设计意图：声明 `CS#`、`RESET#` 上拉至 `IOVDD`（1k–10kΩ），并声明 `MISO` 上拉至 `IOVDD`（未给范围） |
+| `intent.json` | `--params` 设计意图：声明 `CS#`、`RESET#` 上拉至 `IOVDD`（1k–10kΩ），并声明 `MISO` 上拉至 `IOVDD`（未给范围）；保留手写兼容检查 |
+| `requirements.json` | 独立要求示例（**演示要求，非手册/真实设计者要求**）：MISO 经 1–10 kΩ 上拉到 IOVDD，含原句 `quote`；由 `reproduce.py` 第二阶段经 `intent --requirements` 合并为 `origin=required`，自动派生的 R3/R12/R13 仍为 `observed` |
 | `expected.json` | 期望的稳定输出（verdict、计数、每条规则发现/未知、finding 摘要） |
 | `report.sample.md` | 一次真实运行的报告样例（`generated_at` 会随运行变化） |
 | `reproduce.py` | 运行命令并与 `expected.json` 比对（仅标准库） |
@@ -41,3 +42,11 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS \
 - 该案例用于演示规则、证据编号、参数声明与未知项处理，不依赖本机 `lceda-pro`；v0.10 的参数/手册驱动规则（R-005~R-017）在未提供对应 params 段时不适用；R-018 铜层连通规则仅依赖工程几何，故本案例为 5 条发现。
 - 需要 DRC/ERC 证据时追加 `--drc`；本 fixture 的 PCB DRC 有 120 条违规，只作解析与规则回归样本，不作“DRC 全绿”基线（DRC 全绿变异证据见 `docs/mutations.md` 与 `docs/blind-test.md`）。
 - 参数文件若格式非法（如 `pullups` 非数组、`min_ohm > max_ohm`），CLI 返回 `ok:false` 与退出码 2。
+
+## v0.24 第二阶段：intent --requirements 端到端演示
+
+`reproduce.py` 在原有手写 `--params` 兼容检查之后，另在 `out/public-case-reproduce/requirements-flow/` 跑一遍 `describe → confirm → intent --requirements → intent --answers → review`：
+
+- 自动确认答卷（全部 yes）与意图答卷（全部 skip）只是测试控制，不代表真实设计者确认；
+- `requirements.json` 中的 MISO 上拉是**演示要求**，用于验证：独立要求 1/1 已核对且违规（R-004 P1）、自动观察 3 条（不计入分母）、逐条结果含 `requirement_id=REQ:PULLUP:MISO->IOVDD`、`finding_ids/evidence_ids` 与原句来源、`intent` 规格摘要绑定及来源校验 `verified=true`。
+- 若草案/答卷/正式合并三者的 `requirements_digest` 不一致，`intent` 会列出差异并拒绝（退出码 2），不会静默丢掉已声明要求。

@@ -59,6 +59,8 @@ def _skip_answers(plan):
         "schema_version": "1.0",
         "project": {"digest": plan["project_digest"]},
         "board_function": {"confirmation_digest": plan["bf_confirmation_digest"]},
+        "requirements_digest": plan["requirements_digest"],
+        "requirements_snapshot": plan["requirements_snapshot"],
         "answers": {q["id"]: {"skip": True} for q in plan["questions"]},
     }
 
@@ -205,7 +207,7 @@ class ObservedVersusRequiredTests(unittest.TestCase):
         md = render_intent_markdown(result)
         self.assertIn("独立要求 pullups（required，计入分母）：NRST→+3.3V[1000–10000Ω]", md)
         self.assertIn("原句", md)
-        self.assertIn("工程观察 pullups（observed，不计入分母）：NRST→+3.3V（R2 100kΩ）", md)
+        self.assertIn("工程观察 pullups（observed，不计入分母）：NRST→+3.3V[OBS:PULLUP:NRST->+3.3V]（R2 100kΩ）", md)
         draft = build_intent_draft(plan)
         self.assertEqual([p["origin"] for p in draft["pullups"]], ["required", "observed"])
         draft_md = render_intent_draft_markdown(plan)
@@ -242,6 +244,8 @@ class RequirementCliTests(unittest.TestCase):
                 "schema_version": "1.0",
                 "project": {"digest": self.plan["project_digest"]},
                 "board_function": {"confirmation_digest": self.plan["bf_confirmation_digest"]},
+                "requirements_digest": self.plan["requirements_digest"],
+                "requirements_snapshot": self.plan["requirements_snapshot"],
                 "answers": {q["id"]: {"skip": True} for q in self.plan["questions"]},
             }
             ans_path = tp / "answers.json"
@@ -324,6 +328,8 @@ class RequirementCliTests(unittest.TestCase):
                 "schema_version": "1.0",
                 "project": {"digest": self.plan["project_digest"]},
                 "board_function": {"confirmation_digest": self.plan["bf_confirmation_digest"]},
+                "requirements_digest": self.plan["requirements_digest"],
+                "requirements_snapshot": self.plan["requirements_snapshot"],
                 "answers": {q["id"]: {"skip": True} for q in self.plan["questions"]},
             }
             ans_path = tp / "answers.json"

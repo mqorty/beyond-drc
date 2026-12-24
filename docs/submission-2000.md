@@ -6,18 +6,18 @@ DRC 通过不等于可以打样。去耦缺失、控制脚悬空、上拉支路�
 
 ## 方案
 
-beyond-drc 是面向嘉立创 EDA 专业版 `.eprj3` 的只读 Agent Skill：脚本负责事实与判定，宿主 Agent 负责解释、追问与验证建议。流程先读懂再查缺陷：`describe` 读工程推断功能假设（角色候选含支持/反对证据、远端引脚信号角色、电源树/接口/控制/时钟）；`confirm` 收集用户答复，未解决块暂停旧假设；`correct` 保存原话/对象/来源并从原始事实+生效更正重算（旧答卷因 `hypothesis_revision` 被拒）后要求重确认；`intent` 从已确认假设生成意图（自动上拉仅标 observed，独立规格 `--requirements` 标 required 并保留原句；信号按拓扑分组、支持例外/未知）；`review` 再按失效类运行规则。
+beyond-drc 是面向嘉立创 EDA 专业版 `.eprj3` 的只读 Agent Skill：脚本负责事实与判定，宿主 Agent 负责解释、追问与验证建议。流程先读懂再查缺陷：`describe` 读工程推断功能假设（角色候选含支持/反对证据、远端引脚信号角色、电源树/接口/控制/时钟）；`confirm` 收集用户答复，未解决块暂停旧假设；`correct` 保存原话/对象/来源并从原始事实+生效更正重算（旧答卷被拒）后要求重确认；`intent` 从已确认假设生成意图（自动上拉仅标 observed，独立规格 `--requirements` 标 required 并绑定规格摘要；信号按拓扑分组、支持例外/未知）；`review` 再按失效类运行规则。
 
 1. **离线事实与几何**：标准库直读 `.eprj3` 记录流，产出 project/components/nets/geometry facts；支持 POURED 填充/孔洞/ARC、铜连通图、焊盘旋转轮廓、Value 来源与多页冲突。底面三脚非对称封装经 lceda-pro 4.1.128 顶/底面×四角度 8 组回读标定（局部 Y 镜像后旋转），消除 R-018 假开路。`template_facts.py` 生成未确认参数/手册模板。
 2. **25 条规则**：4 条拓扑、14 条电气/工程约束（耐压、偏移、钳位注入、反灌、上电顺序、互锁、RC 复位、TVS、保险丝、电源预算、去耦距离、散热过孔、禁布区、铜层开路）与 7 条布线几何（差分对、高速网、参考平面、桩线拓扑、等长组、绕线自耦合/间距、拐角/幅度）。
 3. **证据与弃判**：`--params` 声明意图、`--datasheet` 提供带来源与 `kind` 的手册事实（guaranteed/recommended/typical/assumed/unspecified）；只有 guaranteed 且条件可核验的事实支撑 P0，其余降级或在 claim 标明依据。缺数据、冲突、近似一律 `U-xxx` 或 inferred。报告以 `BF-E-`/`E-` 分离功能假设与规则证据，`triage`/`assessment` 按判定对象/已知结果/影响/优先级分栏（P2 也按结果性质分栏），`summary.requirements` 分列 observed/required，分母只算 required，参数逐段标注来源；每条发现含结构指纹、reason_code 与只读建议。
-4. **DRC 联合取证**：`review --drc` 在临时副本上调用 lceda-pro 无头会话，逐页校验 DRC/ERC；`--drc-all-violations` 导出完整违规列表；Netlist Error 使依赖网表的确定性发现降级；所有入口共用只读输出守卫。
+4. **DRC 联合取证**：`review --drc` 在临时副本上调用 lceda-pro 无头会话，逐页校验 DRC/ERC；`--drc-all-violations` 导出完整违规列表；Netlist Error 使相关发现降级、要求项转 unverified；所有入口共用只读输出守卫。
 
 ## 验证
 
 - 公开 fixture AD5941-EIS（42 元件/36 网络）默认 `review_required`：R-018 DVDD 5 个连通组（P1 inferred）、R-002、R-003×2 与 4 未知项；`examples/public-case` 可一键复现。
 - 6 块外部板仅本地验证；变异基准、ADS1220 准盲测与边界均如实披露。
-- 494 个 unittest；30 个合成规则样本；16 个公开最小事实重放；13 个公开 CLI 工程案例；18 个真实手册案例（5 违规/5 反例/8 弃判）；CAL-A/B/C/D 独立标定。
+- 518 个 unittest；30 个合成规则样本；16 个公开最小事实重放；13 个公开 CLI 工程案例；18 个真实手册案例（5 违规/5 反例/8 弃判）；CAL-A/B/C/D 独立标定。
 
 ## 局限
 

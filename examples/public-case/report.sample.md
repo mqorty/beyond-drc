@@ -3,7 +3,7 @@
 - 结论：`review_required` — 发现需处理或核对的事项，详见下文。（P0 0 / P1 2 / P2 1 / INFO 2，发现 5 项，未知项 4 项）
 - 分栏：明确规格冲突 1 项；待验证风险 2 项；观察/偏好 2 项；证据强度 deterministic 3 / inferred 2；未知项 4 项
 - 输入：`tests/fixtures/AD5941-EIS`（元件 42 个，网络 36 个）
-- 生成：2026-12-23T19:24:13+08:00；beyond-drc 0.23.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/public-case-reproduce`
+- 生成：2026-12-24T15:10:48+08:00；beyond-drc 0.24.0；命令：`python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --params examples/public-case/intent.json --out out/public-case-reproduce`
 - 输入哈希：`AD5941-EIS.eprj3` sha256 `ea0e435db6b4…`
 - 输入哈希：`pcb/PCB1.epcb2` sha256 `59f05642cf68…`
 - 输入哈希：`sch/Schematic1/AD5941 Front End.esch2` sha256 `3a1e90a584d0…`
@@ -11,11 +11,12 @@
 
 ## 设计要求核对（observed / required）
 
-- 独立声明要求 3 条：已核对 3 条（满足 2、违规 1），缺证据 0 条（不计入已核对分子）；工程观测声明 0 条（仅现状，不计入分母）。
-- 已核对独立要求 3/3；工程观测声明 0 条（不计入分母）
-- pullups[0] [已核对·满足 · 支路+阻值] CS# → IOVDD（1000–10000 Ω）：支路存在，等效阻值 10kΩ 在声明范围内
-- pullups[1] [已核对·满足 · 支路+阻值] RESET# → IOVDD（1000–10000 Ω）：支路存在，等效阻值 10kΩ 在声明范围内
-- pullups[2] [已核对·违规 · 仅支路存在性] MISO → IOVDD：已声明的上拉网络 MISO 未找到连接至 IOVDD 的电阻支路（按声明的设计意图；网络成员：R11.2(2), U1.MISO(18)）
+- 独立声明要求 3 条：已核对 3 条（满足 2、违规 1），缺证据 0 条（不计入已核对分子）；工程观测声明 0 条（仅现状，不计入分母）。 分母仅统计已声明的上拉独立要求（R-004）；其他规则类别另列，不代表整板全部设计要求。
+- 已核对独立要求 3/3；工程观测声明 0 条（不计入分母）；观察漂移 0 条
+- 来源规范化：手写参数缺省按 required 3 条
+- pullups[0] [已核对·满足 · 支路+阻值] CS# → IOVDD（1000–10000 Ω）：支路存在（R12=10kΩ），等效阻值 10kΩ 在声明范围内；ID REQ:PULLUP:CS#->IOVDD；关联 证据 E-028、E-029、E-030
+- pullups[1] [已核对·满足 · 支路+阻值] RESET# → IOVDD（1000–10000 Ω）：支路存在（R13=10kΩ），等效阻值 10kΩ 在声明范围内；ID REQ:PULLUP:RESET#->IOVDD；关联 证据 E-031、E-032、E-033
+- pullups[2] [已核对·违规 · 仅支路存在性] MISO → IOVDD：已声明的上拉网络 MISO 未找到连接至 IOVDD 的电阻支路（按声明的设计意图；网络成员：R11.2(2), U1.MISO(18)）；ID REQ:PULLUP:MISO->IOVDD；关联 发现 F-001；证据 E-003、E-001、E-002
 
 ## 覆盖与未知项
 
@@ -226,6 +227,12 @@
 | E-025 | pcb/PCB1.epcb2 | 位号 U1 / 焊盘 20 / 引脚 GPIO1 / 网络 GPIO1 | `PAD_NET designator=U1 pad=20 pin=GPIO1 net=GPIO1` |
 | E-026 | pcb/PCB1.epcb2 | 位号 J2 / 焊盘 10 / 引脚 10 / 网络 GPIO2 | `PAD_NET designator=J2 pad=10 pin=10 net=GPIO2` |
 | E-027 | pcb/PCB1.epcb2 | 位号 U1 / 焊盘 21 / 引脚 GPIO2 / 网络 GPIO2 | `PAD_NET designator=U1 pad=21 pin=GPIO2 net=GPIO2` |
+| E-028 | examples/public-case/intent.json | pullups[0]（net=CS#, rail=IOVDD） | `pullups[0] net=CS# rail=IOVDD min_ohm=1000 max_ohm=10000 params_sha256=c417a5c00280…` |
+| E-029 | pcb/PCB1.epcb2 | 位号 R12 / Value '10kΩ'（来源 device_default） / 焊盘 1 / 引脚 1 / 网络 CS# | `PAD_NET designator=R12 pad=1 value=10kΩ value_source=device_default net=CS#` |
+| E-030 | pcb/PCB1.epcb2 | 位号 R12 / Value '10kΩ'（来源 device_default） / 焊盘 2 / 引脚 2 / 网络 IOVDD | `PAD_NET designator=R12 pad=2 value=10kΩ value_source=device_default net=IOVDD` |
+| E-031 | examples/public-case/intent.json | pullups[1]（net=RESET#, rail=IOVDD） | `pullups[1] net=RESET# rail=IOVDD min_ohm=1000 max_ohm=10000 params_sha256=c417a5c00280…` |
+| E-032 | pcb/PCB1.epcb2 | 位号 R13 / Value '10kΩ'（来源 device_default） / 焊盘 1 / 引脚 1 / 网络 RESET# | `PAD_NET designator=R13 pad=1 value=10kΩ value_source=device_default net=RESET#` |
+| E-033 | pcb/PCB1.epcb2 | 位号 R13 / Value '10kΩ'（来源 device_default） / 焊盘 2 / 引脚 2 / 网络 IOVDD | `PAD_NET designator=R13 pad=2 value=10kΩ value_source=device_default net=IOVDD` |
 
 ## 覆盖范围与限制
 

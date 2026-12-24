@@ -274,6 +274,17 @@
 - **验证**：三变体（R2=100kΩ/删除/1kΩ）共用同一 requirements 文件 → R-004 P2 越界 / P1 缺失 / 无发现，报告 required=1 assessed=1，满足/违规 0/1、0/1、1/0，observed=1/0/1；自动意图三例均 required=0 assessed=0，不计入已核对分母。新增 `tests/test_v023_requirements.py` 9 项；全量 485→494 通过；benchmark_v2 30/30、重放 16/16、工程基准 13/13、公开复现 OK；版本 0.23.0。
 - 仍未做：仅 `pullups` 接入 observed/required 分离（其他声明段如 rails/signals/routing 仍按用户回答声明，尚无独立注册规格文件与分母）；未把自然语言规格自动解析为条件；U2.CT 手册时间窗交互、对照实验与公开最小板未做。
 
+## D-039 v0.24.0 深度评审修复：规格绑定、来源迁移、网表门控与 R-004 边界/拓扑（2026-12-24）
+- 依据 `beyond-drc_v0.23.0_深度评审与修改建议.md` 的五项首批修复（不扩规则，仍 25 条）：
+  1. **规格绑定**：`intent` 计划/草案/`answers.template`/正式 `intent.json` 保存 `requirements_digest` 与 `requirements_snapshot`（按 id 排序规范化）；草案 Markdown 与模板 `_note` 保留完整 `--requirements <文件>` 合并命令；`validate_intent_answers` 校验绑定：缺失且当前有要求拒绝、变更按快照列「移除/新增/修改」并拒绝重答、无规格草案→补充要求记 `requirements_change{kind:added}`；CLI `--requirements` 显式 `null`/非对象退出码 2。
+  2. **来源规范化与迁移**：新增 `scripts/bdrc/origins.py`；`run_rules` 入口清空本轮状态并 `normalize_declared_origins`：v0.21/v0.22 未改动生成物（无 origin、带 `_from`、section hash 一致）迁移 `observed`；旧生成物被改/含混拒绝并提示重跑；手写参数缺省 required 标 `legacy_handwritten_default_required`，v0.23+ 生成物中手写补充标 `manual_extension_required`；稳定 ID 默认 `REQ:PULLUP:<net>-><rail>` / `OBS:PULLUP:<net>-><rail>`（可显式 `id`）。
+  3. **跨工程与观察漂移**：`review` 只要 params 带 `_generated` 就校验 `project_digest`（不再依赖 `--board-function`）；新增 `--compare-observed` 仅允许纯 observed 旧意图做漂移对比；R-004 对 observed 缺支路只记 `drift`（上次看见、本次未见，不报 P1/不推导补件），同目标由 required 产生规格冲突。
+  4. **统一证据门控与状态**：`report._finalize_requirement_outcomes` 在派生汇总前应用 Netlist Error 门控：R-004 全部 required 转 `unverified`、`evidence_valid=false`、保留 `raw_calculation`，计数满足+违规+缺证据=声明数；R-009 保持 netlist-independent；`run_rules` 每轮清空 `facts["_evaluations"]`，同一 facts 第二轮无参数不再残留上轮结果。
+  5. **R-004 边界与支路模型**：单支路直接取 `Fraction(str(ohms))`，多支路精确并联比较（6.8kΩ/56kΩ/100kΩ 边界满足）；识别仅含私有中间节点的串联电阻链（2k+3k=5kΩ 满足）；多端电阻缺配对、中间节点有分支、DNP/0Ω/TBD 分别 `unverified` 且原因不同；并联观察 `_from` 合并全部电阻；同 ID 重复去重、冲突版本单条 `unverified`（`reason=conflict`）并带 `versions`；逐条结果关联 `requirement_id/observation_id`、`finding_ids/evidence_ids/unknown_ids`。
+  6. **报告与公开案例**：Markdown 单边边界 `≤/≥`；`summary.requirements` 增 `scope`（仅 R-004 上拉类别）、`origin_notes`、`comparison`、`observed_drift`；`examples/public-case/requirements.json` + `reproduce.py` 增加 `intent --requirements` 端到端校验（MISO 仅演示要求）；修正 README 三变体满足/违规顺序与字段完整路径。
+- 测试：新增 `tests/test_v024_review.py` 24 项；全量 494→518 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现（含 requirements 流程）OK；版本 0.24.0。
+- 仍未做：整板主功能结构化更正、单项确认模式、反馈分压支路与普通上拉的用途区分（评审 §三下一功能版）；仅 pullups 有要求分母；未解析自然语言规格；Agent 对照实验未建。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

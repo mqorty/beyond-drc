@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "pullups": [
+    {
+      "net": "MISO",
+      "rail": "IOVDD",
+      "min_ohm": 1000,
+      "max_ohm": 10000,
+      "quote": "演示要求（非器件手册或真实设计者要求）：MISO 需经 1–10 kΩ 上拉到 IOVDD",
+      "source": "demo_spec"
+    }
+  ],
+  "_note": "公开案例演示用独立要求：经 intent --requirements 合并后标 origin=required，保留原句并计入已核对分母；同工程自动派生的 R3/R12/R13 仍是 observed，不计入分母。"
+}

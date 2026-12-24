@@ -135,7 +135,9 @@ def _check_pullups(value):
         where = f"pullups[{index}]"
         spec = _dict(spec, where)
         _check_keys(
-            spec, {"net", "rail", "min_ohm", "max_ohm", "origin", "quote", "source"}, where
+            spec,
+            {"net", "rail", "min_ohm", "max_ohm", "origin", "quote", "source", "id"},
+            where,
         )
         for key in ("net", "rail"):
             if key not in spec:
@@ -156,7 +158,7 @@ def _check_pullups(value):
                 "origin=observed 只记录工程现状，不能声明 min_ohm/max_ohm 要求；"
                 "独立阻值范围请使用 origin=required（缺省）",
             )
-        for key in ("quote", "source"):
+        for key in ("quote", "source", "id"):
             if spec.get(key) is not None:
                 _text(spec[key], f"{where}.{key}")
 

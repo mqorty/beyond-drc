@@ -68,6 +68,11 @@
 - 几何能力限定为已标定的双层正片板（层 1/2）：焊盘轮廓按旋转后标称尺寸（R-016 精确、R-017 SAT；非矩形仅包围盒并降 P2 inferred），POURED 多铜岛/孔洞奇偶与描边拆分，ARC 弦高 ≤0.01mm；缺坐标/缺失宽高/不可解析图元记未知项并阻断 `exact_simple`。
 - 结论限定在本版本规则与已读取数据范围内；单工程只支持一个有效（非空）PCB 板，多个非空 PCB 板直接报错。
 
+## v0.24 补充约定（按需参考）
+
+- **R-004 判定模型**：仅 `origin=required` 可产生规格冲突；`observed` 缺支路只记 `drift`（上次看见、本次未见，不推导补件）。直接两端电阻与“仅含私有中间节点（网表成员恰为相邻两只电阻）的串联电阻链”共同构成支路；单支路直接取解析值、多支路用 `Fraction` 精确并联比较（边界等值满足，不受倒数往返误差影响）；多端电阻缺内部配对、中间节点有分支/其它器件、DNP/0Ω/TBD 分别 `unverified` 并给出不同原因；并联观察 `_from` 合并列出全部电阻。
+- **要求 ID 与关联**：每条结果带稳定 `requirement_id/observation_id`、`finding_ids/evidence_ids/unknown_ids`；同 ID 相同声明去重，同 ID 不同内容合并为一条 `unverified`（`versions[]`）交用户裁定。Netlist Error 门控下要求项统一 `unverified`（保留 `raw_calculation`），R-009 不受门控。
+
 ## v0.23 补充约定（按需参考）
 
 - **上拉声明的 origin**：`pullups[]` 可带 `origin`（缺省 `required`）；自动意图派生条目为 `observed`（只记录现状、不得带阻值范围），`--requirements` 文件条目标 `required` 且必须保留原句 `quote`。R-004 对两种 origin 都运行一致性核对，但报告只把 `required` 计入「已核对要求」分母。
