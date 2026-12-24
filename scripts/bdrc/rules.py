@@ -230,10 +230,22 @@ _RES_PLAIN = re.compile(r"^(\d+(?:\.\d+)?)([RrKkM]?)$")
 _RES_MULT = {"": 1.0, "R": 1.0, "r": 1.0, "K": 1e3, "k": 1e3, "M": 1e6}
 
 
-def parse_resistance(value):
-    """Parse resistor Value strings such as '10kΩ', '4.7k', '4k7', '0Ω'.
+_RES_MULT_FRACTION = {
+    "": Fraction(1, 1),
+    "R": Fraction(1, 1),
+    "r": Fraction(1, 1),
+    "K": Fraction(1000, 1),
+    "k": Fraction(1000, 1),
+    "M": Fraction(1000000, 1),
+}
 
-    Returns ohms as float, or None when the string is not a resistance.
+
+def parse_resistance_exact(value):
+    """Parse a resistor Value string into an exact rational number of ohms.
+
+    Decimal text is converted directly to ``Fraction`` (never via binary
+    float), so ``4.02k`` and ``4k02`` are exactly 4020 Ω and compare equal to
+    the decimal boundary ``4020``.  Returns None when not a resistance.
     """
     if value is None:
         return None
@@ -242,11 +254,25 @@ def parse_resistance(value):
         return None
     match = _RES_RKM.match(text)
     if match:
-        return float(f"{match.group(1)}.{match.group(3)}") * _RES_MULT[match.group(2)]
+        integer, unit, frac = match.group(1), match.group(2), match.group(3)
+        dec = Fraction(int(f"{integer}{frac}"), 10 ** len(frac))
+        return dec * _RES_MULT_FRACTION[unit]
     match = _RES_PLAIN.match(text)
     if not match:
         return None
-    return float(match.group(1)) * _RES_MULT[match.group(2)]
+    number = Fraction(match.group(1))
+    return number * _RES_MULT_FRACTION[match.group(2)]
+
+
+def parse_resistance(value):
+    """Parse resistor Value strings such as '10kΩ', '4.7k', '4k7', '0Ω'.
+
+    Returns ohms as float, or None when the string is not a resistance.
+    Callers that compare against a spec boundary should use
+    :func:`parse_resistance_exact` to avoid binary rounding at the boundary.
+    """
+    exact = parse_resistance_exact(value)
+    return None if exact is None else float(exact)
 
 
 _CAP_RE = re.compile(r"^(\d+(?:\.\d+)?)([pnum])F?$", re.IGNORECASE)
@@ -559,7 +585,7 @@ def _parse_bound(value):
     number = float(value)
     if not math.isfinite(number) or number <= 0:
         return None, f"参数 {value!r} 不是正的有限数值"
-    return number, None
+    return Fraction(str(value)), None
 
 
 def _resistor_value_state(comp):
@@ -575,25 +601,94 @@ def _resistor_value_state(comp):
         return "unpopulated", None, f"{designator} 标记 DNP/未贴装（装配状态未确认）"
     if upper in {"", "?", "???", "TBD", "TBC", "待定", "未知", "N/A", "NA", "XX", "XXK"}:
         return "unknown_value", None, f"{designator} 阻值未填写/标注为 {raw or '空白'}"
-    ohms = parse_resistance(comp.get("value"))
+    ohms = parse_resistance_exact(comp.get("value"))
     if ohms is None:
         return "unparsable", None, f"{designator} 阻值 {raw!r} 无法解析"
-    if not math.isfinite(ohms) or ohms <= 0:
+    if ohms <= 0:
         return "zero", None, f"{designator} 阻值为 {raw!r}（0Ω/非正，属于直连而非标称上拉电阻）"
-    return "ok", Fraction(str(ohms)), None
+    return "ok", ohms, None
+
+
+PULLUP_MAX_PATHS = 4096
+PULLUP_MAX_STEPS = 200000
+PULLUP_MAX_EDGES = 512
+
+
+def _parse_observed_sources(from_text):
+    """Parse ``_from`` produced by intent (e.g. ``R2 10kΩ、R3 10kΩ``)."""
+    records = []
+    if not isinstance(from_text, str):
+        return records
+    for token in re.split(r"[、,;，；]", from_text):
+        token = token.strip()
+        if not token:
+            continue
+        match = re.match(r"^([A-Za-z]+\d+)\s*(.*)$", token)
+        if not match:
+            continue
+        designator = match.group(1)
+        raw_value = match.group(2).strip()
+        ohms = parse_resistance_exact(raw_value) if raw_value else None
+        records.append({"designator": designator, "ohms": ohms, "text": token})
+    return records
+
+
+def _observed_drift_change(recorded_text, trusted):
+    """Return (drift_kind, detail) when current branches differ from the
+    observed source record; observed differences never declare a requirement."""
+    records = _parse_observed_sources(recorded_text)
+    if not records:
+        return None
+    current_terms = {}
+    for branch in trusted:
+        for designator, ohms in (branch.get("terms") or {}).items():
+            current_terms[designator] = ohms
+    recorded_names = {item["designator"] for item in records}
+    current_names = set(current_terms)
+    if recorded_names != current_names:
+        recorded_text = "、".join(item["text"] for item in records)
+        current_text = "、".join(branch["display"] for branch in trusted)
+        return (
+            "path_changed",
+            f"工程观察差异（路径变化）：记录支路 {recorded_text}，当前支路 {current_text}"
+            "（仅现状差异，不推导必须改回）",
+        )
+    changes = []
+    for item in records:
+        designator = item["designator"]
+        recorded = item.get("ohms")
+        current = current_terms.get(designator)
+        if recorded is None or current is None:
+            continue
+        if recorded != current:
+            changes.append(
+                f"{designator} 记录 {_format_ohms(float(recorded))}，"
+                f"当前 {_format_ohms(float(current))}"
+            )
+    if changes:
+        return (
+            "value_changed",
+            "工程观察差异（阻值变化）：" + "；".join(changes)
+            + "（仅现状差异，不推导必须改回）",
+        )
+    return None
 
 
 def rule_pullup_network(facts, params=None):
     """Declared pull-up nets: resistor branch topology and equivalent range.
 
     Only ``origin=required`` entries can produce spec-conflict findings;
-    ``origin=observed`` entries are current-board observations (a missing
-    branch is reported as drift, never as a required omission).  Two-terminal
-    direct branches and private series chains are supported with exact
-    rational arithmetic; multi-terminal parts, branched intermediate nodes
-    and DNP/0Ω/TBD states are evidence gaps (unverified), not passes or
-    violations.  Per-entry outcomes are returned in the same run state under
-    ``facts["_evaluations"]["pullups"]`` for report assembly and linking.
+    ``origin=observed`` entries record current-board state (missing / value /
+    path differences are observation drift, never a required omission).
+    Branches are direct two-terminal resistors or series chains whose internal
+    nets are private to exactly the two adjacent resistors.  All simple paths
+    are enumerated iteratively with an explicit budget: when the budget is
+    exhausted the entry becomes ``unverified`` with the reason and the paths
+    found so far (the incomplete walk can never prove a branch is missing or
+    that the equivalent resistance satisfies the range).  Only value conflicts
+    and state problems on relevant paths lower trust; unrelated components in
+    other resistor networks are left to the global project-level note.
+    Exact rational arithmetic is used throughout.
     """
     specs = (params or {}).get("pullups") or []
     hits = []
@@ -605,7 +700,6 @@ def rule_pullup_network(facts, params=None):
         for e in specs
         if isinstance(e, dict) and e.get("origin", "required") == "required"
     }
-
     for index, spec in enumerate(specs):
         origin = spec.get("origin", "required") if isinstance(spec, dict) else "required"
         if origin not in ("required", "observed"):
@@ -628,6 +722,7 @@ def rule_pullup_network(facts, params=None):
             ),
             "status": "satisfied",
             "detail": "",
+            "drift_kind": None,
             "min_ohm": spec.get("min_ohm") if isinstance(spec, dict) else None,
             "max_ohm": spec.get("max_ohm") if isinstance(spec, dict) else None,
             "quote": spec.get("quote") if isinstance(spec, dict) else None,
@@ -698,8 +793,12 @@ def rule_pullup_network(facts, params=None):
         if net not in net_members:
             message = f"声明的上拉网络 {net} 不在网表中"
             if origin == "observed":
-                drift = f"工程观察漂移：上次观察的上拉网络 {net} 本次不在网表中（仅现状差异，不推导必须补件）"
+                drift = (
+                    f"工程观察漂移：上次观察的上拉网络 {net} 本次不在网表中"
+                    "（仅现状差异，不推导必须补件）"
+                )
                 outcome["status"] = "drift"
+                outcome["drift_kind"] = "missing_branch"
                 outcome["detail"] = drift
                 if (net, rail) not in required_targets:
                     add_unknown(drift, "如该上拉是设计必须，请用 --requirements 声明独立要求；否则确认网络是否改名/删除")
@@ -710,8 +809,12 @@ def rule_pullup_network(facts, params=None):
         if rail not in net_members:
             message = f"声明的上拉电源轨 {rail} 不在网表中"
             if origin == "observed":
-                drift = f"工程观察漂移：上次观察的上拉电源轨 {rail} 本次不在网表中（仅现状差异，不推导必须补件）"
+                drift = (
+                    f"工程观察漂移：上次观察的上拉电源轨 {rail} 本次不在网表中"
+                    "（仅现状差异，不推导必须补件）"
+                )
                 outcome["status"] = "drift"
+                outcome["drift_kind"] = "missing_branch"
                 outcome["detail"] = drift
                 if (net, rail) not in required_targets:
                     add_unknown(drift, "如该上拉是设计必须，请用 --requirements 声明独立要求；否则确认网络是否改名/删除")
@@ -742,7 +845,7 @@ def rule_pullup_network(facts, params=None):
             add_unknown(message, "修正 min_ohm / max_ohm 顺序后重跑")
             mark_unverified(message)
 
-        # ---- branch topology: direct two-terminal + private series chains ----
+        # ---- relevant component graph (all resistor edges, trusted or not) ----
         trusted = []
         untrusted = []
         untrusted_seen = set()
@@ -759,17 +862,15 @@ def rule_pullup_network(facts, params=None):
                     if ref not in evidence_refs:
                         evidence_refs.append(ref)
 
-        direct = []
-        two_terminal = []
         conflict_designators = _value_conflict_designators(facts, "value")
+        two_terminal = []
         for comp in facts["components"]:
             if not is_resistor(comp["designator"]):
                 continue
             pins = comp.get("pins") or []
             nets = sorted({p.get("net") for p in pins if p.get("net")}, key=natural_key)
-            touches = net in nets and rail in nets
             if len(pins) != 2 or len(nets) != 2:
-                if touches:
+                if net in nets and rail in nets:
                     kind = "多端器件" if len(pins) > 2 or len(nets) > 2 else "端子不完整器件"
                     add_untrusted(
                         f"{comp['designator']} 为{kind}（{len(pins)} 引脚/{len(nets)} 网络）且跨接 "
@@ -777,64 +878,46 @@ def rule_pullup_network(facts, params=None):
                         [comp],
                     )
                 continue
-            if comp["designator"] in conflict_designators:
-                add_untrusted(
-                    f"{comp['designator']} 在多页原理图中阻值/属性冲突，无法确定实际贴装值",
-                    [comp],
-                )
-                continue
-            two_terminal.append((comp, set(nets)))
-            if set(nets) == {net, rail}:
-                direct.append(comp)
-
-        for comp in direct:
-            state, ohms, message = _resistor_value_state(comp)
-            comp_nets = {p.get("net") for p in comp.get("pins") or [] if p.get("net")}
-            refs = _resistor_evidence(facts, comp, comp_nets)
-            if state == "ok":
-                trusted.append(
-                    {
-                        "kind": "direct",
-                        "components": [comp["designator"]],
-                        "ohms": ohms,
-                        "display": f"{comp['designator']}={comp.get('value')}",
-                    }
-                )
-                for ref in refs:
-                    if ref not in evidence_refs:
-                        evidence_refs.append(ref)
-            else:
-                add_untrusted(f"支路 {comp['designator']}：{message}", [comp])
+            two_terminal.append((comp, nets[0], nets[1]))
 
         adjacency = defaultdict(list)
-        for comp, nets in two_terminal:
-            ordered_nets = sorted(nets, key=natural_key)
-            a, b = ordered_nets[0], ordered_nets[1]
+        for comp, a, b in two_terminal:
             adjacency[a].append((b, comp))
             adjacency[b].append((a, comp))
-        series_paths = []
 
-        def walk(node, used_designators, path, visited_nodes):
-            if len(series_paths) >= 32 or len(path) > 8:
-                return
+        # ---- iterative complete path enumeration with explicit budget --------
+        paths = []
+        steps = 0
+        truncated = False
+        truncation_reason = ""
+        stack = [(net, [], {net})]
+        while stack:
+            if truncated:
+                break
+            steps += 1
+            if steps > PULLUP_MAX_STEPS:
+                truncated = True
+                truncation_reason = f"搜索步数超过上限（{PULLUP_MAX_STEPS}）"
+                break
+            node, path, visited = stack.pop()
             if node == rail:
-                if len(path) >= 2:
-                    series_paths.append(list(path))
-                return
+                if path:
+                    if len(paths) >= PULLUP_MAX_PATHS:
+                        truncated = True
+                        truncation_reason = f"路径数超过上限（{PULLUP_MAX_PATHS}）"
+                        break
+                    paths.append(list(path))
+                continue
             for nxt, comp in adjacency.get(node, []):
-                designator = comp["designator"]
-                if designator in used_designators or nxt in visited_nodes:
+                if nxt in visited:
                     continue
-                path.append((comp, node, nxt))
-                used_designators.add(designator)
-                visited_nodes.add(nxt)
-                walk(nxt, used_designators, path, visited_nodes)
-                path.pop()
-                used_designators.remove(designator)
-                visited_nodes.remove(nxt)
+                if len(path) + 1 > PULLUP_MAX_EDGES:
+                    truncated = True
+                    truncation_reason = f"路径长度超过上限（{PULLUP_MAX_EDGES}）"
+                    break
+                stack.append((nxt, path + [(comp, node, nxt)], visited | {nxt}))
 
-        walk(net, set(), [], {net})
-        for path in series_paths:
+        for path in paths:
             designs = [comp["designator"] for comp, _, _ in path]
             internals = [to_node for _, _, to_node in path[:-1]]
             private = True
@@ -861,28 +944,46 @@ def rule_pullup_network(facts, params=None):
                 )
                 continue
             path_ohms = Fraction(0, 1)
-            failed = None
+            terms = {}
+            failures = []
             for comp, _, _ in path:
+                designator = comp["designator"]
+                if designator in conflict_designators:
+                    failures.append(f"{designator} 在多页原理图中阻值/属性冲突，无法确定实际贴装值")
+                    continue
                 state, ohms, message = _resistor_value_state(comp)
                 if state != "ok":
-                    failed = f"{comp['designator']}：{message}"
-                    break
+                    failures.append(f"{designator}：{message}")
+                    continue
                 path_ohms += ohms
-            if failed:
+                terms[designator] = ohms
+            if failures:
                 add_untrusted(
-                    f"串联支路 {display} 无法计算：{failed}",
+                    f"支路 {display} 无法计算：{'；'.join(failures[:3])}",
                     [comp for comp, _, _ in path],
                 )
                 continue
-            trusted.append(
-                {
-                    "kind": "series",
-                    "components": designs,
-                    "internal_nets": internals,
-                    "ohms": path_ohms,
-                    "display": f"{display}={_format_ohms(float(path_ohms))}（串联）",
-                }
-            )
+            if len(path) == 1:
+                trusted.append(
+                    {
+                        "kind": "direct",
+                        "components": designs,
+                        "terms": terms,
+                        "ohms": path_ohms,
+                        "display": f"{designs[0]}={path[0][0].get('value')}",
+                    }
+                )
+            else:
+                trusted.append(
+                    {
+                        "kind": "series",
+                        "components": designs,
+                        "internal_nets": internals,
+                        "terms": terms,
+                        "ohms": path_ohms,
+                        "display": f"{display}={_format_ohms(float(path_ohms))}（串联）",
+                    }
+                )
             for comp, _, _ in path:
                 comp_nets = {p.get("net") for p in comp.get("pins") or [] if p.get("net")}
                 for ref in _resistor_evidence(facts, comp, comp_nets):
@@ -890,13 +991,25 @@ def rule_pullup_network(facts, params=None):
                         evidence_refs.append(ref)
 
         outcome["paths"] = [p["display"] for p in trusted]
+        if truncated:
+            detail = f"支路搜索未完成：{truncation_reason}"
+            if trusted:
+                detail += "；已找到可信路径：" + "、".join(p["display"] for p in trusted)
+            if untrusted:
+                detail += "；另见无法判定项：" + "；".join(untrusted[:2])
+            detail += "（预算用尽时不能证明支路缺失，也不能用部分等效值判定满足/违规）"
+            add_unknown(
+                f"上拉网络 {net} 至 {rail}：{detail}",
+                "简化上拉网络分块或人工核对全部并联/串联支路后复核",
+            )
+            mark_unverified(detail)
+            continue
         if untrusted:
             detail = "无法确定支路状态：" + "；".join(untrusted[:4])
             if len(untrusted) > 4:
                 detail += f" 等共 {len(untrusted)} 项"
             if trusted:
                 detail += "；已识别可信路径：" + "、".join(p["display"] for p in trusted)
-            if trusted:
                 detail += "（未计入等效值，避免遗漏不可信并联支路）"
             add_unknown(
                 f"上拉网络 {net} 至 {rail}：{detail}",
@@ -909,9 +1022,10 @@ def rule_pullup_network(facts, params=None):
             if origin == "observed":
                 drift = (
                     f"工程观察漂移：上次在工程中见到 {net}→{rail} 的上拉支路，本次未找到对应电阻支路"
-                    "（observed 仅记录现状，不推导必须补件）"
+                    "（仅现状差异，不推导必须补件）"
                 )
                 outcome["status"] = "drift"
+                outcome["drift_kind"] = "missing_branch"
                 outcome["detail"] = drift
                 if (net, rail) not in required_targets:
                     add_unknown(
@@ -962,17 +1076,24 @@ def rule_pullup_network(facts, params=None):
         outcome["equivalent_display"] = _format_ohms(float(equivalent))
         paths_text = "、".join(p["display"] for p in trusted)
 
+        if origin == "observed":
+            drift_change = _observed_drift_change(outcome.get("_from"), trusted)
+            if drift_change:
+                drift_kind, drift_detail = drift_change
+                outcome["status"] = "drift"
+                outcome["drift_kind"] = drift_kind
+                outcome["detail"] = drift_detail
+                continue
+
         if not bounds_ok:
             continue
         if lo is not None or hi is not None:
-            low_bound = Fraction(str(lo)) if lo is not None else None
-            high_bound = Fraction(str(hi)) if hi is not None else None
-            low_bad = low_bound is not None and equivalent < low_bound
-            high_bad = high_bound is not None and equivalent > high_bound
+            low_bad = lo is not None and equivalent < lo
+            high_bad = hi is not None and equivalent > hi
             if low_bad or high_bad:
                 window = (
-                    f"[{_format_ohms(lo) if lo is not None else '—'}, "
-                    f"{_format_ohms(hi) if hi is not None else '—'}]"
+                    f"[{_format_ohms(float(lo)) if lo is not None else '—'}, "
+                    f"{_format_ohms(float(hi)) if hi is not None else '—'}]"
                 )
                 claim = (
                     f"上拉网络 {net} 至 {rail} 的等效阻值 {_format_ohms(float(equivalent))} "
@@ -4648,16 +4769,25 @@ def run_rules(facts, params=None):
             status = "evaluated_with_unknowns"
         else:
             status = "evaluated"
-        runs.append(
-            {
-                "rule": spec.id,
-                "class": spec.cls,
-                "title": spec.title,
-                "findings": len(rule_hits),
-                "configured": True,
-                "status": status,
+        run_entry = {
+            "rule": spec.id,
+            "class": spec.cls,
+            "title": spec.title,
+            "findings": len(rule_hits),
+            "configured": True,
+            "status": status,
+        }
+        if spec.id == "R-004":
+            # Bind per-entry outcomes and source-normalisation metadata to this
+            # run's own result object, so a later run on the same facts object
+            # cannot leak into a delayed report build for an earlier run.
+            state = facts.get("_evaluations") or {}
+            run_entry["evaluations"] = {
+                "pullups": list(state.get("pullups") or []),
+                "origins": dict(origin_info),
+                "comparison": facts.get("_compare_observed"),
             }
-        )
+        runs.append(run_entry)
         for entry in all_unknowns:
             item = dict(entry)
             item.setdefault("about", spec.id)

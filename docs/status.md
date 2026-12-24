@@ -2,10 +2,11 @@
 
 > 用于最终压缩成 ≤2000 字的提交材料；此处只记事实与证据位置。
 
-## 更新：2026-12-24（v0.24.0）
+## 更新：2026-12-24（v0.25.0）
 
 | 项 | 状态 | 证据 |
 |---|---|---|
+| 深度评审修复 v0.25 | 完成 | 按 `beyond-drc_v0.24.0_深度评审与修改建议.md`（D-040）：`compare_observed_projection` 把 `--compare-observed` 输入投影为仅 observed pullups，其他段剔除并列为 ignored（RC 意图比较时 R-011 not_configured；手写 timing 普通复核触发 R-009 P1，比较模式忽略后无 R-009 发现）；含 required/混合或未提供 --params 退出码 2；observed 漂移新增 value_changed/path_changed 与 `observed_drift_kinds`；R-004 迭代完整枚举简单路径（8/9 链 8k/9k 满足、9k 链||1k=900Ω P2、32/33 并联 1k/969.697Ω、换序不变），预算用尽/边数超限 unverified 保留路径不报缺支路；电阻与边界精确 Fraction 解析（4020/4.02k/4k02 相等、4.019k/4021 越界、901 网格全满足）；答卷 digest/snapshot 强制成对且一致；正式意图删改已绑定要求 exit2、显式补充允许并记录 `requirements_binding`（与 provenance 独立）；`(origin,id)` 链接隔离、1000/1000.0 不冲突、无关 Value 冲突不影响目标上拉、`evaluations` 随该轮 runs 保存支持逆序延迟渲染；新增 20 项测试，全量 518→538，基准/复现未回归 |
 | 深度评审修复 v0.24 | 完成 | 按 `beyond-drc_v0.23.0_深度评审与修改建议.md`（D-039）：`intent` 草案/答卷/正式意图绑定 `requirements_digest/requirements_snapshot`，草案与模板保留 `--requirements` 命令，缺少/删除/换轨/改范围/改来源列出差异并拒绝，无规格草案后补充记 `requirements_change=added`，显式 `--requirements null` 退出 2；`origins.normalize_declared_origins` 在规则前统一来源：未改动的 v0.21/v0.22 自动生成物迁移 `observed`（0 要求/3 观察），被改旧生成物拒绝，手写参数/手写补充标 `legacy_handwritten_default_required`/`manual_extension_required`；带 `_generated` 的 params 无 board_function 也校验 `project_digest`，`--compare-observed` 仅限纯 observed 漂移对比；observed 缺支路单列漂移不报 P1，同目标只由 required 产生冲突；Netlist Error 时要求最终状态统一 `unverified` 并保留 `raw_calculation`，`run_rules` 每轮清空状态，R-009 不受门控；R-004 单支路直接取值、多支路 Fraction 精确比较（6.8k/56k/100k 边界满足）、私有串联链（2k+3k=5k）识别、多端/分支/DNP/0Ω/TBD 分别 unverified、并联观察 `_from` 合并、同 ID 去重/冲突交裁定、逐条关联 finding/evidence/unknown 与稳定 ID；Markdown 单边边界 ≤/≥、requirements 增 scope/origin_notes/comparison/observed_drift；公开案例增 `requirements.json` 与 `intent --requirements` 端到端复现；新增 24 项测试，全量 494→518，基准/复现未回归 |
 | observed/required 分离 v0.23 | 完成 | 承复审 §6（D-038）：`intent` 自动派生上拉标 `origin=observed`（附 `_from`，不带阻值范围），新增 `--requirements requirements.json` 读独立规格（required，必填 `quote` 原句/`source`，可选阻值范围）并分条合并；schema 拒绝 observed 带阻值/未知 origin；`intent.md`/draft 分列独立要求与工程观察，`_generated` 增 `requirement_origins` 与来源标签；R-004 逐条输出 outcome（origin/scope/status/detail/quote/source）到 `facts._evaluations`，报告新增 `summary.requirements`（required_declared/assessed/satisfied/violated/unverified、observed_declarations、coverage、逐条 items）与 Markdown「## 设计要求核对（observed / required）」；required=0 时明确只核对现状/拓扑一致性，不能回答“该有的上拉齐不齐”。三变体同规格：100kΩ→P2、删件→P1、1kΩ→无发现，required=1 assessed=1；自动意图 required=0 observed=3 不计入分母。新增 9 项测试，全量 485→494，基准与公开复现未回归 |
 | 第二轮评审修复 v0.22 | 完成 | 按 `beyond-drc_v0.21.0_复审与修改建议.md`（D-037）：`apply_corrections` 改为从原始事实 + 当前生效更正重算（无全局文本替换），只改 `(接口, 网络)` 最新值、同批冲突拒绝、`correction_history/active_corrections` 分离，输出→输入与直接输入一致；答卷 `hypothesis_revision` 绑定，旧/未绑定答卷被拒绝；`correct` 重算前核对工程摘要；`review` 先做来源分析后附加 `_meta`、整体/分段共用业务摘要（原样 intent `verified=true`、仅改动段被定位、全跳过空段合法）；R-025 逆向共线合并方向修复并新增 698 种等价表示回归；`intent.md` signals 按实际区间逐网分组（JSON/MD 一致，例外/未知保留）；`_norm_pin` 保留极性（OPA192 运放候选、`+IN/-IN` 反对功率通路）、REF 型号识别电压基准、裸 IN/OUT 记证据不足、按角色共用功率脚映射、统一轨道表（`+3.3V/3.3V/3V3`/匿名网，R2 恢复上拉）、USB 差分对候选（极性待核）、主器件优先有角色证据者；报告 `assessment` 四字段且确定性 P2 归明确规格冲突；新增 15 项测试，全量 470→485 |
@@ -24,7 +25,7 @@
 | 设计意图参数 | 完成 | `review --params`：`pullups/rails/states/signals/roles/injection_checks/interlocks/rc_models/protection/fuses/timing/sequence_requirements/power_budget/geometry`（含 `geometry.keepouts`）；`examples/constraints.example.json` |
 | DRC / ERC 自动取证 | 完成 | `review --drc`：lceda-pro 4.1.128 无头会话在临时副本上跑 PCB + 逐页原理图 DRC；结果入 `meta.external.drc` 与「DRC 状态」段 |
 | 外部验证集 | 6 块板已跑通 | `docs/validation-boards.md`：电源 2、MCU 接口 2、模拟 2；六板 `unresolved_pins=0`；DRC 全绿 3 块（f103c8t6 0 违规 0 警告、ADS1220、OPA365 前端），3 块有 1 条 `Netlist Error` |
-| 可运行测试 | 518 个通过 | `python -m unittest discover -s tests -v` |
+| 可运行测试 | 538 个通过 | `python -m unittest discover -s tests -v` |
 | 真实工程结果（公开 fixture） | 已复现 | `review tests/fixtures/AD5941-EIS`：`review_required`，P1 1（R-018 DVDD 铜层 5 个连通组，P1 inferred）+ P2 1 + INFO 2，未知 5；默认 `rules_configured=4/18`，其余 14 条 `not_configured` 并列入 `missing_inputs`；`--drc` 显示 PCB 120 违规 / 原理图 0 error 5 warn（不作 DRC 全绿基线） |
 | 六块外部板的规则表现 | 已复现 | #1 P2×2（`U1.EN`、`U2.EN` 悬空待查）；#2 0；#3 INFO×3（GPIO/SWD 排针直连）；#4 P2×1（`USB` 网络无跨接电容）；#5 INFO×1（CN1.5→DOUT）；#6 0 |
 | 模型评审 | 已执行 | `gpt-6.3-astra` 红队评审（D-010~D-012）、仓库评审（D-018）、v0.10 可信度评审（D-025）、v0.11 证据评审（D-026）、v0.13 可靠性评审（D-029，修复非保证事实误判 P0/只读守卫/标定自证/基准与报告契约） |
@@ -42,7 +43,7 @@
 | 可信判定加固 v0.11 | 完成 | `schema.py`/`interval.py` 全量参数与区间语义；R-005~R-018 P0 审计与降级；datasheet v2（典型值不得支撑 P0、pin 精确匹配、条件冲突）；铜图距离/多铜岛/描边修正；报告 `configured/status` + `missing_inputs`；`tools/benchmark_v2.py` 30 个合成样本（30/30）；245 测试通过 |
 | 演示视频 | 待开始 | W5/W6 |
 
-**当前一句话**：`beyond-drc` v0.24.0 起在打板前「读懂板子」并对齐意图：`describe` 输出带证据的功能假设（角色候选含支持/反对证据、远端引脚角色）、`confirm` 确认并在不一致时暂停旧假设，`correct` 应用带原话/对象/来源的结构化更正并要求重确认，`review --board-function` 在达成一致后按 25 条规则深查缺陷；离线解析真实 `.eprj3` 工程与焊盘/走线/过孔/POURED 填充几何，25 条规则覆盖拓扑、耐压、反灌、时序、保护、余量、布局几何、同网铜通断与高速/差分走线（等长/层/过孔/线宽/耦合/参考平面/桩线分支拓扑/等长组/绕线自耦合与间距/拐角与幅度）；v0.11 按 GPT 评审把全量参数校验、区间语义、手册典型值降级、几何近似边界与报告覆盖状态收紧，缺数据一律未知项；518 个测试、30 个 benchmark_v2 合成样本、16 个公开最小事实重放、13 个工程级 CLI 案例、18 个真实手册基准案例（5 违规/5 反例/8 弃判）与 28 项 CAL-A/B/C/D 独立标定全部通过；缺 kind 事实按 unspecified 处理，仅 guaranteed 且可核验条件支撑 P0。
+**当前一句话**：`beyond-drc` v0.25.0 起在打板前「读懂板子」并对齐意图：`describe` 输出带证据的功能假设（角色候选含支持/反对证据、远端引脚角色）、`confirm` 确认并在不一致时暂停旧假设，`correct` 应用带原话/对象/来源的结构化更正并要求重确认，`review --board-function` 在达成一致后按 25 条规则深查缺陷；离线解析真实 `.eprj3` 工程与焊盘/走线/过孔/POURED 填充几何，25 条规则覆盖拓扑、耐压、反灌、时序、保护、余量、布局几何、同网铜通断与高速/差分走线（等长/层/过孔/线宽/耦合/参考平面/桩线分支拓扑/等长组/绕线自耦合与间距/拐角与幅度）；v0.11 按 GPT 评审把全量参数校验、区间语义、手册典型值降级、几何近似边界与报告覆盖状态收紧，缺数据一律未知项；538 个测试、30 个 benchmark_v2 合成样本、16 个公开最小事实重放、13 个工程级 CLI 案例、18 个真实手册基准案例（5 违规/5 反例/8 弃判）与 28 项 CAL-A/B/C/D 独立标定全部通过；缺 kind 事实按 unspecified 处理，仅 guaranteed 且可核验条件支撑 P0。
 
 ## 证据索引
 

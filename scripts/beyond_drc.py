@@ -33,7 +33,11 @@ from bdrc.intent import (
 )
 from bdrc.eprj3 import ProjectError, build_facts, write_facts
 from bdrc.io_guard import ensure_output_safe
-from bdrc.origins import normalize_declared_origins
+from bdrc.origins import (
+    compare_observed_projection,
+    normalize_declared_origins,
+    verify_generated_requirements,
+)
 from bdrc.records import RecordError
 from bdrc.report import build_report, write_report
 from bdrc.rules import run_rules, validate_params
@@ -327,6 +331,7 @@ def cmd_review(args) -> int:
     _ensure_out_outside_project(out, args.project, ("report.json", "report.md"))
     facts = build_facts(args.project)
     params = None
+    binding = None
     params_display = ""
     if args.params:
         params_path = Path(args.params)
@@ -340,6 +345,12 @@ def cmd_review(args) -> int:
             validate_params(params)
         except ValueError as exc:
             raise ProjectError(f"{params_path}: {exc}")
+        binding = None
+        if isinstance(params.get("_generated"), dict):
+            try:
+                binding = verify_generated_requirements(params)
+            except ValueError as exc:
+                raise ProjectError(f"{params_path}: {exc}")
         try:
             digest = hashlib.sha256(params_path.read_bytes()).hexdigest()
         except OSError as exc:
@@ -347,7 +358,11 @@ def cmd_review(args) -> int:
         params_display = f" --params {_quote(_display_path(params_path))}"
         provenance = analyze_params_provenance(params)
         params["_meta"] = {"path": _display_path(params_path), "sha256": digest}
-        facts["_params_meta"] = {**params["_meta"], "provenance": provenance}
+        facts["_params_meta"] = {
+            **params["_meta"],
+            "provenance": provenance,
+            "requirements_binding": binding,
+        }
     datasheet = None
     datasheet_display = ""
     if getattr(args, "datasheet", None):
@@ -397,30 +412,35 @@ def cmd_review(args) -> int:
             # keep them allowed so evidence checks can continue.
             pass
     compare_observed = bool(getattr(args, "compare_observed", False))
+    current_digest = project_digest(facts)
+    params_for_rules = params
+    if compare_observed:
+        if params is None:
+            raise ProjectError(
+                "--compare-observed 需要同时提供 --params（旧工程纯 observed 上拉观察意图）："
+                "未提供对比文件时不能进入比较模式"
+            )
+        try:
+            projected, compare_info = compare_observed_projection(params)
+        except ValueError as exc:
+            raise ProjectError(f"{params_path}: {exc}")
+        generated_meta = (
+            params.get("_generated") if isinstance(params.get("_generated"), dict) else {}
+        )
+        facts["_compare_observed"] = {
+            "previous_project_digest": generated_meta.get("project_digest"),
+            "current_project_digest": current_digest,
+            **compare_info,
+        }
+        params_for_rules = projected
     if params is not None and isinstance(params.get("_generated"), dict):
         generated = params["_generated"]
-        current_digest = project_digest(facts)
-        if generated.get("project_digest") != current_digest:
-            if compare_observed:
-                normalized_preview, _ = normalize_declared_origins(params)
-                entries = [
-                    p for p in normalized_preview.get("pullups") or [] if isinstance(p, dict)
-                ]
-                if not entries or any(p.get("origin") != "observed" for p in entries):
-                    raise ProjectError(
-                        "--compare-observed 仅适用于纯工程观察的旧意图（不含 required 独立要求）；"
-                        "独立要求请针对当前工程重新运行 intent --requirements 生成并核对"
-                    )
-                facts["_compare_observed"] = {
-                    "previous_project_digest": generated.get("project_digest"),
-                    "current_project_digest": current_digest,
-                }
-            else:
-                raise ProjectError(
-                    "params 是由另一个工程版本生成的 intent（project digest 不一致）："
-                    "请针对当前工程重新运行 intent（独立规格用 --requirements 重新合并）；"
-                    "如仅需查看旧工程观察在本次工程中的漂移，可加 --compare-observed（仅纯 observed）"
-                )
+        if not compare_observed and generated.get("project_digest") != current_digest:
+            raise ProjectError(
+                "params 是由另一个工程版本生成的 intent（project digest 不一致）："
+                "请针对当前工程重新运行 intent（独立规格用 --requirements 重新合并）；"
+                "如仅需查看旧工程观察在本次工程中的漂移，可加 --compare-observed（仅纯 observed）"
+            )
         if board_function is not None and generated.get("board_function_confirmation_digest") != board_function["confirmation"]["digest"]:
             raise ProjectError(
                 "params 是由另一个功能假设确认生成的 intent（confirmation digest 不一致）："
@@ -428,7 +448,7 @@ def cmd_review(args) -> int:
             )
     all_violations = bool(getattr(args, "drc_all_violations", False))
     drc = run_drc(args.project, all_violations=all_violations) if getattr(args, "drc", False) else None
-    runs, hits, loose_unknowns = run_rules(facts, params)
+    runs, hits, loose_unknowns = run_rules(facts, params_for_rules)
     apply_netlist_gate(hits, loose_unknowns, drc)
     input_display = _display_path(Path(args.project))
     out_display = _display_path(out)
@@ -465,6 +485,21 @@ def cmd_review(args) -> int:
         "observed_declarations": req.get("observed_declarations", 0),
         "observed_drift": len(req.get("observed_drift") or []),
     }
+    if binding is not None:
+        payload["requirements_binding"] = {
+            "bound": binding.get("bound"),
+            "verified": binding.get("verified"),
+            "removed": binding.get("removed", []),
+            "changed": binding.get("changed", []),
+            "added": binding.get("added", []),
+        }
+    if compare_observed and isinstance(facts.get("_compare_observed"), dict):
+        payload["comparison"] = {
+            "mode": facts["_compare_observed"].get("mode"),
+            "ignored_sections": (facts["_compare_observed"].get("projection") or {}).get(
+                "ignored_sections", []
+            ),
+        }
     if drc is not None:
         payload["drc_all_green"] = report["summary"]["drc"]["all_green"]
     _emit(payload)

@@ -8,7 +8,7 @@ python -m unittest discover -s tests -v
 
 仅使用标准库 `unittest`，离线、无 GUI、无网络。
 
-## 测试清单（518 个）
+## 测试清单（538 个）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
@@ -35,8 +35,9 @@ python -m unittest discover -s tests -v
 | `tests/test_v022_review.py` | 15 | v0.22 第二轮评审修复：更正限定对象与从事实重算（只改 J2 不动其他接口；输出→输入与直接输入一致；历史/生效分离；同批冲突拒绝）、`hypothesis_revision` 绑定与旧答卷拒绝（含 CLI）、R-025 698 种乱序/反向等价表示、CLI 原样 intent 来源通过/修改定位/全跳过空段、信号区间 JSON 与 Markdown 逐网一致、运放/电压基准/歧义器件区分、统一轨道表（小数与匿名轨）、USB 候选极性待核、功率板主器件排序、确定性 P2 规格冲突与四字段评估 |
 | `tests/test_v023_requirements.py` | 9 | v0.23 observed/required 分离：schema 拒绝 observed 带阻值/未知 origin，requirements 必填原句，自动意图仅 observed 且 required=0 不冒充分母，同一独立规格在三变体（100kΩ/删件/1kΩ）分别 P2 越界/P1 缺失/无发现且删件后要求仍在，报告 `summary.requirements` 五计数+分母与 Markdown 章节，意图 JSON/MD/来源标签区分两种 origin，CLI `intent --requirements` 合并与非法拒绝 |
 | `tests/test_v024_review.py` | 24 | v0.24 深度评审修复：草案/答卷/正式意图 requirements 摘要绑定与差异拒绝、无规格补充记新增、CLI `--requirements null` 拒绝；v0.22 生成物迁移 observed/改动拒绝/手写来源标注；跨工程 params 无确认文件也拦截与 `--compare-observed`；observed 缺支路漂移不报 P1；Netlist Error 下要求统一 unverified 且保留 raw_calculation、R-009 不受影响、第二轮状态清空；6.8k/56k/100k 精确边界、私有串联链、多端/分支/DNP/0Ω/TBD 弃判、并联 `_from` 合并、同 ID 去重与冲突、稳定 ID 与 finding/evidence/unknown 链接、单边边界显示 |
+| `tests/test_v025_review.py` | 20 | v0.25 深度评审修复：4020/4.02k/4k02 与 901 网格边界精确解析；8/9 长链与混合并联、32/33 并联、换序不变与预算耗尽保留路径 unverified；比较投影仅 observed、忽略 RC/时序且不产出 R-011/R-009 发现、同板 required 与缺 params 拒绝、观察阻值/路径漂移分类；答卷摘要/快照缺一或冲突拒绝、正式意图删改绑定要求拒绝/显式补充记录且 binding 与 provenance 独立、1000 与 1000.0 不冲突；无关 Value 冲突不降低目标判定、跨类别同名 ID 不串发现/证据、两轮后逆序延迟渲染使用各自运行状态 |
 
-> 合计 518 个用例（`python -m unittest discover -s tests`）；v0.24 新增 24 项均已通过。
+> 合计 538 个用例（`python -m unittest discover -s tests`）；v0.25 新增 20 项均已通过。
 
 > `--drc` 的真实无头会话依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器；DRC 的报告逻辑由注入用例覆盖。
 

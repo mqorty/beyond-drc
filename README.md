@@ -14,6 +14,18 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **设计意图参数**：`--params` 接收 `pullups` 等声明；未声明时对应规则记未知项而不猜测。
 - **只读**：产物写到 `out/`，不改工程文件。
 
+## v0.25.0 深度评审修复：比较模式输入投影、完整支路搜索、精确解析与规格绑定闭环（2026-12-24）
+
+针对 `beyond-drc_v0.24.0_深度评审与修改建议.md` 的下一补丁优先项与证据归属/局部状态项（仍 25 条规则）：
+
+- **比较模式只执行旧观察上拉**：`compare_observed_projection` 把 `--compare-observed` 的输入投影为 `{schema_version, pullups(observed)}`，`rc_models/rails/signals/roles/timing/sequence_requirements` 等段全部剔除并在 `comparison.projection.ignored_sections`、报告 Markdown 与 CLI 摘要列出，无法驱动任何规则；含 required/混合条目（即使同工程摘要匹配）或未提供 `--params` 均退出码 2。正常 RC 意图比较时 R-011 不再执行（`not_configured`）；手写追加的时序段在普通复核可触发 R-009 P1，比较模式忽略后不再产生该发现。
+- **观察漂移分类**：`observed` 上拉除缺支路外，新增 `value_changed`（如 R2 记录 10kΩ→当前 100kΩ）与 `path_changed`（R2→R3 换支路）；`observed_drift_kinds{missing_branch,value_changed,path_changed}`、逐条 `drift_kind`，Markdown 分列「工程观察差异 · 阻值变化 / 路径变化」，仍仅记现状、不推导必须改回/补件。
+- **R-004 支路搜索完整性与预算**：改为迭代枚举源→目标全部简单路径，支持任意长度私有串联链（8/9 只电阻 8k/9k satisfied；9k 链与 1k 直连并联→900Ω P2）；32/33 条并联支路全部计入（1kΩ satisfied / 969.697Ω P2），组件记录换序/逆序结论不变。搜索预算（`PULLUP_MAX_PATHS/STEPS/EDGES`）用尽时记 `unverified` 并保留已找到路径与原因，半程结果不能证明缺支路或等效值满足；`PULLUP_MAX_EDGES` 超限同样不降级为 P1 缺支路。
+- **精确数值解析**：电阻值改为十进制直接转 `Fraction`（`parse_resistance_exact`），`4020`、`4.02k`、`4k02` 均为精确 4020Ω，与 JSON 边界 `4020`/`4020.0` 比较无浮点误差；对照 4.019k 与 4021 仍判越界；1.00–10.00kΩ 步长 0.01kΩ 的 901 组合成输入全部满足（旧版 15 个边界误报）。
+- **规格绑定闭环**：答卷的 `requirements_digest` 与 `requirements_snapshot` 必须成对且互一致；缺摘要（保留快照）、缺快照、二者冲突均拒绝并说明原因（仅无独立要求的旧版无绑定答卷走兼容路径）。`review` 正式意图校验 `_generated.requirements_snapshot` 与 `requirements_digest` 自洽，并把当前 required 子集与快照比较，区分移除/修改/新增：已绑定要求被删改直接退出码 2（提示重新运行 `intent --requirements` 明确确认变更），显式补充允许并记录。`meta.input.params.requirements_binding` 与 `provenance` 独立记录，`summary.requirements.binding` 与 Markdown「规格绑定校验」同步展示。
+- **证据归属与运行态**：要求/观察内部关联键按 `(origin,id)` 隔离，显式 required ID 与自动观察 ID 同名时观察不会继承要求发现的 `F-xxx`/证据/未知项；`1000` 与 `1000.0` 规范化后不判冲突版本；R-004 逐条 outcome、来源与比较上下文附着于该轮 `rule_runs` 的 `evaluations`，两轮执行后逆序渲染仍各自使用本轮结果，不再依赖 `facts` 上的可变状态。全局属性冲突提示保留，但无关电阻（如 A–B 之间的 R99）的值冲突不再降低目标上拉判定可信度，只有相关路径/直接跨接的冲突使其 `unverified`。
+- **评测**：新增 `tests/test_v025_review.py` 20 项；全量 **538 测试通过**；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK。
+
 ## v0.24.0 深度评审修复：规格版本绑定、来源迁移、网表门控与 R-004 边界/拓扑（2026-12-24）
 
 针对 `beyond-drc_v0.23.0_深度评审与修改建议.md` 的五项首批修复（仍 25 条规则）：
@@ -24,7 +36,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **网表门控与同轮状态**：要求最终状态按证据有效性统一派生——Netlist Error 时 R-004 全部转 `unverified`（保留 `raw_calculation`，满足+违规+缺证据=声明数），不再出现发现降级而要求表仍报「满足/违规」；`run_rules` 每轮清空评估状态，同一 facts 第二次无参数运行不再残留上轮 `1/1 满足`；R-009 保持不受门控。
 - **R-004 边界与支路模型**：单支路直接取解析值、多支路用 `Fraction` 精确比较（6.8kΩ 对 1–6.8kΩ、56kΩ 对 56–100kΩ、100kΩ 对 100–200kΩ 均满足）；识别私有中间节点的串联电阻链（2k+3k=5kΩ 满足）；多端电阻缺内部配对、中间节点有分支、DNP/0Ω/TBD 分别记 `unverified` 并给出不同原因；并联观察 `_from` 合并列出全部电阻；同 ID 重复声明去重、冲突版本合并为一条 `unverified` 交用户裁定；逐条结果关联 `requirement_id/observation_id`、`finding_ids/evidence_ids/unknown_ids`。
 - **报告与公开案例**：Markdown 单边边界显示 `≤ 10000 Ω` / `≥ 1000 Ω`；`summary.requirements` 增 `scope`（分母仅 R-004 上拉类别）、`origin_notes`、`comparison`、`observed_drift`；公开案例新增 `requirements.json` 与 `intent --requirements` 端到端复现（MISO 上拉仅为演示要求，自动确认/跳过答卷仅为测试控制）。
-- **评测**：新增 `tests/test_v024_review.py` 24 项；全量 **518 测试通过**；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK。
+- **评测**：新增 `tests/test_v024_review.py` 24 项；全量 **538 测试通过**；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK。
 
 ## v0.23.0 observed / required 分离：独立要求不再被现状替代（2026-12-23）
 
@@ -123,7 +135,7 @@ beyond-drc 读取嘉立创 EDA 专业版 `.eprj3` 工程，在打板之前先**�
 - **Agent 闭环**：报告升级 `schema_version="1.1"`，新增 `next_questions[]`（未配置输入 + 未知项的结构化问题）、finding `target_key/reason_code`、unknown `target/field/reason_code`；`fingerprint` 只取规则与结构身份（位号/焊盘/网络/事实 ID/归一化参数定位，不含路径与数组下标）；规则状态：仅动态未知为 `abstained`，固定/残留未知为 `evaluated_with_unknowns`。
 - **评测**：新增公开 `benchmark/replay_manifest_v1.json` + `tools/benchmark_replay.py`（16 个公开最小事实重放，使用公开官方手册事实 JSON，16/16）；`benchmark_v2.py` 严格化（反例必须无动态未知、违规不得有额外同类 finding，30 个合成样本）；`benchmark_project.py` 修复本地工程缺失时 `Path("")` 被当存在的 bug，汇总 `registered/executed/passed/failed/skipped`，案例错误带 `kind/reasons`；`calibration.py` 用完整违规列表多重集差分并给 CAL-D 固定真值（GND 33 焊盘/1 连通组/0 未知/54 fill），28 项标定；真实手册基准 18 例按新语义修订（5 违规/5 反例/8 弃判），详见 `docs/real-datasheet-benchmark.md`。
 
-## 已实现规则（v0.24.0）
+## 已实现规则（v0.25.0）
 
 | 规则 | 失效类 | 检查内容 | 通道 | 严重度 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -327,7 +339,7 @@ python tools/build_release.py   # 生成 dist/beyond-drc-<version>.zip（确定�
 python -m unittest discover -s tests -v
 ```
 
-518 个测试，覆盖记录流解析、fixture 事实抽取、25 条规则的正负例/未知项、严格 schema（含嵌套字段/成对 timing）、事实强度分级（guaranteed/recommended/assumed/typical/unspecified）、R-014 最小/最大预算语义、R-013 PPTC 弃判、只读守卫、报告 schema 1.1/指纹/reason_code/next_questions、DRC Netlist 门控、几何/铜图完整性、公开重放清单、工程基准与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
+538 个测试，覆盖记录流解析、fixture 事实抽取、25 条规则的正负例/未知项、严格 schema（含嵌套字段/成对 timing）、事实强度分级（guaranteed/recommended/assumed/typical/unspecified）、R-014 最小/最大预算语义、R-013 PPTC 弃判、只读守卫、报告 schema 1.1/指纹/reason_code/next_questions、DRC Netlist 门控、几何/铜图完整性、公开重放清单、工程基准与发布包确定性。DRC 实机会话（`--drc`）依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器。
 
 ## 外部验证集
 
@@ -392,7 +404,7 @@ beyond-drc/
 │   ├── test_v019_meander.py       # v0.19 等长绕线自耦合/间距（R-024）与 schema 测试
 │   ├── test_v020_corner_amplitude.py # v0.20 拐角/绕线幅度质量（R-025）测试
 │   ├── test_v021_review.py        # v0.21 底层坐标/更正/分组/来源/报告修复测试
-│   └── test_*.py                  # 其余 unittest 测试（共 518 个）
+│   └── test_*.py                  # 其余 unittest 测试（共 538 个）
 ├── tools/                         # 仓库级开发工具（不随 skill 分发）
 │   ├── build_release.py           # 白名单发布包（dist/beyond-drc-<version>.zip）
 │   ├── mutate_project.py          # 统一变异器（改值/删件/断引脚/短接删件 + PCB 修复）

@@ -285,6 +285,18 @@
 - 测试：新增 `tests/test_v024_review.py` 24 项；全量 494→518 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现（含 requirements 流程）OK；版本 0.24.0。
 - 仍未做：整板主功能结构化更正、单项确认模式、反馈分压支路与普通上拉的用途区分（评审 §三下一功能版）；仅 pullups 有要求分母；未解析自然语言规格；Agent 对照实验未建。
 
+## D-040 v0.25.0 深度评审修复：比较模式输入投影、完整支路搜索、精确解析与规格绑定闭环（2026-12-24）
+
+- 依据 `beyond-drc_v0.24.0_深度评审与修改建议.md` 的下一补丁优先项与证据归属/局部状态项（仍 25 条规则）：
+  1. **比较输入投影**：`origins.compare_observed_projection(params)` 仅保留 `schema_version` 与被归一化为 `observed` 的 pullups（含 `_observation_id/_from`）；其他顶层业务段（rc_models/timing/sequence_requirements/rails/signals/roles 等）全部剔除并在 `facts._compare_observed.projection.ignored_sections/ignored_field_counts`、`summary.requirements.comparison`、Markdown 与 CLI payload 列出，不能进入规则。`--compare-observed` 无条件先校验纯 observed（同工程带 required 也拒绝），无 `--params` 退出码 2。普通复核旧 RC 意图时 R-011 为 not_configured；手写 timing 段普通复核产生 R-009 P1，比较模式忽略后 R-009 为 not_configured 且无发现。
+  2. **观察漂移分类**：R-004 对 observed 支路除缺支路外，按 `_from` 记录的位号/阻值对比当前可信支路：位号集合变化→`path_changed`、同支路阻值变化→`value_changed`（`drift_kind` 字段）；报告 `observed_drift[]` 带 `drift_kind/observed_recorded/equivalent_ohm`，`sections.pullups.observed_drift_kinds{missing_branch,value_changed,path_changed}`，Markdown 分别显示「工程观察差异 · 阻值变化/路径变化」。仍只记现状、不进要求分母、不产生冲突。
+  3. **R-004 完整搜索与预算**：改为迭代 DFS 枚举所有源→目标简单路径，私有检查仍要求中间网表成员恰为相邻两只电阻；单支路/多支路统一精确 `Fraction` 串联与并联；8/9 只串联满足（8k/9kΩ），9kΩ 链与 1kΩ 直连并联得 900Ω P2（2 条路径），32 条 32kΩ 支路并联=1kΩ 满足、33 条≈969.697Ω P2（33 条路径），组件顺序/逆序结果不变。预算 `PULLUP_MAX_PATHS=4096 / STEPS=200000 / EDGES=512`，任一超限即 `unverified`、保留已找到路径与原因，不证明缺失/满足；相关路径内不可信/multi-terminal/分支/DNP/0Ω/TBD 仍 unverified。
+  4. **精确解析**：新增 `parse_resistance_exact`（十进制直接转 `Fraction`，`4k02`/`4.02k`/`4020` 均为 4020），`parse_resistance` 保留 float 兼容；`_parse_bound` 返回精确 `Fraction(str(value))`；R-004 内部全部用精确有理数。4020 三格式对边界 4020 满足，4.019k/4021 越界；1.00–10.00kΩ 步长 0.01kΩ 的 901 组合成值在声明上下限等于标称值时全部 satisfied（旧实现 15 个边界误报）。
+  5. **规格绑定闭环**：`intent._requirements_change` 要求 `requirements_digest` 与 `requirements_snapshot` 成对出现、类型合法且快照摘要等于声明摘要；缺摘要（即使保留快照）/缺快照/两者冲突均拒绝，仅“草案无独立要求且旧版答卷无两字段”走兼容路径。`origins.verify_generated_requirements` 在 `review` 来源核验阶段核对 `_generated` 的摘要/快照自洽，并以规范化后的当前 required 子集对比快照：移除或修改已绑定要求退出码 2 并提示用 `intent --requirements` 重新生成；显式补充允许并列入 `added`。报告 `meta.input.params.requirements_binding` 与 `provenance` 相互独立，`summary.requirements.binding` 与 Markdown「规格绑定校验」给出原要求保留/补充摘要。
+  6. **证据归属与局部状态**：`report._link_key` 使用 `("required", id)` / `("observed", id)` 元组，同名字符串（如 required 显式 `id="OBS:PULLUP:NRST->+3.3V"`）不再把要求发现的 `F-xxx`/证据/未知项挂到观察条目；`origins.normalize_number` 使 1000 与 1000.0 的快照/签名等价（同 ID 不再误判冲突版本，差异值仍冲突）；R-004 路径只检查相关路径上的 Value 冲突/状态，A–B 隔离网络的 R99 冲突不再降低目标上拉可信度（全局 project 未知项保留）；`run_rules` 将 R-004 outcomes/origins/comparison 附着于本轮 `rule_runs[].evaluations`，报告按传入的 `runs` 取状态，两轮执行后逆序渲染仍各自正确。
+- 新增 `tests/test_v025_review.py` 20 项；全量 518→538 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK；版本 0.25.0。
+- 仍未做：整板主功能结构化更正、单项确认模式、反馈分压支路与普通上拉用途区分（评审 §四下一功能版）；仅 pullups 有独立要求分母；自然语言规格自动解析、U2.CT 手册时间窗交互与 Agent 对照实验未建；R-025 不识别圆弧半径/倒角；不计算欧姆级阻抗。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

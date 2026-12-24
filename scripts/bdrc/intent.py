@@ -742,27 +742,39 @@ def _requirements_change(plan: dict, answers: dict):
     """
     expected = plan.get("requirements_digest") or requirement_spec_digest([])
     empty_digest = requirement_spec_digest([])
-    provided = answers.get("requirements_digest")
-    snapshot = answers.get("requirements_snapshot")
+    digest_present = "requirements_digest" in answers
+    snapshot_present = "requirements_snapshot" in answers
     new_snapshot = plan.get("requirements_snapshot") or []
-    if provided is None:
+    if not digest_present and not snapshot_present:
+        # Only a legacy unbound answers file for a draft without independent
+        # requirements may omit both fields; a draft with requirements rejects it.
         if expected == empty_digest:
             return None
         raise ValueError(
-            "答卷未绑定独立要求版本（缺少 requirements_digest）：当前草案声明了 "
-            f"{len(plan.get('required_pullups') or [])} 条独立要求，请使用当前 "
-            "answers.template.json 重新回答，避免已声明要求无提示丢失"
+            "答卷未绑定独立要求版本（缺少 requirements_digest 与 requirements_snapshot）："
+            f"当前草案声明了 {len(plan.get('required_pullups') or [])} 条独立要求，"
+            "请使用当前 answers.template.json 重新回答，避免已声明要求无提示丢失"
         )
-    if snapshot is not None:
-        if not isinstance(snapshot, list):
-            raise ValueError("answers.requirements_snapshot 必须是数组")
-        if requirement_spec_digest(snapshot) != provided:
-            raise ValueError(
-                "answers.requirements_snapshot 与 requirements_digest 不一致：请重新生成草案模板"
-            )
+    if digest_present != snapshot_present:
+        missing = "requirements_snapshot" if digest_present else "requirements_digest"
+        raise ValueError(
+            "答卷的 requirements_digest 与 requirements_snapshot 必须成对提供"
+            f"（缺少 {missing}）：请使用当前 answers.template.json 重新生成答卷，"
+            "不能用只保留其中一个字段的旧/裁剪答卷继续确认规格"
+        )
+    provided = answers.get("requirements_digest")
+    snapshot = answers.get("requirements_snapshot")
+    if not isinstance(provided, str) or not provided.strip():
+        raise ValueError("answers.requirements_digest 必须是非空字符串（sha256:...）")
+    if not isinstance(snapshot, list):
+        raise ValueError("answers.requirements_snapshot 必须是数组")
+    if requirement_spec_digest(snapshot) != provided:
+        raise ValueError(
+            "answers.requirements_snapshot 与 requirements_digest 不一致：请重新生成草案模板"
+        )
     if provided == expected:
         return None
-    old_snap = snapshot if isinstance(snapshot, list) else None
+    old_snap = snapshot
     old_empty = provided == empty_digest or (old_snap is not None and len(old_snap) == 0)
     new_empty = len(new_snapshot) == 0
     if old_empty and not new_empty:

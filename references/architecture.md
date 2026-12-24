@@ -199,3 +199,9 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - `origins.normalize_declared_origins(params)` 在 `run_rules` 入口执行：清空上一轮 `facts["_evaluations"]`、迁移/标注来源、生成稳定要求/观察 ID、去重与冲突合并；规则只看到规范化副本，不改写输入文件。
 - `report._finalize_requirement_outcomes` 在派生汇总前应用 Netlist Error 门控并登记 outcome 证据与 `finding_ids/evidence_ids/unknown_ids` 链接；`summary.requirements` 的最终状态、Markdown 与 CLI 摘要使用同一份最终结果。
 - `intent` 草案/答卷/正式产物绑定 `requirements_digest/requirements_snapshot`；`beyond_drc.py review` 对带 `_generated` 的 params 强制校验 `project_digest`，`--compare-observed` 只允许纯 observed 漂移对比。
+
+## v0.25 数据流补充
+
+- `rules._parse_observed_sources/_observed_drift_change` 按 `_from` 位号/阻值对照当前可信支路派生 `drift_kind`；`parse_resistance_exact` 与 `_parse_bound` 全程使用 `Fraction`，不经过二进制浮点。
+- `rule_pullup_network` 以迭代替换递归固定深度/32 路径限制，枚举目标可及的全部简单路径，并检查私有中间节点；`PULLUP_MAX_PATHS/STEPS/EDGES` 超限时返回 `unverified`（保留 `paths`）。`run_rules` 把 R-004 的 outcomes、来源规范化信息与比较上下文附着到本轮 `rule_runs[].evaluations`；`report._requirements_summary` 按传入 `runs` 读取，不依赖 `facts` 的可变 `_evaluations`。
+- `origins.compare_observed_projection` 在 CLI 执行规则前把比较输入限制为 observed 上拉并生成忽略段清单；`origins.verify_generated_requirements` 在 CLI 来源核验阶段比对正式意图的规格快照与当前 required 子集（删改拒绝、显式新增记录）；`summary.requirements.binding` 与 `meta.input.params.requirements_binding` 同源。

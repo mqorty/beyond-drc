@@ -3,7 +3,7 @@ name: beyond-drc
 description: 面向嘉立创EDA专业版 .eprj3 工程的只读打板前复核（标准库离线，不写工程）。先 describe 读懂板子、confirm 让用户确认功能假设，intent 生成设计意图，review 按 25 条规则查会导致板子无法工作或异常的缺陷（去耦/上拉/耐压/反灌/时序/保护/余量/布局铜连通/高速与差分走线/等长/拐角），可选 --drc 调 lceda-pro 取 DRC/ERC。适用于“这块板是干什么的/和我想要的一致吗/DRC 过了能不能打样/帮我查某类缺陷”；不接受只有截图、自动改板、仿真或实测；功能假设未确认、更正未解决或漏答会停止判定。缺数据一律列未知项。
 license: Apache-2.0
 metadata:
-  version: 0.24.0
+  version: 0.25.0
 ---
 
 # beyond-drc（首次回复先看这里）
@@ -16,7 +16,7 @@ metadata:
 | :--- | :--- | :--- |
 | “这块板是干什么的 / 帮我读懂 / 我想要的板是不是这样” | `describe`，用一句话+电源树/接口分段汇报，区分直读事实与“我读作…”，给出 `C-xx` 问题 | 不替用户答 `C-xx`；不把 `inferred` 说成板上事实 |
 | 只想知道引出/连接关系 | `facts`（或 `describe` 的确定性块） | 不强行输出风险结论 |
-| “能不能打样 / DRC 过了还有没有隐患 / 帮我查某类问题” | 先 `describe` → `confirm`；一致后再 `intent`（逐条问 `I-xx`）→ `review --board-function … --params …`；只问一条规则时先按目标取依赖（如 R-004 只需上拉网络/轨/支路/阻值/声明范围）；有独立规格/手册要求时写成 `requirements.json` 用 `intent --requirements` 标 `required`（保留原句）；起草与合并必须带同一 `--requirements`（答卷绑定 `requirements_digest/snapshot`，变更会被拒绝并列出差异） | 不跳过确认；不替用户填电压/阈值或手册值；不为查一条规则先追问全部确认项；不把自动派生的 `observed` 上拉当成独立要求或“齐全”证明 |
+| “能不能打样 / DRC 过了还有没有隐患 / 帮我查某类问题” | 先 `describe` → `confirm`；一致后再 `intent`（逐条问 `I-xx`）→ `review --board-function … --params …`；只问一条规则时先按目标取依赖（如 R-004 只需上拉网络/轨/支路/阻值/声明范围）；有独立规格/手册要求时写成 `requirements.json` 用 `intent --requirements` 标 `required`（保留原句）；起草与合并必须带同一 `--requirements`（答卷绑定 `requirements_digest/snapshot`，缺一/冲突/变更会被拒绝）；`--compare-observed` 只投影旧 observed 上拉，旧 RC/时序等参数被忽略不执行 | 不跳过确认；不替用户填电压/阈值或手册值；不为查一条规则先追问全部确认项；不把自动派生的 `observed` 上拉当成独立要求或“齐全”证明 |
 | 用户否定你的理解（`no/corrected`） | 先核对证据；用 `correct` 提交结构化更正（对象限定到 (接口, 网络)，保留原话/对象/来源），脚本从原始事实+当前生效更正重算，再让用户 `confirm` 更正后的假设（答卷需匹配新 `hypothesis_revision`） | 不拿 `revised` 的旧假设继续生成意图或参数结论；不把一次更正扩散到其他接口；不强迫用户改正确的工程 |
 | 要求超出范围（自动布线/改板、仿真、三维/EMC、仅截图、阻抗数值） | 直接说明超出范围与现有边界，列出需要用户提供的数据 | 不伪装通过，不把未知项说成通过 |
 
@@ -63,14 +63,15 @@ python "/opt/skills/beyond-drc/scripts/beyond_drc.py" describe "/path/to/my.eprj
 - **停止条件**：
   - `confirm` 得到 `revised`（存在 `no/corrected`）→ 未解决块 `unresolved_blocks` 阻断 `intent` 与 `review --params`；只能不带参数跑工程级检查（R-001/002/003/018），报告标题为「已答复，尚未达成一致」。必须先 `correct` 并重新 `confirm`。
   - 更正文件无法解析/对象不符/同批冲突 → `ok:false`（退出码 2），旧假设继续暂停；不得把原内容当成已同意；旧版或未绑定 `hypothesis_revision` 的答卷会被拒绝，必须重问答卷。
-  - `intent` 草案/答卷/正式意图绑定的 `requirements_digest` 不一致、缺少已声明要求、显式 `--requirements null` 或旧版生成物被改动 → `ok:false`（退出码 2）并列出差异/迁移提示；必须重新起草并回答，不得绕过。
+  - `intent` 草案/答卷/正式意图绑定的 `requirements_digest/requirements_snapshot` 缺一、不一致、缺少已声明要求、显式 `--requirements null` 或旧版生成物被改动 → `ok:false`（退出码 2）并列出差异/迁移提示；必须重新起草并回答，不得绕过。
+  - `review --params` 的生成意图中已绑定独立要求被删改（即使保留快照）或 `--compare-observed` 混入 required/缺 `--params` → `ok:false`（退出码 2）；显式补充允许并标为外部补充；比较模式被忽略的参数段不得用于结论。
   - 脚本返回 `ok:false` → 原样报告错误与缺失，不用旧报告顶替。
   - 超出适用格式/范围 → 直接说明，不硬判。
 - **未知项不是通过**：`inferred`、`U-xxx`、`not_configured`、`abstained` 按原文汇报；`not_configured` 不能说成“已检查/通过”。
 
 ## 4. 首屏结果怎么给（Agent 汇报口径）
 
-1. **先一句话结论**：`verdict` + 计数（P0/P1/P2/INFO、未知项），以及 `triage` 分栏（明确规格冲突 / 待验证风险 / 观察；证据强度 deterministic/inferred）；再报「设计要求核对」`required_assessed/required_declared`（分母仅上拉 R-004）、`required_unverified`、`observed_declarations`、`observed_drift_count`——`required=0` 时必须说明只核对现状，不能回答“该有的上拉齐不齐”；Netlist Error 时要求项为 unverified，不得报满足/违规。
+1. **先一句话结论**：`verdict` + 计数（P0/P1/P2/INFO、未知项），以及 `triage` 分栏（明确规格冲突 / 待验证风险 / 观察；证据强度 deterministic/inferred）；再报「设计要求核对」`required_assessed/required_declared`（分母仅上拉 R-004）、`required_unverified`、`observed_declarations`、`observed_drift_count`（缺支路/阻值变化/路径变化）与 `binding` 绑定校验——`required=0` 时必须说明只核对现状，不能回答“该有的上拉齐不齐”；比较模式只执行 observed 上拉并说明被忽略的参数段；Netlist Error 时要求项为 unverified，不得报满足/违规；搜索预算用尽时只报 unverified，不报缺失/满足。
 2. **若带 `board_function`**：先说“已达成一致”还是“已答复、尚未达成一致”；`revised` 时先列 `M-xx` 不一致项与核对建议；`confirmed` 时给一句话与关键假设，不铺 10 个块。
 3. **不要把 20+ 条 `next_questions` 全部抛给用户**：从高影响风险/证据缺口里挑最值得问的 1–2 个问题（例如缺哪个电压/阈值/手册值），其余留在报告中。
 4. **逐条发现**：`F-xxx` 给严重度、规则/失效类、通道、claim、证据编号（顶层 `E-xxx` 或功能假设 `BF-E-xxx`，不要混用）、影响与验证方法；`inferred` 保留“待验证”前缀，`INFO` 只作观察。
@@ -81,7 +82,7 @@ python "/opt/skills/beyond-drc/scripts/beyond_drc.py" describe "/path/to/my.eprj
 
 ## 5. 参考（按需加载）
 
-- `references/rules.md`：25 条规则表、参数/手册事实/DRC 细节、v0.24 规格绑定/来源迁移/门控/边界拓扑与 v0.23 observed/required 约定
+- `references/rules.md`：25 条规则表、参数/手册事实/DRC 细节、v0.25 比较投影/精确解析/搜索预算/绑定闭环与 v0.24 规格绑定/来源迁移/门控约定
 - `references/scope.md`：覆盖与不覆盖边界、功能假设与意图覆盖表
 - `references/failure-taxonomy.md`：失效类与规则映射（含 FC-G04~G10）
 - `references/output-contract.md`：报告/功能假设/更正/意图文件字段与编号

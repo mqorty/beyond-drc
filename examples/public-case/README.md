@@ -50,3 +50,8 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS \
 - 自动确认答卷（全部 yes）与意图答卷（全部 skip）只是测试控制，不代表真实设计者确认；
 - `requirements.json` 中的 MISO 上拉是**演示要求**，用于验证：独立要求 1/1 已核对且违规（R-004 P1）、自动观察 3 条（不计入分母）、逐条结果含 `requirement_id=REQ:PULLUP:MISO->IOVDD`、`finding_ids/evidence_ids` 与原句来源、`intent` 规格摘要绑定及来源校验 `verified=true`。
 - 若草案/答卷/正式合并三者的 `requirements_digest` 不一致，`intent` 会列出差异并拒绝（退出码 2），不会静默丢掉已声明要求。
+
+## v0.25 边界与绑定说明
+
+- 公开案例的意图与规格仍可原样复现；`requirements.json` 仅演示要求，自动观察仍为 3 条。若手工删改正式 `intent.json` 中已绑定的 MISO 要求，`review` 会拒绝并提示重新运行 `intent --requirements`；显式追加要求则允许并标为外部补充。
+- 同一要求跨板比较请使用 `--compare-observed`（仅投影 observed 上拉）；非上拉旧参数段会被忽略并在报告的「比较模式」行列出，不会产生当前板结论。

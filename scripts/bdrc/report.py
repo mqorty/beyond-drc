@@ -227,16 +227,30 @@ def _format_requirement_bounds(item) -> str:
     return ""
 
 
-def _finalize_requirement_outcomes(facts, drc, link_map, evidence_id):
+def _requirements_run_state(runs):
+    """Per-run R-004 outcomes/origins/comparison bound to that run's result."""
+    for run in runs or []:
+        if isinstance(run, dict) and run.get("rule") == "R-004":
+            state = run.get("evaluations")
+            return state if isinstance(state, dict) else {}
+    return {}
+
+
+def _finalize_requirement_outcomes(facts, drc, link_map, evidence_id, run_state=None):
     """Derive final per-requirement state after evidence validity (netlist gate).
 
     The raw rule computation stays in ``raw_calculation``; a netlist mismatch
     makes R-004 evidence invalid for every pull-up entry, so all required
     entries become ``unverified`` (never satisfied/violated) while findings
     are downgraded by the netlist gate.  Findings/unknowns/evidence are linked
-    by stable requirement/observation ids, not list positions.
+    by stable requirement/observation ids, not list positions; the internal
+    link key always includes the origin so a required ID colliding with an
+    observed ID can never inherit the other category's findings.
     """
-    outcomes = pullup_requirement_outcomes(facts)
+    if run_state is None:
+        outcomes = pullup_requirement_outcomes(facts)
+    else:
+        outcomes = list(run_state.get("pullups") or [])
     netlist_errors = int(((drc or {}).get("summary") or {}).get("netlist_errors") or 0)
     gate = bool(drc is not None and netlist_errors > 0)
     items = []
@@ -244,8 +258,12 @@ def _finalize_requirement_outcomes(facts, drc, link_map, evidence_id):
         raw_status = raw.get("status")
         raw_detail = raw.get("detail") or ""
         origin = raw.get("origin", "required")
-        link_id = raw.get("requirement_id") or raw.get("observation_id")
-        links = link_map.get(link_id) or {}
+        link_id = (
+            raw.get("requirement_id")
+            if origin == "required"
+            else raw.get("observation_id")
+        )
+        links = link_map.get((origin, link_id)) or {} if link_id is not None else {}
         status = raw_status
         detail = raw_detail
         evidence_valid = not gate
@@ -295,6 +313,7 @@ def _finalize_requirement_outcomes(facts, drc, link_map, evidence_id):
             "_from": raw.get("_from"),
             "paths": list(raw.get("paths") or []),
             "equivalent_ohm": raw.get("equivalent_ohm"),
+            "drift_kind": raw.get("drift_kind"),
             "finding_ids": list(links.get("finding_ids") or []),
             "evidence_ids": evidence_ids,
             "unknown_ids": list(links.get("unknown_ids") or []),
@@ -305,9 +324,11 @@ def _finalize_requirement_outcomes(facts, drc, link_map, evidence_id):
     return items
 
 
-def _requirements_summary(facts, drc, link_map, evidence_id) -> dict:
+def _requirements_summary(facts, drc, link_map, evidence_id, run_state=None) -> dict:
     """Separate independent required declarations from observed board state."""
-    final_items = _finalize_requirement_outcomes(facts, drc, link_map, evidence_id)
+    final_items = _finalize_requirement_outcomes(
+        facts, drc, link_map, evidence_id, run_state=run_state
+    )
     required = [o for o in final_items if o.get("origin") == "required"]
     observed = [o for o in final_items if o.get("origin") == "observed"]
     satisfied = sum(1 for o in required if o.get("status") == "satisfied")
@@ -332,10 +353,20 @@ def _requirements_summary(facts, drc, link_map, evidence_id) -> dict:
                 "observation_id": o.get("observation_id"),
                 "net": o.get("net"),
                 "rail": o.get("rail"),
+                "drift_kind": o.get("drift_kind") or "missing_branch",
+                "observed_recorded": o.get("_from"),
+                "equivalent_ohm": o.get("equivalent_ohm"),
                 "detail": o.get("detail"),
             }
             for o in drift
         ],
+        "observed_drift_kinds": {
+            kind: sum(
+                1 for o in drift
+                if (o.get("drift_kind") or "missing_branch") == kind
+            )
+            for kind in ("missing_branch", "value_changed", "path_changed")
+        },
     }
     required_total = pullups["required_total"]
     observed_total = pullups["observed_declarations"]
@@ -360,7 +391,12 @@ def _requirements_summary(facts, drc, link_map, evidence_id) -> dict:
             f"工程观测声明 {observed_total} 条（仅现状，不计入分母）。"
         )
     note = f"{note} {scope_note}"
-    origin_info = (facts.get("_evaluations") or {}).get("origins") or {}
+    if run_state is not None:
+        origin_info = run_state.get("origins") or {}
+        comparison = run_state.get("comparison")
+    else:
+        origin_info = (facts.get("_evaluations") or {}).get("origins") or {}
+        comparison = facts.get("_compare_observed")
     origin_notes = {
         key: origin_info.get(key)
         for key in (
@@ -369,7 +405,8 @@ def _requirements_summary(facts, drc, link_map, evidence_id) -> dict:
             "explicit", "deduplicated", "conflicts",
         )
     }
-    comparison = facts.get("_compare_observed")
+    params_meta = facts.get("_params_meta") if isinstance(facts.get("_params_meta"), dict) else {}
+    binding = params_meta.get("requirements_binding")
     return {
         "scope": {
             "rules": ["R-004"],
@@ -392,6 +429,7 @@ def _requirements_summary(facts, drc, link_map, evidence_id) -> dict:
         "sections": {"pullups": pullups},
         "origin_notes": origin_notes,
         "comparison": comparison,
+        "binding": binding,
         "note": note,
     }
 
@@ -420,12 +458,19 @@ def build_report(
     unknown_list = []
     link_map = {}
 
+    def _link_key(entry):
+        if entry.get("_requirement_id"):
+            return ("required", str(entry["_requirement_id"]))
+        if entry.get("_observation_id"):
+            return ("observed", str(entry["_observation_id"]))
+        return None
+
     def _link_for(entry):
-        link_id = entry.get("_requirement_id") or entry.get("_observation_id")
-        if not link_id:
+        key = _link_key(entry)
+        if key is None:
             return None
         return link_map.setdefault(
-            link_id, {"finding_ids": [], "evidence_ids": [], "unknown_ids": []}
+            key, {"finding_ids": [], "evidence_ids": [], "unknown_ids": []}
         )
 
     def unknown_id(entry, about):
@@ -531,8 +576,8 @@ def build_report(
                 },
         }
         findings.append(finding)
-        hit_link = hit.get("_requirement_id") or hit.get("_observation_id")
-        if hit_link:
+        hit_link = _link_key(hit)
+        if hit_link is not None:
             rec = link_map.setdefault(
                 hit_link, {"finding_ids": [], "evidence_ids": [], "unknown_ids": []}
             )
@@ -769,7 +814,9 @@ def build_report(
                 "components": (facts.get("project", {}).get("stats") or {}).get("components", 0),
                 "nets": (facts.get("project", {}).get("stats") or {}).get("nets", 0),
             },
-            "requirements": _requirements_summary(facts, drc, link_map, evidence_id),
+            "requirements": _requirements_summary(
+                facts, drc, link_map, evidence_id, run_state=_requirements_run_state(runs)
+            ),
         },
         "board_function": bf_section,
         "rule_runs": rule_runs,
@@ -831,11 +878,25 @@ def render_markdown(report: dict, facts: dict) -> str:
         )
         comparison = req_summary.get("comparison")
         if comparison:
+            projection = comparison.get("projection") or {}
+            ignored = projection.get("ignored_sections") or []
             lines.append(
-                "- 比较模式：跨工程观察漂移对比（仅 observed；上次工程 `"
-                f"{comparison.get('previous_project_digest')}` → 当前 `"
-                f"{comparison.get('current_project_digest')}`）"
+                "- 比较模式："
+                + str(comparison.get("mode_label") or "上拉支路缺失/阻值/路径对比（仅 observed）")
+                + "；上次工程 `"
+                + str(comparison.get("previous_project_digest"))
+                + "` → 当前 `"
+                + str(comparison.get("current_project_digest"))
+                + "`；实际执行的参数段仅 `pullups`（observed）"
+                + (
+                    "；被忽略、不参与规则执行的参数段：" + "、".join(str(x) for x in ignored)
+                    if ignored
+                    else "；无其他被忽略参数段"
+                )
             )
+        binding = req_summary.get("binding")
+        if binding:
+            lines.append("- 规格绑定校验：" + str(binding.get("summary") or ""))
         origin_notes = req_summary.get("origin_notes") or {}
         migrated = origin_notes.get("migrated_observed") or 0
         manual_ext = origin_notes.get("manual_extension_required") or 0
@@ -878,13 +939,18 @@ def render_markdown(report: dict, facts: dict) -> str:
                 f"{ident}{link_text}"
             )
         for item in pull_section.get("observed_items") or []:
-            label = (
-                "工程观察漂移 · 上次看见本次未见 · 不计入分母"
-                if item.get("status") == "drift"
-                else "工程观察 · 不计入分母"
-                if item.get("status") != "unverified"
-                else "工程观察 · 证据不足 · 不计入分母"
-            )
+            drift_kind = item.get("drift_kind")
+            if item.get("status") == "drift":
+                if drift_kind == "value_changed":
+                    label = "工程观察差异 · 阻值变化 · 不计入分母"
+                elif drift_kind == "path_changed":
+                    label = "工程观察差异 · 路径变化 · 不计入分母"
+                else:
+                    label = "工程观察漂移 · 上次看见本次未见 · 不计入分母"
+            elif item.get("status") == "unverified":
+                label = "工程观察 · 证据不足 · 不计入分母"
+            else:
+                label = "工程观察 · 不计入分母"
             origin_bits = []
             if item.get("_from"):
                 origin_bits.append(str(item.get("_from")))
