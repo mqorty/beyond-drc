@@ -1,9 +1,9 @@
 ---
 name: beyond-drc
-description: 面向嘉立创EDA专业版 .eprj3 工程的只读打板前复核（标准库离线，不写工程）。先 describe 读懂板子、confirm 让用户确认功能假设，intent 生成设计意图，review 按 25 条规则查会导致板子无法工作或异常的缺陷（去耦/上拉/耐压/反灌/时序/保护/余量/布局铜连通/高速与差分走线/等长/拐角），可选 --drc 调 lceda-pro 取 DRC/ERC。适用于“这块板是干什么的/和我想要的一致吗/DRC 过了能不能打样/帮我查某类缺陷”；不接受只有截图、自动改板、仿真或实测；功能假设未确认、更正未解决或漏答会停止判定。缺数据一律列未知项。
+description: 面向嘉立创EDA专业版 .eprj3 工程的只读打板前复核（标准库离线，不写工程）。先 describe 读懂板子、confirm 让用户确认功能假设（主功能理解被否定时 parse-correction/correct --text 把自然语言原话直接转为绑定 corrections JSON），intent 生成设计意图，review 按 25 条规则查会导致板子无法工作或异常的缺陷（去耦/上拉/耐压/反灌/时序/保护/余量/布局铜连通/高速与差分走线/等长/拐角），可选 --drc 调 lceda-pro 取 DRC/ERC。适用于“这块板是干什么的/和我想要的一致吗/DRC 过了能不能打样/帮我查某类缺陷”；不接受只有截图、自动改板、仿真或实测；功能假设未确认、更正未解决或漏答会停止判定。缺数据一律列未知项。
 license: Apache-2.0
 metadata:
-  version: 0.26.0
+  version: 0.27.0
 ---
 
 # beyond-drc（首次回复先看这里）
@@ -18,7 +18,7 @@ metadata:
 | “只查复位上拉 / 只看这一条规则或这个网络” | `describe --rule R-004 --net U1.NRST`（按目标规则取依赖，仅确认 `confirmation_scope` 内相关块/问题）→ `confirm`（模板只含相关事实）→ `intent`（仅派生目标网络观察、只问相关数值问题）→ `review --board-function …`（只执行范围规则，其余 `out_of_scope`） | 不把局部确认/局部结果说成整板功能已确认或整板合格；不跳过相关依赖；不替用户补目标轨要求 |
 | 只想知道引出/连接关系 | `facts`（或 `describe` 的确定性块） | 不强行输出风险结论 |
 | “能不能打样 / DRC 过了还有没有隐患 / 帮我查某类问题” | 先 `describe` → `confirm`；一致后再 `intent`（逐条问 `I-xx`）→ `review --board-function … --params …`；只问一条规则时先按目标取依赖（如 R-004 只需上拉网络/轨/支路/阻值/声明范围）；有独立规格/手册要求时写成 `requirements.json` 用 `intent --requirements` 标 `required`（保留原句）；起草与合并必须带同一 `--requirements`（答卷绑定 `requirements_digest/snapshot`，缺一/冲突/变更会被拒绝）；`--compare-observed` 只投影旧 observed 上拉，旧 RC/时序等参数被忽略不执行 | 不跳过确认；不替用户填电压/阈值或手册值；不为查一条规则先追问全部确认项；不把自动派生的 `observed` 上拉当成独立要求或“齐全”证明 |
-| 用户否定你的理解（`no/corrected`） | 先核对证据；用 `correct` 提交结构化更正（`interface_power_direction` 对象限定到 (接口,网络)，或 `board_main_function` 记录主功能/关联器件/原话/证据），脚本从原始事实+当前生效更正重算；未变块答案沿用、只重问受影响问题，再让用户 `confirm` 更正后的假设（答卷需匹配新 `hypothesis_revision`） | 不拿 `revised` 的旧假设继续生成意图或参数结论；不把一次更正扩散到其他接口；不强迫用户改正确的工程 |
+| 用户否定你的理解（`no/corrected`） | 先核对证据；主功能被否定时用 `parse-correction <修订确认文件> --text "用户原话" [--out corrections.json]` 直接转成绑定的 `corrections.json`，或 `correct <修订确认文件> --text "用户原话" --out DIR` 一步解析并应用（保留原话 `quote`/关联器件/排除说明 `note`；未提到的器件不推断）；其他对象用 `correct --corrections`（`interface_power_direction` 限定到 (接口,网络)）；脚本从原始事实+当前生效更正重算；未变块答案沿用、只重问受影响问题，再让用户 `confirm` 更正后的假设（答卷需匹配新 `hypothesis_revision`） | 不拿 `revised` 的旧假设继续生成意图或参数结论；不把一次更正扩散到其他接口；不替用户补全主功能措辞/未提到的器件/备注；不强迫用户改正确的工程 |
 | 要求超出范围（自动布线/改板、仿真、三维/EMC、仅截图、阻抗数值） | 直接说明超出范围与现有边界，列出需要用户提供的数据 | 不伪装通过，不把未知项说成通过 |
 
 ## 2. 四步闭环与命令
@@ -34,7 +34,11 @@ python "$SKILL_DIR/scripts/beyond_drc.py" describe <工程> --rule R-004 --net U
 # ② 确认：逐条向用户问 C-xx，填 answers.json 后提交 → board_function.confirmed.json
 python "$SKILL_DIR/scripts/beyond_drc.py" confirm out/describe/board_function.json --answers answers.json --out out/describe
 
-# ②' 有 no/corrected（revised）时：提交结构化更正 → board_function.corrected.json，再重新 confirm
+# ②' 有 no/corrected（revised）时：提交更正 → board_function.corrected.json，再重新 confirm
+# 主功能自然语言原话 → corrections JSON（不应用；省略 --out 时 JSON 在返回 payload.corrections_doc）
+python "$SKILL_DIR/scripts/beyond_drc.py" parse-correction out/describe/board_function.confirmed.json --text "这是一块模拟信号调理板，U8 仅负责供电" --out corrections.json
+# 一步解析并应用（也可仍用 --corrections corrections.json）；生成的绑定 JSON 存为 DIR/corrections.nl.json
+python "$SKILL_DIR/scripts/beyond_drc.py" correct out/describe/board_function.confirmed.json --text "这是一块模拟信号调理板，U8 仅负责供电" --out out/describe/corrected
 python "$SKILL_DIR/scripts/beyond_drc.py" correct out/describe/board_function.confirmed.json --corrections corrections.json --out out/describe/corrected
 python "$SKILL_DIR/scripts/beyond_drc.py" confirm out/describe/corrected/board_function.corrected.json --answers answers2.json --out out/describe
 
@@ -66,6 +70,7 @@ python "/opt/skills/beyond-drc/scripts/beyond_drc.py" describe "/path/to/my.eprj
 - **停止条件**：
   - `confirm` 得到 `revised`（存在 `no/corrected`）→ 未解决块 `unresolved_blocks` 阻断 `intent` 与 `review --params`；只能不带参数跑工程级检查（R-001/002/003/018），报告标题为「已答复，尚未达成一致」。必须先 `correct` 并重新 `confirm`。
   - 更正文件无法解析/对象不符/同批冲突 → `ok:false`（退出码 2），旧假设继续暂停；不得把原内容当成已同意；旧版或未绑定 `hypothesis_revision` 的答卷会被拒绝，必须重问答卷。未知更正类型会列出暂停结论/仍可回答的工程事实/恢复条件，不得当作已处理。
+  - 自然语言主功能解析失败（未出现主功能表述、多个不同主功能表述、未知位号、位号同时被说成主功能器件又被排除、同句混用两类线索）→ `ok:false`（退出码 2）且不生成/不写 JSON；`parse-correction` 还要求 `status=revised` 且不一致项含整板功能块问题。不得替用户补写主功能/关联器件/备注，未解析分句（`unparsed_clauses`）不能当成已确认；请让用户用「这是一块X板」「主功能是X」「用于X」等明确句式重述或拆开说明。
   - 局部确认（`confirmation_scope.mode=rule_focus`）只覆盖 `in_scope` 块与目标规则；`out_of_scope` 块未确认，`review` 只执行目标规则（其余 `out_of_scope`），不得把局部确认或局部结果表述为整板功能/整板合格。
   - `intent` 草案/答卷/正式意图绑定的 `requirements_digest/requirements_snapshot` 缺一、不一致、缺少已声明要求、显式 `--requirements null` 或旧版生成物被改动 → `ok:false`（退出码 2）并列出差异/迁移提示；必须重新起草并回答，不得绕过。
   - `review --params` 的生成意图中已绑定独立要求被删改（即使保留快照）或 `--compare-observed` 混入 required/缺 `--params` → `ok:false`（退出码 2）；显式补充允许并标为外部补充；比较模式被忽略的参数段不得用于结论。
@@ -86,7 +91,7 @@ python "/opt/skills/beyond-drc/scripts/beyond_drc.py" describe "/path/to/my.eprj
 
 ## 5. 参考（按需加载）
 
-- `references/rules.md`：25 条规则表、参数/手册事实/DRC 细节、v0.26 局部确认/整板更正/反馈分压区分与 v0.25 比较投影/精确解析/绑定约定
+- `references/rules.md`：25 条规则表、参数/手册事实/DRC 细节、v0.27 自然语言主功能解析约定、v0.26 局部确认/整板更正/反馈分压区分与 v0.25 比较投影/精确解析/绑定约定
 - `references/scope.md`：覆盖与不覆盖边界、功能假设与意图覆盖表
 - `references/failure-taxonomy.md`：失效类与规则映射（含 FC-G04~G10）
 - `references/output-contract.md`：报告/功能假设/更正/意图文件字段与编号

@@ -75,6 +75,12 @@
 - **整板主功能更正**：`kind=board_main_function`，`target={"field":"main_function"}`，`value` 为字符串或 `{main_function, devices?, note?}`（`devices` 须在功能假设器件清单内），`quote` 保留用户原话。仅改标题/整板块语句/`main_function` 与证据，不改动引脚/网络/电源树/接口/角色事实；`corrections_applied` 记录 `field=summary.main_function` 与前后标签。
 - **只重问受影响问题**：更正后未变块的问题/断言沿用上次确认（`carried_over_answers`），模板仅列 `affected_questions` 并附 `carried_over`；只答受影响问题即可重新确认（完整作答仍兼容）。未知更正类型会列出暂停结论、仍可回答的工程事实和恢复条件。
 
+## v0.27 补充约定（按需参考）
+
+- **自然语言主功能更正**：`parse-correction <修订确认文件> --text "用户原话" [--out corrections.json]` 把原话解析成绑定的 `corrections_doc`（`kind=board_main_function`，`value={main_function, devices, note?}`，`quote` 原文，`source=user`）；`correct --text` 解析并一步应用且保存 `corrections.nl.json`。支持「这是一块X板」「这块板其实是X」「主功能是X」「整板用于X」「用来/用作X」「其实是X」「不是A而是B」「A而不是B」及简单英文 `This is a/an X`、`main function is X`/`purpose is X`（逗号/分号/句号/问叹号分句，句中小数点不拆句，故 `3.3V` 保持完整）。
+- **器件归属**：`主功能器件/负责主功能/主功能由…/核心器件` 等后的位号进入 `devices`（只能是功能假设器件清单中的位号）；`仅/只…供电/电源/辅助/外围/接口/时钟/复位/保护`、`负责供电/电源`、`是电源芯片`、`不负责/不参与/不代表主功能` 等进入 `excluded_devices` 并把原分句写入 `note`；`不仅…` 不视为排除；先剔除排除短语再判包含线索。未提到的器件不推断（`devices: []` + 警告）；只含位号但无角色线索的分句列 `unparsed_clauses` 与警告，不悄悄写入。`U8 是电源芯片`、`U8 仅负责供电`、`U5 负责主功能` 等典型句可用；`主功能器件是核心芯片` 这类无位号句不会变成标签，解析失败并提示。
+- **拒绝且不生成 JSON**：缺主功能表述；同组多个不同主功能表述（如 `主功能是A，其实是B`）；未知位号；位号同时被说成主功能器件和排除；同一分句混用两类器件线索；`board_function.confirmed.json` 不是 `revised` 或整板功能块没有不一致项；空原话。`parse-correction`/`correct --text` 只接受整板主功能更正，接口电源方向仍用 `corrections.json` 手写或后续扩展，规格数值仍手写 `requirements.json`。
+
 ## v0.25 补充约定（按需参考）
 
 - **R-004 数值与搜索**：电阻值（含 `4.02k`、`4k02`）与 `min_ohm/max_ohm` 边界都用精确十进制有理数（`Fraction`）解析，4020Ω 三写法不与 4020 边界冲突；1.00–10.00kΩ 十进制步进输入无浮点误报。支路由直接两端电阻或“内部网表成员恰为相邻两只电阻”的任意长度串联链构成；迭代枚举全部源→目标简单路径（不是固定深度/32 条截断），8/9 长链与 33 条并联支路均计入。`PULLUP_MAX_PATHS/STEPS/EDGES` 预算耗尽时记 `unverified` 并保留已找到路径与原因，不能由此证明缺支路或等效值满足/违规。只检查相关路径上的 Value 冲突/装配状态；隔离网络中的无关电阻冲突只保留 project 全局提示，不降低本条可信度。

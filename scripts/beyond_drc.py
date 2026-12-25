@@ -33,6 +33,7 @@ from bdrc.intent import (
 )
 from bdrc.eprj3 import ProjectError, build_facts, write_facts
 from bdrc.io_guard import ensure_output_safe
+from bdrc.nl_correct import build_main_function_correction_doc
 from bdrc.origins import (
     compare_observed_projection,
     normalize_declared_origins,
@@ -234,6 +235,57 @@ def cmd_confirm(args) -> int:
     return 0
 
 
+def cmd_parse_correction(args) -> int:
+    bf_path = Path(args.board_function)
+    try:
+        board_function = json.loads(bf_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ProjectError(f"{bf_path}: board_function 文件无法读取或不是合法 JSON ({exc})")
+    try:
+        validate_hypothesis(board_function)
+        result = build_main_function_correction_doc(board_function, args.text)
+    except ValueError as exc:
+        raise ProjectError(str(exc))
+    doc = result["corrections_doc"]
+    parsed = result["parsed"]
+    written_path = None
+    if args.out:
+        out_path = Path(args.out)
+        if out_path.exists() and out_path.is_dir():
+            raise ProjectError(
+                f"--out ({out_path}) 是目录：parse-correction 的 --out 需为 corrections JSON 文件路径"
+            )
+        project_path = (board_function.get("project") or {}).get("path") or args.project or ""
+        if project_path and Path(project_path).exists():
+            try:
+                ensure_output_safe(project_path, out_path.parent, (out_path.name,))
+            except ValueError as exc:
+                raise ProjectError(f"--out ({out_path})：{exc}") from exc
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(
+                json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8", newline="\n",
+            )
+        except OSError as exc:
+            raise ProjectError(f"{out_path}: 无法写出更正 JSON ({exc})")
+        written_path = out_path
+    _emit(
+        {
+            "ok": True,
+            "status": "correction_json_ready",
+            "main_function": parsed["main_function"],
+            "devices": parsed["devices"],
+            "excluded_devices": parsed["excluded_devices"],
+            "note": parsed["note"],
+            "parsed": parsed,
+            "corrections_doc": doc,
+            "out": _display_path(written_path) if written_path else None,
+        }
+    )
+    return 0
+
+
 def cmd_correct(args) -> int:
     bf_path = Path(args.board_function)
     try:
@@ -250,44 +302,78 @@ def cmd_correct(args) -> int:
                 "board_function.corrected.json",
                 "board_function.corrected.md",
                 "answers.corrected.template.json",
+                "corrections.nl.json",
             ),
         )
-    corr_path = Path(args.corrections)
-    try:
-        corrections = json.loads(corr_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ProjectError(f"{corr_path}: corrections 文件无法读取或不是合法 JSON ({exc})")
+    corr_path = None
+    parsed_nl = None
+    if getattr(args, "text", None) is not None:
+        try:
+            nl_result = build_main_function_correction_doc(board_function, args.text)
+        except ValueError as exc:
+            raise ProjectError(str(exc))
+        corrections = nl_result["corrections_doc"]
+        parsed_nl = nl_result["parsed"]
+    else:
+        corr_path = Path(args.corrections)
+        try:
+            corrections = json.loads(corr_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ProjectError(f"{corr_path}: corrections 文件无法读取或不是合法 JSON ({exc})")
     try:
         validate_hypothesis(board_function)
     except ValueError as exc:
         raise ProjectError(f"{bf_path}: {exc}")
     facts = build_facts(project_path or args.project)
+    source_label = str(corr_path) if corr_path is not None else "--text"
     try:
         result = apply_corrections(board_function, corrections, facts)
     except ValueError as exc:
-        raise ProjectError(f"{corr_path}: {exc}")
+        raise ProjectError(f"{source_label}: {exc}")
     corrected = result["board_function"]
     written = write_corrected(corrected, out)
+    extra_files = []
+    generated_corr = None
+    if parsed_nl is not None:
+        generated_corr = out / "corrections.nl.json"
+        try:
+            generated_corr.write_text(
+                json.dumps(corrections, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8", newline="\n",
+            )
+        except OSError as exc:
+            raise ProjectError(f"{generated_corr}: 无法写出解析出的更正 JSON ({exc})")
+        extra_files.append(generated_corr.name)
     main_info = corrected.get("main_function") or {}
-    _emit(
-        {
-            "ok": True,
-            "out": _display_path(out),
-            "files": [p.name for p in written],
-            "corrections_applied": len(corrected.get("corrections_applied") or []),
-            "status": "unconfirmed_after_correction",
-            "impact": result["impact"],
-            "headline": corrected["summary"]["headline"],
-            "main_function": main_info.get("label"),
-            "main_function_source": main_info.get("source"),
-            "carried_over_questions": [
-                c.get("question") for c in corrected.get("carried_over_answers") or []
-            ],
-            "affected_questions": corrected.get("affected_questions") or [],
-            "external_rails": corrected["summary"]["external_rails"],
-            "unknown_rails": corrected["summary"].get("unknown_rails") or [],
+    payload = {
+        "ok": True,
+        "out": _display_path(out),
+        "files": [p.name for p in written] + extra_files,
+        "corrections_source": "natural_language" if parsed_nl is not None else "file",
+        "corrections_applied": len(corrected.get("corrections_applied") or []),
+        "status": "unconfirmed_after_correction",
+        "impact": result["impact"],
+        "headline": corrected["summary"]["headline"],
+        "main_function": main_info.get("label"),
+        "main_function_source": main_info.get("source"),
+        "carried_over_questions": [
+            c.get("question") for c in corrected.get("carried_over_answers") or []
+        ],
+        "affected_questions": corrected.get("affected_questions") or [],
+        "external_rails": corrected["summary"]["external_rails"],
+        "unknown_rails": corrected["summary"].get("unknown_rails") or [],
+    }
+    if parsed_nl is not None:
+        payload["corrections_json"] = _display_path(generated_corr)
+        payload["nl_parsed"] = {
+            "main_function": parsed_nl["main_function"],
+            "devices": parsed_nl["devices"],
+            "excluded_devices": parsed_nl["excluded_devices"],
+            "note": parsed_nl["note"],
+            "unparsed_clauses": parsed_nl["unparsed_clauses"],
+            "warnings": parsed_nl["warnings"],
         }
-    )
+    _emit(payload)
     return 0
 
 
@@ -609,14 +695,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_conf.add_argument("--out", help="output directory (default: next to the board_function file)")
     p_conf.set_defaults(func=cmd_confirm)
 
+    p_parse_corr = sub.add_parser(
+        "parse-correction",
+        help="parse a natural-language main-function correction into corrections JSON (without applying)",
+    )
+    p_parse_corr.add_argument(
+        "board_function", help="board_function.confirmed.json with status=revised"
+    )
+    p_parse_corr.add_argument(
+        "--text", required=True,
+        help="user's original words, e.g. 这是一块模拟信号调理板，U8 仅负责供电",
+    )
+    p_parse_corr.add_argument("project", nargs="?", help="project path (optional; normally in board_function)")
+    p_parse_corr.add_argument(
+        "--out", help="optional file path to write the generated corrections JSON (stdout always includes it)"
+    )
+    p_parse_corr.set_defaults(func=cmd_parse_correction)
+
     p_correct = sub.add_parser(
         "correct",
-        help="apply structured corrections to a revised confirmation and write an unconfirmed corrected hypothesis",
+        help="apply corrections to a revised confirmation and write an unconfirmed corrected hypothesis",
     )
     p_correct.add_argument("board_function", help="board_function.confirmed.json with status=revised")
-    p_correct.add_argument(
-        "--corrections", required=True,
+    corr_group = p_correct.add_mutually_exclusive_group(required=True)
+    corr_group.add_argument(
+        "--corrections",
         help="corrections JSON with user quote, structured target/value and source",
+    )
+    corr_group.add_argument(
+        "--text",
+        help="natural-language main-function correction (parsed directly into corrections JSON and applied; "
+             "the generated JSON is saved as corrections.nl.json)",
     )
     p_correct.add_argument("project", nargs="?", help="project path (optional; normally in board_function)")
     p_correct.add_argument("--out", help="output directory (default: next to the board_function file /corrected)")

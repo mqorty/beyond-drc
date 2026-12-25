@@ -307,6 +307,16 @@
 - 新增 `tests/test_v026_function.py` 17 项；全量 538→555 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现 OK；版本 0.26.0。
 - 仍未做：自然语言主功能/更正解析（需结构化 JSON）；仅 pullups 有独立要求分母；R-019~025 与器件物理/热/EMC 未扩展；U2.CT 手册时间窗交互与 Agent 对照实验未建。
 
+## D-042 v0.27.0 功能版：自然语言主功能解析，直接转成更正 JSON（2026-12-25）
+
+- 依据：用户要求先做自然语言主功能解析、把修正直接转成 JSON（承 D-041「仍未做：自然语言主功能/更正解析」）。离线、标准库、确定性规则解析，不调用模型、不猜用户意思。
+  1. **原话解析 `scripts/bdrc/nl_correct.py`**：按 `，,；;。！!？?` 与句末句点分句（保留 `3.3V` 等小数在句内）。标签模式分 identity（`这是一块X板`/`整板`/`这块板其实是X`/`主功能是X`/`其实是X`/`而是X` 等）与 purpose（`用于/用来/用作 X`）；identity 优先于 purpose，同组出现两个不同表述判歧义并拒绝。`而不是/而非` 前半取标签、后半原文保留为否定说明；`不是A而是B` 取 B、A 原文保留；纯否定分句只作说明。器件线索：含位号且满足「主功能器件/负责主功能/主功能由…」等归入 `devices`；满足「仅/只…供电/电源/辅助」「负责供电」「是电源芯片」「不负责主功能」「不代表主功能」等归入 `excluded_devices` 并把原分句写入 `note`；先剔除排除短语再判包含线索，避免「不负责主功能」被「负责主功能」子串误判；仅提及位号但无角色线索的分句不写入 JSON，只列 `unparsed_clauses/warnings`。位号按功能假设器件清单规范化（大写比对），清单外位号报错。未提到的器件保持 `devices: []`，不推断。
+  2. **绑定确认记录的 JSON `build_main_function_correction_doc(bf, text)`**：仅接受 `confirmed=true` 且 `confirmation.status=revised` 的确认文件；定位整板功能块（`area=topology,title=整板功能`，兼容首块），从 `confirmation.mismatches` 取该块问题（缺失报「没有整板功能块的不一致项」、多个报无法确定、均提示下一步且不生成 JSON）。生成 `{schema_version:"1.0", project.digest, board_function.confirmation_digest, corrections:[{question, block, kind:"board_main_function", target:{field:"main_function"}, value:{main_function, devices, note?}, quote, source:"user"}]}`，`quote` 为原话去除首尾空白后的原文（保留内部空白），最后经 `_validate_correction_doc` 校验，生成物可直接交 `correct --corrections`。
+  3. **CLI**：新增 `parse-correction <board_function.confirmed.json> --text "原话" [--out 文件] [project]`（只解析不应用；stdout `{ok,status:"correction_json_ready",main_function,devices,excluded_devices,note,parsed{...},corrections_doc,out}`；`--out` 为 JSON 文件路径，走 `ensure_output_safe` 只读守卫，拒绝目录/工程目录内/符号链接）。`correct` 增 `--text`（与 `--corrections` 互斥且必选其一）：解析→应用→写出 corrected 文件，并把生成的绑定 JSON 保存为输出目录下 `corrections.nl.json`，payload 增 `corrections_source:"natural_language"`、`corrections_json`、`nl_parsed{main_function,devices,excluded_devices,note,unparsed_clauses,warnings}`；解析/校验/应用失败退出码 2 且不写任何输出。
+  4. **文档**：README v0.27 段与结构、SKILL.md（version 0.27.0、流程/命令/停止条件）、references/{rules,architecture,output-contract}.md、examples/agent-walkthrough.md、docs/submission-2000.md（保持 ≤2000 字符）、tests/README.md。
+- 验证：新增 `tests/test_v027_nl_correction.py` 27 项（15 解析：基本标签+仅供电排除、显式器件+排除+否定、身份/用途/英文变体、不是…而是…/而不是/否定、电源管理芯片不被误吞、用途不冲突、缺主功能、未知位号、角色冲突、同句混用拒绝、歧义标签、未解析分句、标签中器件型号不误判位号、器件去重、空/非字符串；6 构建：绑定 JSON 字段与 `apply_corrections` 直接可用、未提器件不推断、非 revised 拒绝、仅其他块修订拒绝、解析失败拒绝、原话内部空白保留；6 CLI：`parse-correction` 输出与写文件且可交 `correct --corrections`、坏原话不写文件、非 revised 拒绝、`correct --text` 全链路重新确认到 `review`、失败无输出、互斥参数）。全量 555→582 通过；benchmark_v2 30/30、公开重放 16/16、工程基准 13/13、公开复现（含 requirements 流程）OK；版本 0.27.0。
+- 仍未做：自然语言解析仅覆盖整板主功能（接口电源方向更正仍须写 `corrections.json`；规格/阈值等数值要求仍用 `requirements.json` 手写原句）；规则句式有限，未识别分句只列警告不猜测；仅 pullups 有独立要求分母；R-019~025 与器件物理/热/EMC 未扩展；U2.CT 手册时间窗交互与 Agent 对照实验未建。
+
 ## 待定（OPEN）
 
 - **OPEN-1** `facts` 字段在两块板上均已跑通，第二块板入库授权确认后冻结为 v1 schema。

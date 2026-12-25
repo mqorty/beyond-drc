@@ -165,3 +165,36 @@ python scripts/beyond_drc.py review tests/fixtures/AD5941-EIS --board-function o
 ```
 
 `correct` 输出 `board_function.corrected.json`：标题与整板块语句改为「模拟信号调理板（用户更正 K-01；关联器件 U5、U7、U9）」，`main_function` 记录主功能/关联器件/原话/证据；`power/interfaces/device_roles` 等事实不变。`answers.corrected.template.json` 只列受影响的 C-01，其余问题在 `carried_over` 中沿用上次确认；用只含 C-01 的答卷 `confirm` 即可（`confirmation.answers` 会自动补齐并标 `carried_over`）。随后可继续 `intent`/`review`，报告展示「整板主功能（用户更正 K-01）」。反馈分压在 `describe` 中列为 `feedback_dividers` 候选（FB/ADJ 上下臂），不自动派生为普通上拉；设定电压在无力学/基准事实时保持未知。
+
+## v0.27 补充演示：自然语言主功能更正直接转成 JSON
+
+用户对整板功能问题（如 `C-01`）答 `corrected` 并说「这是一块模拟信号调理板，U5、U7、U9 负责主功能，U8 仅负责供电」后，`confirm` 得到 `status=revised`。不需要手写 `corrections.json`，直接：
+
+```bash
+# 只转 JSON（stdout 的 corrections_doc 即完整文件内容；--out 可存成 corrections.json）
+python scripts/beyond_drc.py parse-correction out/describe/board_function.confirmed.json \
+  --text "这是一块模拟信号调理板，U5、U7、U9 负责主功能，U8 仅负责供电" --out out/describe/corrections.json
+
+# 或一步解析并应用：生成的绑定 JSON 保存在输出目录 corrections.nl.json
+python scripts/beyond_drc.py correct out/describe/board_function.confirmed.json \
+  --text "这是一块模拟信号调理板，U5、U7、U9 负责主功能，U8 仅负责供电" --out out/describe/corrected
+```
+
+生成的 JSON（`corrections_doc` / `corrections.nl.json` / `--out` 文件同结构）：
+
+```json
+{
+  "schema_version": "1.0",
+  "project": {"digest": "sha256:<当前确认文件 project.digest>"},
+  "board_function": {"confirmation_digest": "sha256:<revised 的 confirmation.digest>"},
+  "corrections": [{
+    "question": "C-01", "block": "B-01", "kind": "board_main_function",
+    "target": {"field": "main_function"},
+    "value": {"main_function": "模拟信号调理板", "devices": ["U5", "U7", "U9"], "note": "U8 仅负责供电"},
+    "quote": "这是一块模拟信号调理板，U5、U7、U9 负责主功能，U8 仅负责供电",
+    "source": "user"
+  }]
+}
+```
+
+`--text` 解析出的 `excluded_devices`（如 `["U8"]`）、`note`、`main_function`、`devices`、`unparsed_clauses/warnings` 同时出现在 `parse-correction` payload 与 `correct --text` 的 `nl_parsed` 中。若原话只说「这是一块模拟信号调理板，U8 仅负责供电」，`devices` 保持 `[]`（不推断未提到的器件），`note` 为「U8 仅负责供电」。若原话缺主功能（只写「U8 仅负责供电」）、出现两个不同主功能表述、位号 `U99` 不存在或同一分句混用角色线索，脚本 `ok:false`（退出码 2），不生成/不写 JSON，错误说明缺失或冲突；应让用户用「这是一块X板」「主功能是X」「用于X」等明确句式重述或拆开说明。`correct --text` 成功后仍需对 `board_function.corrected.json` 重新 `confirm`（只答受影响问题），再继续 `intent`/`review`。

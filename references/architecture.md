@@ -211,3 +211,8 @@ report.json / report.md（F/E/U 编号、覆盖表、验证清单）
 - `describe_facts(facts, input_display, corrections, focus_rules, target_nets)`：反馈脚网络（`FB/VFB/ADJ`）驱动 `passives.feedback_dividers` 分类；`focus_rules` 经 `RULE_FOCUS_AREAS` 选出相关块与问题，`target_nets` 解析网络名/`位号.引脚`/唯一引脚名并生成 `confirmation_scope.target_facts`；`board_main_function` 更正重写 `main_function`/标题与整板块证据但不改动其他事实段。
 - `apply_corrections` 保留 `confirmation_scope` 重算，比较新旧问题块/claim 生成 `carried_over_answers/affected_questions`；`apply_answers` 合并携带答案并记录 `confirmation.scope/partial`；`answers_template` 只列受影响问题。
 - `intent.build_intent_plan` 通过 `focus_rules_from_bf/focus_intent_kinds` 过滤数值问题并按 `confirmation_scope.target_nets` 过滤 observed 上拉；`rules.run_rules(only_rules=...)` 将范围外规则标 `out_of_scope`（R-004 范围外时消耗空评估状态）；`report.build_report/render_markdown` 展示局部范围、目标网络连接事实与 `rules_out_of_scope`。
+
+## v0.27 数据流补充
+
+- 新增 `scripts/bdrc/nl_correct.py`（仅依赖标准库与 `describe` 的校验辅助）：`parse_main_function_text(text, known_designators)` 是纯函数（不读文件），按分句→线索分类→主功能标签（identity 优先于 purpose，否定/对比/未解析分别处理）→位号规范化与冲突检查产出解析结果；`build_main_function_correction_doc(bf, text)` 校验 `bf` 为 revised、定位整板功能块与对应 mismatch，组装并 `_validate_correction_doc` 校验完整的绑定 `corrections_doc`；失败抛 `ValueError`（不返回半成品）。
+- `beyond_drc.py`：`parse-correction` 只调用解析并把 `corrections_doc` 放 stdout，`--out` 写 JSON 文件前走 `ensure_output_safe`；`correct --text` 复用同一解析函数，应用成功后把绑定 JSON 写入输出目录 `corrections.nl.json`，不改变原有 `--corrections` 应用/重算/只重问受影响问题链路；`apply_corrections` 与 `describe_facts` 未改动。

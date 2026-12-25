@@ -8,7 +8,7 @@ python -m unittest discover -s tests -v
 
 仅使用标准库 `unittest`，离线、无 GUI、无网络。
 
-## 测试清单（555 个）
+## 测试清单（582 个）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
@@ -37,7 +37,8 @@ python -m unittest discover -s tests -v
 | `tests/test_v024_review.py` | 24 | v0.24 深度评审修复：草案/答卷/正式意图 requirements 摘要绑定与差异拒绝、无规格补充记新增、CLI `--requirements null` 拒绝；v0.22 生成物迁移 observed/改动拒绝/手写来源标注；跨工程 params 无确认文件也拦截与 `--compare-observed`；observed 缺支路漂移不报 P1；Netlist Error 下要求统一 unverified 且保留 raw_calculation、R-009 不受影响、第二轮状态清空；6.8k/56k/100k 精确边界、私有串联链、多端/分支/DNP/0Ω/TBD 弃判、并联 `_from` 合并、同 ID 去重与冲突、稳定 ID 与 finding/evidence/unknown 链接、单边边界显示 |
 | `tests/test_v025_review.py` | 20 | v0.25 深度评审修复：4020/4.02k/4k02 与 901 网格边界精确解析；8/9 长链与混合并联、32/33 并联、换序不变与预算耗尽保留路径 unverified；比较投影仅 observed、忽略 RC/时序且不产出 R-011/R-009 发现、同板 required 与缺 params 拒绝、观察阻值/路径漂移分类；答卷摘要/快照缺一或冲突拒绝、正式意图删改绑定要求拒绝/显式补充记录且 binding 与 provenance 独立、1000 与 1000.0 不冲突；无关 Value 冲突不降低目标判定、跨类别同名 ID 不串发现/证据、两轮后逆序延迟渲染使用各自运行状态 |
 | `tests/test_v026_function.py` | 17 | v0.26 功能版：反馈分压候选从普通上拉/下拉分离（FB 上下臂、side/purpose/feedback_pins、块语句）、SW 经电感追踪输出轨、intent 不派生反馈电阻为 observed 上拉；`describe --rule/--net` 生成局部 confirmation_scope 与 target_facts（网络/位号.引脚解析、公开板问题缩减、F103 复位上拉）、confirm 只问范围问题与 partial 范围记录、intent 目标网络观察与 0 数值问题、review 仅执行目标规则其余 out_of_scope 与报告局部声明；整板主功能更正（标题/主功能/关联器件/原话/BF-E 证据、事实结构不变、未知类型暂停/可答/恢复条件）、carried_over 未变块沿用与只重问受影响问题、模板复制提交、CLI 全链路 |\n
-> 合计 555 个用例（`python -m unittest discover -s tests`）；v0.26 新增 17 项均已通过。
+| `tests/test_v027_nl_correction.py` | 27 | v0.27 自然语言主功能解析：标签/器件/排除/否定/用途/英文变体、缺主功能/歧义/未知位号/角色冲突/同句混用拒绝、未解析分句与不推断器件；绑定 revised 确认记录生成可直接 `apply_corrections` 的 `corrections_doc`（digest/question/value/quote 原样）；`parse-correction` CLI 输出与写文件/坏原话不写文件/非 revised 拒绝；`correct --text` 一步解析应用、保存 `corrections.nl.json`、失败无输出、全链路重确认到 `review` |
+> 合计 582 个用例（`python -m unittest discover -s tests`）；v0.27 新增 27 项均已通过。
 
 > `--drc` 的真实无头会话依赖本机 `lceda-pro`，不在默认单元测试内启动编辑器；DRC 的报告逻辑由注入用例覆盖。
 
